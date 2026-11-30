@@ -20,7 +20,7 @@ Beacon 控制面是单二进制（Go + 内嵌前端，[ADR-0002](0002-go-react-e
 8. **进度内存态不建表**：更新进度（`idle`/`checking`/`downloading`/`verifying`/`staging`/`ready-restart`/`failed` + 百分比 + 目标版本 + 错误）是**进程内瞬态**（线程安全），随进程消失，**不建数据库表**（符合「瞬态走进程内存」真源切分，[ADR-0038](0038-ops-settings-store-hot-reload.md) 同理）。
 9. **审计落库**：触发检查 / 应用 / 校验失败 / 落位完成各记一条 `audit_log`（新增 `system.update-check` / `system.update-apply` / `system.update-failed` action，`TargetType=system`，`detail` 含目标版本 / 结果摘要、**不含敏感**——代理凭据等经 [ADR-0047](0047-update-outbound-proxy-and-secret-redaction.md) 脱敏）。
 
-> **渠道语义**（`rc` 渠道的预发布约定、版本命名）由 [ADR-0046](0046-rc-release-channel.md)（批 3，FR-103）权威定义，本 ADR **不重复**，只把渠道当入参消费。
+> **渠道语义**（`rc` 渠道的预发布约定、版本命名）由 [ADR-0046](0046-rc-prerelease-channel.md)（批 3，FR-103）权威定义，本 ADR **不重复**，只把渠道当入参消费。
 
 ## 理由
 

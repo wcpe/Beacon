@@ -15,7 +15,7 @@ FR-86 要补这个盲区：让 agent **注册时自报自身构建版本**，控
    - `agentVersion`（新增）= **agent 自身构建版本**，由 agent 自动取、非手填。两者职责正交、不复用同一字段。
 
 2. **版本来源 = TabooLib 运行期 `pluginVersion`（壳层取，注入 core）。**
-   - agent 构建版本的唯一真源是仓库根 `VERSION` 文件（[ADR-0007](0007-single-version-source.md)），经 Gradle 注入到插件 manifest；运行期 TabooLib 经 `taboolib.common.platform.function.pluginVersion` 暴露，双端（bukkit/bungee）通用。
+   - agent 构建版本的唯一真源是仓库根 `VERSION` 文件（[ADR-0007](0007-versioning-and-release-channels.md)），经 Gradle 注入到插件 manifest；运行期 TabooLib 经 `taboolib.common.platform.function.pluginVersion` 暴露，双端（bukkit/bungee）通用。
    - **壳层**（`BeaconAgentBukkit`/`BeaconAgentBungee`）在 ENABLE 时读 `pluginVersion`，经 `AgentBootstrap.readIdentity(reader, role, agentVersion)` 注入 `AgentIdentity.agentVersion`。**core 不碰 TabooLib / 平台 API**——守 [ADR-0005](0005-agent-transport-codec-abstraction.md)（core 零具体库依赖）与 architecture-invariants（agent core 不依赖平台、不阻塞主线程：取版本是内存读，非 IO）。
 
 3. **`agentVersion` 仅在非空时拼入注册报文（向后兼容）。**
