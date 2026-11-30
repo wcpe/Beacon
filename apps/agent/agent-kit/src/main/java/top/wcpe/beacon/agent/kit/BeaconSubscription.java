@@ -36,6 +36,14 @@ import java.util.Set;
  */
 public final class BeaconSubscription implements AutoCloseable {
 
+    /**
+     * 基线重放的最大连续尝试次数。
+     *
+     * <p>下游监听器持续抛异常时，若每轮 tick 都重试会以 tick 频率冲击下游代码；
+     * 取 3 次既给瞬时故障留出恢复窗口，又不至于长期骚扰调用方。</p>
+     */
+    private static final int MAX_REPLAY_ATTEMPTS = 3;
+
     /** 下游传入的变更监听器（重放与透传都回调它）。 */
     private final ConfigChangeListener listener;
 
@@ -47,6 +55,25 @@ public final class BeaconSubscription implements AutoCloseable {
 
     /** 已注册监听所对应的底层 EffectiveConfig 实例；用于识别 agent 换实例（reload）。 */
     private EffectiveConfig boundConfig;
+
+    /**
+     * 当前绑定是否已完成基线重放。
+     *
+     * <p>与 {@link #boundConfig} 分开记：注册成功不等于重放成功。若只看 handle/boundConfig，
+     * 「绑定成功但重放抛异常」或「前缀零匹配跳过重放」都会被后续 pump 误判为幂等空操作，
+     * 导致基线永久丢失且句柄永不自我修复。</p>
+     */
+    private boolean replayed;
+
+    /**
+     * 基线重放的连续失败次数。
+     *
+     * <p>下游监听器持续抛异常时，若每轮 tick 都重试重放，会以 tick 频率反复冲击下游代码。
+     * 故设上限：达到 {@link #MAX_REPLAY_ATTEMPTS} 后放弃本次绑定的基线重放（置位 replayed），
+     * 让句柄回到稳定状态；后续真实配置变更仍能经底层监听到达下游。
+     * 门面换实例（reload）时该计数随 {@link #forgetBinding()} 归零。</p>
+     */
+    private int replayAttempts;
 
     /** close 后置位，拒绝后续补注册与重放。 */
     private boolean closed;
@@ -92,15 +119,51 @@ public final class BeaconSubscription implements AutoCloseable {
             return;
         }
 
-        if (handle != null && config == boundConfig) {
-            // 已绑定到当前门面，无需重复注册。
+        if (handle != null && config == boundConfig && replayed) {
+            // 已绑定到当前门面且基线已重放完毕，无需重复注册。
+            // 必须把 replayed 纳入判据：否则「绑定成功但重放未完成」会被误判为幂等空操作，
+            // 基线永久丢失（见下方 replayCurrent 失败/零匹配分支）。
             return;
         }
-        // 门面换了实例（reload）或首次注册：先解绑旧的再绑新的。
+        // 门面换了实例（reload）、首次注册，或上次基线重放未完成：先解绑旧的再绑新的。
+        // 换门面时重置失败计数；同一门面上的重放重试必须沿用计数，否则永远攒不到上限，
+        // 会以 tick 频率持续冲击下游代码。
+        if (config != boundConfig) {
+            replayAttempts = 0;
+        }
         forgetBinding();
-        handle = registerTo(config);
+        // 注册与重放整体兜 Throwable：本方法由下游在既有 tick / 心跳里周期调用，
+        // 任何异常逃逸都会打断下游 tick，违背 fail-static 不阻断的硬边界。
+        // 两类已知抛出点：registerTo 在旧 agent jar 上抛 NoSuchMethodError；
+        // replayCurrent 内部回调下游插件代码，抛异常是常态。
+        try {
+            handle = registerTo(config);
+        } catch (Throwable t) {
+            // 注册失败：不置位 boundConfig，下轮 pump 重试。
+            forgetBinding();
+            return;
+        }
+        try {
+            replayCurrent(agent, config);
+        } catch (ConcurrentSnapshotMismatchException retryable) {
+            // 快照不可信：保留监听绑定，下一轮 pump 立即重试（这是瞬时竞争，不消耗失败预算）。
+            boundConfig = config;
+            replayed = false;
+            return;
+        } catch (Throwable t) {
+            // 下游监听器抛异常：基线未能交付。计一次失败，未达上限则下轮重试；
+            // 达上限则放弃重放并置位 replayed，避免以 tick 频率反复冲击下游代码。
+            boundConfig = config;
+            replayAttempts++;
+            if (replayAttempts < MAX_REPLAY_ATTEMPTS) {
+                replayed = false;
+            } else {
+                replayed = true;
+            }
+            return;
+        }
         boundConfig = config;
-        replayCurrent(agent, config);
+        replayed = true;
     }
 
     /**
@@ -124,13 +187,14 @@ public final class BeaconSubscription implements AutoCloseable {
         forgetBinding();
     }
 
-    /** 解绑当前底层监听（若有）。 */
+    /** 解绑当前底层监听（若有）。重放失败计数不在此清零：它描述「同一门面上的连续失败」，由调用方按换门面时机重置。 */
     private void forgetBinding() {
         if (handle != null) {
             handle.remove();
             handle = null;
         }
         boundConfig = null;
+        replayed = false;
     }
 
     /**
@@ -142,21 +206,51 @@ public final class BeaconSubscription implements AutoCloseable {
      *   <li>无前缀：重放当前**全部** dataId（老行为不变）；整体 md5 尚未收敛时用空串占位，
      *       仍重放一次让下游知道「已订阅、当前为空」。</li>
      *   <li>有前缀：只重放匹配项；**零匹配则整次跳过**——没有基线可给，就不该拿一次无关回调
-     *       把下游叫醒。</li>
+     *       把下游叫醒。跳过视为「重放已完成」，不再反复唤醒。</li>
      * </ul>
+     *
+     * <p><b>快照一致性</b>：{@code dataIds()} 与 {@code effectiveMd5()} 分属两个不同对象
+     * （{@code EffectiveConfigView} 与 {@code BeaconAgentImpl} 的 store），无共享快照、无锁，
+     * 两次读取之间可能被 apply 线程插入一次提交，得到「旧 dataIds + 新 md5」。
+     * 下游若用 md5 判「已加载版本」，会把旧内容标成新 md5，后续真正的下一次变更被误判为
+     * 已是最新而漏掉一次 reload。故此处做**双读校验**：先读 md5 → 读 dataIds → 再读 md5，
+     * 两次 md5 不同即说明期间发生过提交，放弃本次重放（等真实派发或下轮 pump），
+     * 以「不给出错配快照」优先于「一定要重放一次」。</p>
+     *
+     * <p>本方法不吞异常：下游监听器抛出的异常原样上抛给 {@link #pump()} 的统一兜底，
+     * 由它决定重试，避免此处与 pump 各自维护一份异常策略。</p>
      */
     private void replayCurrent(BeaconAgent agent, EffectiveConfig config) {
+        String md5Before = agent.effectiveMd5().orElse("");
         List<String> dataIds = config.dataIds();
         String md5 = agent.effectiveMd5().orElse("");
+        if (!md5Before.equals(md5)) {
+            // 读取窗口内发生过提交：本轮快照不可信，放弃重放（不置位 replayed，下一轮 pump 重试）。
+            throw new ConcurrentSnapshotMismatchException();
+        }
         Set<String> changed;
         if (DataIdPrefix.isFiltering(pathPrefix)) {
             changed = DataIdPrefix.filter(pathPrefix, dataIds);
-            if (changed.isEmpty()) {
-                return;
-            }
         } else {
             changed = new LinkedHashSet<>(dataIds);
         }
+        if (changed.isEmpty() && DataIdPrefix.isFiltering(pathPrefix)) {
+            // 前缀零匹配：没有基线可给，跳过本次回调。这把「空基线是正常结论」表达清楚，
+            // 使调用方据此置位「已重放」，避免反复唤醒下游。
+            return;
+        }
         listener.onConfigChanged(changed, md5);
+    }
+
+    /**
+     * 重放期间检测到并发提交（两次 md5 读取不一致）。
+     *
+     * <p>包内私有：仅用于让 {@link #pump()} 把「快照不可信」与「下游插件抛异常」两类失败
+     * 分开处理，不对外暴露。</p>
+     */
+    static final class ConcurrentSnapshotMismatchException extends RuntimeException {
+        ConcurrentSnapshotMismatchException() {
+            super("重放期间检测到并发提交，本轮快照不可信");
+        }
     }
 }

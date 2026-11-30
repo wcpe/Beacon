@@ -44,9 +44,10 @@ public final class ScheduleResult {
      *
      * @param state 结论类别；实现方<b>必须</b>如实给出，不得把"决策没做成"报成
      *              {@link ScheduleState#NO_CANDIDATE}（那是另一类结论，恢复动作方向相反）；
-     *              {@code null} 按 {@code chosen} 兜底推导（见
-     *              {@link #ScheduleResult(CandidateView, String, DecisionSource, String, ScheduleState, int)}）
-     * @throws IllegalArgumentException {@code state} 与 {@code chosen} 自相矛盾（一致性校验见 6 参构造器）
+     *              <b>不得为 {@code null}</b>——需要"按 chosen 推导"的兼容语义请改用 4 参构造器
+     *              {@link #ScheduleResult(CandidateView, String, DecisionSource, String)}
+     * @throws IllegalArgumentException {@code state} 为 {@code null}，或 {@code state} 与 {@code chosen}
+     *                                  自相矛盾（一致性校验见 6 参构造器）
      */
     public ScheduleResult(CandidateView chosen, String traceId, DecisionSource source, String failReason,
                           ScheduleState state) {
@@ -60,8 +61,9 @@ public final class ScheduleResult {
      * {@link ScheduleState#CHOSEN} 必须带选中候选，{@link ScheduleState#NO_CANDIDATE} /
      * {@link ScheduleState#UNAVAILABLE} 必须不带。否则调用方按 {@link #state()} 读到的结论
      * 与 {@link #chosen()} 表达的结论会打架，而两个读数都是一眼可信的，
-     * 谁也不会想到要去交叉验证。{@code state} 为 {@code null} 时仍按 {@code chosen} 兜底推导
-     * （选中了即 {@code CHOSEN}，未选中即 {@code NO_CANDIDATE}），故 {@code null} 不参与一致性校验。</p>
+     * 谁也不会想到要去交叉验证。{@code state} <b>不得为 {@code null}</b>：本构造器要求实现方
+     * 显式给出结论，不再按 {@code chosen} 兜底推导（兜底会把「可重试」误印成「重试无用」，
+     * 详见 {@link #ScheduleResult(CandidateView, String, DecisionSource, String, ScheduleState)}）。</p>
      *
      * @param admissionExcludedCount 本次因准入作用域被排除的候选台数；{@code < 0} 归 0。
      *                               它只统计**作用域那一类**排除（健康原因不算），故调用方可以据此
@@ -70,8 +72,16 @@ public final class ScheduleResult {
      */
     public ScheduleResult(CandidateView chosen, String traceId, DecisionSource source, String failReason,
                           ScheduleState state, int admissionExcludedCount) {
-        ScheduleState resolved =
-                state == null ? (chosen != null ? ScheduleState.CHOSEN : ScheduleState.NO_CANDIDATE) : state;
+        // 本构造器的语义是「实现方显式给出结论」，故 state 必须非 null：
+        // 兜底推导只保留在 4 参兼容构造器里（按 chosen 推）。理由——state 为 null 时若兜底成
+        // NO_CANDIDATE，会把一次「没问到、可重试」（UNAVAILABLE）静默印成「稳定事实、重试无用」，
+        // 调用方按契约就不再重试，且没有任何信号表明这是推导值而非如实给出。
+        if (state == null) {
+            throw new IllegalArgumentException(
+                    "state 必须由实现方显式给出（CHOSEN / NO_CANDIDATE / UNAVAILABLE），不得为 null："
+                            + "兜底推导只存在于 4 参兼容构造器；此处兜底会把「可重试」误印成「重试无用」");
+        }
+        ScheduleState resolved = state;
         if (resolved == ScheduleState.CHOSEN && chosen == null) {
             throw new IllegalArgumentException(
                     "结论为 CHOSEN 时必须给出选中候选（chosen 不能为 null）：三态要求「取值即事实」");

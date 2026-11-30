@@ -93,6 +93,51 @@ func TestValidateRejectsUnknownLogLevel(t *testing.T) {
 	}
 }
 
+// TestValidateRejectsBadAuthTokenTTL 验证 auth.token-ttl-sec 的范围校验。
+// 这些值此前完全无校验：0 / 负数会让令牌签发即过期（登录成功但下一次请求即 401），
+// 超大值则在换算 time.Duration 时溢出为负。
+func TestValidateRejectsBadAuthTokenTTL(t *testing.T) {
+	cases := []struct {
+		name string
+		ttl  int
+	}{
+		{"零值", 0},
+		{"负数", -1},
+		{"超过 30 天上限", authTokenTTLMaxSec + 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := validConfig()
+			cfg.Auth.TokenTTLSec = tc.ttl
+			if err := cfg.validate(); err == nil {
+				t.Fatalf("token-ttl-sec=%d 应导致校验失败，却通过了", tc.ttl)
+			}
+		})
+	}
+}
+
+// TestValidateAcceptsBoundaryAuthTokenTTL 验证边界值可通过（1 秒与 30 天整）。
+func TestValidateAcceptsBoundaryAuthTokenTTL(t *testing.T) {
+	for _, ttl := range []int{1, authTokenTTLMaxSec} {
+		cfg := validConfig()
+		cfg.Auth.TokenTTLSec = ttl
+		if err := cfg.validate(); err != nil {
+			t.Fatalf("token-ttl-sec=%d 应通过校验，却失败：%v", ttl, err)
+		}
+	}
+}
+
+// validConfig 返回一份能通过全部校验的最小配置，供范围校验用例改单项后复用。
+func validConfig() Config {
+	cfg := Default()
+	cfg.HTTPAddr = ":8080"
+	cfg.Database.DSN = "file::memory:"
+	cfg.Auth.Username = "admin"
+	cfg.Auth.Password = "test-pass"
+	cfg.Auth.Secret = "test-secret"
+	return cfg
+}
+
 // TestDefaultHealthThresholdsValid 默认健康阈值满足 degraded<ttl<offline 序关系（FR-28）。
 func TestDefaultHealthThresholdsValid(t *testing.T) {
 	setAuthEnv(t)

@@ -81,17 +81,28 @@ class ScheduleResultTest {
     }
 
     @Test
-    fun `state 为 null 时按选中与否兜底推导`() {
-        val hit = ScheduleResult(chosen, "trace-1", DecisionSource.CONTROL_PLANE, null, null)
+    fun `六参构造器拒绝 state 为 null 而非兜底成 NO_CANDIDATE`() {
+        // 契约：带三态的构造器要求实现方显式给出结论。若在此兜底成 NO_CANDIDATE，
+        // 一次「可重试」的 UNAVAILABLE 会被静默印成「稳定事实、重试无用」。
+        assertFailsWith<IllegalArgumentException> {
+            ScheduleResult(chosen, "trace-1", DecisionSource.CONTROL_PLANE, null, null)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ScheduleResult(null, "trace-2", DecisionSource.LOCAL_FALLBACK, "no_candidate", null)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ScheduleResult(null, "trace-3", DecisionSource.LOCAL_FALLBACK, "no_candidate_in_scope", null, 5)
+        }
+    }
+
+    @Test
+    fun `四参兼容构造器仍按选中与否兜底推导`() {
+        // 兜底语义只保留在 4 参兼容构造器：它是「没给结论就用 chosen 推」的旧接口。
+        val hit = ScheduleResult(chosen, "trace-1", DecisionSource.CONTROL_PLANE, null)
         assertEquals(ScheduleState.CHOSEN, hit.state())
 
-        val miss = ScheduleResult(null, "trace-2", DecisionSource.LOCAL_FALLBACK, "no_candidate", null)
+        val miss = ScheduleResult(null, "trace-2", DecisionSource.LOCAL_FALLBACK, "no_candidate")
         assertEquals(ScheduleState.NO_CANDIDATE, miss.state())
-
-        val missWithCount =
-            ScheduleResult(null, "trace-3", DecisionSource.LOCAL_FALLBACK, "no_candidate_in_scope", null, 5)
-        assertEquals(ScheduleState.NO_CANDIDATE, missWithCount.state())
-        assertEquals(5, missWithCount.admissionExcludedCount())
     }
 
     @Test

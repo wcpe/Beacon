@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"mime"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -103,6 +104,38 @@ func (h *MCPProtocolHandler) accept(w http.ResponseWriter, r *http.Request) bool
 	return true
 }
 
+// clientIPMaxLen 与 model.MCPInvocation.ClientIP 的列宽（size:45）对齐。
+// 超长值写入 MySQL strict 模式会报 1406，而该错误对 async_daily_writer 而言是确定性失败——
+// 重试 3 次结果不变，最终整批（含同批他人的）审计流水被丢弃。故入口处必须截断。
+const clientIPMaxLen = 45
+
+// trustedMCPClientIP 取受信反代注入的 X-Forwarded-For 首段作为客户端地址。
+//
+// 该值是**观测字段而非安全边界**，但会直接进入审计落库路径，故在此做归一化：
+// 能解析为合法 IP 就取规范形式（同时去掉端口、方括号等噪声），否则去掉控制字符并截断到列宽。
+// 不可信输入因此不可能超出 client_ip 列能容纳的长度，避免单行超限拖垮整批审计写入。
 func trustedMCPClientIP(r *http.Request) string {
-	return strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0])
+	raw := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0])
+	if raw == "" {
+		return ""
+	}
+	// 常见形态 "1.2.3.4:5678" 或 "[::1]:5678"：去掉端口后再尝试解析。
+	host := raw
+	if h, _, err := net.SplitHostPort(raw); err == nil {
+		host = h
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
+		return ip.String()
+	}
+	// 非 IP 形态（脏头 / 伪造值）：剔除控制字符后截断，保证不超列宽、不破坏日志。
+	cleaned := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, raw)
+	if len(cleaned) > clientIPMaxLen {
+		cleaned = cleaned[:clientIPMaxLen]
+	}
+	return cleaned
 }

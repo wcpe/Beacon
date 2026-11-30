@@ -61,6 +61,15 @@ public interface BeaconAgent {
      * <p>阻塞当前线程至多 {@code timeoutMillis} 毫秒；已就绪则立即返回。等待判据是「首次注册成功」
      * 而非「zone 非空」——未指派 zone 是合法终态。{@code timeoutMillis <= 0} 表示不阻塞、只查当前是否已就绪。</p>
      *
+     * <p><b>线程纪律</b>：本方法是本门面上<b>唯一会阻塞调用线程</b>的原语，且 {@code timeoutMillis}
+     * 由调用方决定、可设成任意大。因此<b>禁止在 MC 主线程调用</b>，请在异步线程使用——
+     * 与 {@link Discovery} 各方法的线程约束一致。在主线程调用会让一次等待直接变成服务器卡顿，
+     * 违背「fail-static 不阻断玩家进服」的硬边界。</p>
+     *
+     * <p><b>中断语义</b>：等待被中断时，实现会恢复中断标志并返回当前就绪状态，
+     * <b>不抛 interrupt 异常</b>；调用方若需要感知中断，请自行在返回后检查
+     * {@link Thread#isInterrupted()}。</p>
+     *
      * @return true=已就绪（注册成功过）；false=超时仍未就绪（如控制面不可用）
      */
     boolean awaitRegistered(long timeoutMillis);
