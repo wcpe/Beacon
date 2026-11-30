@@ -7,6 +7,27 @@
     <link rel="icon" href="/logo.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/logo.svg" />
     <title>Beacon</title>
+    <!-- 首帧主题预置：在 React 挂载前按 localStorage 偏好把 .dark 打到 <html> 上，
+         避免「先渲染成亮色、随后才切暗色」的闪烁。判定逻辑须与 src/state/theme.ts 保持一致。 -->
+    <script>
+      ;(function () {
+        try {
+          var pref = localStorage.getItem('beacon.theme')
+          var resolved =
+            pref === 'light' || pref === 'dark'
+              ? pref
+              : window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+          if (resolved === 'dark') {
+            document.documentElement.classList.add('dark')
+          }
+          document.documentElement.style.colorScheme = resolved
+        } catch (e) {
+          // 隐私模式等场景忽略：退化为亮色，不影响渲染
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

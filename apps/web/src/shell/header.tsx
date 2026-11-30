@@ -14,6 +14,7 @@ import { useShellStore } from '../store'
 import CommandPalette from './command-palette'
 import EnvFilter from './env-filter'
 import LanguageMenu from './language-menu'
+import ThemeMenu from './theme-menu'
 import MetricsStrip from './metrics-strip'
 import ControlPlaneResources from './control-plane-resources'
 import NotificationsMenu from './notifications-menu'
@@ -42,10 +43,13 @@ function HeaderUtilities({
       >
         <Search className="size-4" />
       </Button>
-      {/* 语言是硬功能入口，不能在小屏直接消失：sm 起就保留（手机横屏/平板可用）。
+      {/* 语言与主题都是硬功能入口，不能在小屏直接消失：sm 起就保留（手机横屏/平板可用）。
           刷新则只在 lg 起显示，小屏可下拉整页刷新，避免占用宝贵横向空间。 */}
       <div data-slot="header-language-compact" className="hidden sm:inline-flex">
         <LanguageMenu />
+      </div>
+      <div data-slot="header-theme-compact" className="hidden sm:inline-flex">
+        <ThemeMenu />
       </div>
       <NotificationsMenu />
       <div data-slot="header-refresh-compact" className="hidden lg:inline-flex">
