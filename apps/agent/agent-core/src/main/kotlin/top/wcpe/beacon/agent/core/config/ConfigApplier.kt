@@ -43,8 +43,14 @@ class ConfigApplier(
             }
         }
 
-        // 广播变更给业务插件。
-        adapter.publishConfigChanged(changed, result.md5)
+        // 广播变更给业务插件。返回值是逐监听器隔离执行后的聚合报告：
+        // 交付路径据此做一票否决（回执 failed），而周期同步路径不能让单个插件失败中断同步循环，
+        // 故这里只记录明细后照常返回 true——但**必须记录**，否则插件重载失败在这条路径上完全不可见，
+        // 正是 specs/delivery-reload-ack.md 要堵的「假成功」形态（见该规格 §3.3 与任务项）。
+        val report = adapter.publishConfigChanged(changed, result.md5)
+        if (report.hasFailures) {
+            adapter.error("配置变更派发存在失败：${report.failureSummary()}", null)
+        }
         adapter.info("有效配置已更新，md5=${result.md5}，变更项=${changed.size}")
         return true
     }
