@@ -95,7 +95,7 @@ public final class BeaconSubscription implements AutoCloseable {
      * 推进订阅状态：若 agent 已就绪而本句柄尚未绑定到其当前门面，则注册底层监听并重放一次当前值。
      *
      * <p>由下游在既有 tick / 心跳里周期调用，用于补上「subscribe 时 agent 未就绪」「agent reload 换新门面」
-     * 两类竞态。已绑定且门面未变时本方法为幂等空操作。close 后为空操作。</p>
+     * 与「绑定仍在但基线重放未完成」三类竞态。已绑定、门面未变且基线完成时本方法为幂等空操作。close 后为空操作。</p>
      */
     public synchronized void pump() {
         if (closed) {
@@ -125,23 +125,27 @@ public final class BeaconSubscription implements AutoCloseable {
             // 基线永久丢失（见下方 replayCurrent 失败/零匹配分支）。
             return;
         }
-        // 门面换了实例（reload）、首次注册，或上次基线重放未完成：先解绑旧的再绑新的。
+        // 只有绑定对象本身变化（首次注册 / reload 换门面）才注销旧监听；同一门面只补基线重放时必须保留
+        // live handle。否则 unregister/register 之间存在空窗，fireChanged 一旦在此时快照监听表，本次派发会漏掉
+        // 该插件，而交付热重载不回写有效配置 store，基线重放也无法事后补救这次通知。
         // 换门面时重置失败计数；同一门面上的重放重试必须沿用计数，否则永远攒不到上限，
         // 会以 tick 频率持续冲击下游代码。
         if (config != boundConfig) {
             replayAttempts = 0;
-        }
-        forgetBinding();
-        // 注册与重放整体兜 Throwable：本方法由下游在既有 tick / 心跳里周期调用，
-        // 任何异常逃逸都会打断下游 tick，违背 fail-static 不阻断的硬边界。
-        // 两类已知抛出点：registerTo 在旧 agent jar 上抛 NoSuchMethodError；
-        // replayCurrent 内部回调下游插件代码，抛异常是常态。
-        try {
-            handle = registerTo(config);
-        } catch (Throwable t) {
-            // 注册失败：不置位 boundConfig，下轮 pump 重试。
             forgetBinding();
-            return;
+        }
+        if (handle == null) {
+            // 注册与重放整体兜 Throwable：本方法由下游在既有 tick / 心跳里周期调用，
+            // 任何异常逃逸都会打断下游 tick，违背 fail-static 不阻断的硬边界。
+            // 两类已知抛出点：registerTo 在旧 agent jar 上抛 NoSuchMethodError；
+            // replayCurrent 内部回调下游插件代码，抛异常是常态。
+            try {
+                handle = registerTo(config);
+            } catch (Throwable t) {
+                // 注册失败：不置位 boundConfig，下轮 pump 重试。
+                forgetBinding();
+                return;
+            }
         }
         try {
             replayCurrent(agent, config);

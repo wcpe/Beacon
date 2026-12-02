@@ -1,6 +1,7 @@
 package top.wcpe.beacon.agent.kit;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import top.wcpe.beacon.agent.api.BeaconAgent;
 import top.wcpe.beacon.agent.api.BeaconAgentProvider;
@@ -31,6 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li><b>P0-2 重放失败可重试</b>：绑定成功但基线重放失败时，不得因「已绑定」而永久跳过重放。</li>
  *   <li><b>P0-3 快照双读校验</b>：{@code dataIds()} 与 {@code effectiveMd5()} 之间若发生提交，
  *       必须放弃本次重放给出的错配快照，而不是把旧内容配上新 md5 交给下游。</li>
+ *   <li><b>P0-4 重试不重注册</b>：同一门面仅补基线重放时不得注销/重建 live handle，
+ *       避免注销空窗内漏掉真实配置派发。</li>
  * </ul>
  */
 class BeaconSubscriptionContractTest {
@@ -103,6 +106,29 @@ class BeaconSubscriptionContractTest {
 
         // 若「已绑定 ⇒ 永久跳过」，调用次数会停在 1—2；这里应达到 3 次。
         assertEquals(3, calls.get());
+    }
+
+    @Test
+    @DisplayName("重放失败重试时保留现有监听句柄")
+    void replayRetryKeepsLiveListenerHandle() {
+        FakeAgent agent = new FakeAgent();
+        agent.dataIds = Arrays.asList("plugins/Foo/a.yml");
+        agent.effectiveMd5 = "md5-1";
+        BeaconAgentProvider.register(agent);
+
+        AtomicInteger calls = new AtomicInteger();
+        BeaconSubscription subscription = new BeaconSubscription((ids, md5) -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new IllegalStateException("瞬时失败");
+            }
+        });
+
+        assertEquals(1, agent.registerCount, "构造期只应注册一次底层监听");
+        assertDoesNotThrow(subscription::pump);
+
+        assertEquals(2, calls.get(), "同一门面上的重放失败应继续重试");
+        assertEquals(0, agent.removeCount, "仅重试基线时不得注销现有监听句柄");
+        assertEquals(1, agent.registerCount, "仅重试基线时不得重新注册监听句柄");
     }
 
     @Test
@@ -198,6 +224,8 @@ class BeaconSubscriptionContractTest {
         List<String> md5Sequence;
         /** 非空时 onChange 直接抛出，用于模拟旧 agent jar 的 LinkageError。 */
         Throwable registerThrows;
+        int registerCount;
+        int removeCount;
         private int seqCursor;
 
         @Override
@@ -240,8 +268,8 @@ class BeaconSubscriptionContractTest {
                     if (self.registerThrows != null) {
                         sneakyThrow(self.registerThrows);
                     }
-                    return () -> {
-                    };
+                    self.registerCount++;
+                    return () -> self.removeCount++;
                 }
 
                 @Override
@@ -249,8 +277,8 @@ class BeaconSubscriptionContractTest {
                     if (self.registerThrows != null) {
                         sneakyThrow(self.registerThrows);
                     }
-                    return () -> {
-                    };
+                    self.registerCount++;
+                    return () -> self.removeCount++;
                 }
             };
         }
