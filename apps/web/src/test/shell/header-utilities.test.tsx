@@ -91,6 +91,13 @@ describe('页眉工具 FR-193～196', () => {
     // 语言是硬功能入口，sm 起就保留（平板/手机横屏可用）；刷新仅 lg 起，小屏靠下拉整页刷新。
     expect(document.querySelector('[data-slot="header-language-compact"]')).toHaveClass('hidden', 'sm:inline-flex')
     expect(document.querySelector('[data-slot="header-refresh-compact"]')).toHaveClass('hidden', 'lg:inline-flex')
+    // 右侧工具区必须按内容实际宽度占位，剩余宽度由独立 spacer 吸收；
+    // 若工具区自身 flex-1 + min-w-0，320px 下会被压窄并借 justify-end 向左溢出，
+    // 让搜索按钮盖住 EnvFilter 箭头（Devin Review 回归）。
+    const tools = document.querySelector('[data-slot="theme-menu-trigger"]')?.closest('div.flex.items-center.justify-end')
+    expect(tools).toHaveClass('flex-none')
+    expect(tools).not.toHaveClass('min-w-0')
+    expect(tools?.previousElementSibling).toHaveClass('min-w-0', 'flex-1')
   })
 
   it('窄屏账户入口保留可访问的头像触发器', () => {

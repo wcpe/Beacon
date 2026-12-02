@@ -45,8 +45,6 @@ function HeaderUtilities({
         <Search className="size-4" />
       </Button>
       {/* 主题是硬功能入口，任何视口都必须可达——手机竖屏同样需要切换亮/暗。
-          各按钮自身 shrink-0：右侧工具区允许收缩，但按钮不许被压扁重叠，
-          否则 320px 级窄屏下会盖住左侧 EnvFilter 的下拉箭头。
           语言沿用既有的 sm 起显示；刷新只在 lg 起显示，小屏可下拉整页刷新。 */}
       <div className="shrink-0">
         <ThemeMenu />
@@ -109,10 +107,12 @@ export default function Header() {
         {/* 环境 / 命名空间选择器固定在左侧：所有页面（含 /approvals）统一渲染 */}
         <EnvFilter />
         <ControlPlaneResources isRefreshing={isRefreshing} />
-        {/* 右侧工具区：min-w-0 允许它在窄屏收缩，避免挤压左侧 EnvFilter。
-            收缩时靠各按钮自身的 shrink-0 保持可点尺寸，从而不会出现「按钮压到左侧
-            选择器上、点箭头变成点搜索」的重叠（见 HeaderUtilities 内各按钮）。 */}
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
+        {/* 弹性 spacer 吃掉剩余宽度；右侧工具区按内容实际宽度占位（flex-none）。
+            这是窄屏不重叠的关键：工具区若允许缩到比按钮组更窄，justify-end 会让超出的
+            按钮向左溢出，盖住 EnvFilter 的下拉箭头（点箭头变成点搜索）。EnvFilter 自身
+            min-w-0 + 文本 truncate，负责吸收窄屏收缩。 */}
+        <div className="min-w-0 flex-1" aria-hidden />
+        <div className="flex flex-none items-center justify-end gap-1">
           <HeaderUtilities
             onOpenSearch={() => {
               setPaletteOpen(true)
