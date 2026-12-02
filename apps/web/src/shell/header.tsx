@@ -43,13 +43,12 @@ function HeaderUtilities({
       >
         <Search className="size-4" />
       </Button>
-      {/* 语言与主题都是硬功能入口，不能在小屏直接消失：sm 起就保留（手机横屏/平板可用）。
-          刷新则只在 lg 起显示，小屏可下拉整页刷新，避免占用宝贵横向空间。 */}
+      {/* 主题是硬功能入口，任何视口都必须可达——手机竖屏同样需要切换亮/暗。
+          故不加 hidden 断点，始终渲染（图标按钮仅占 1 个 icon-sm 宽度，挤压可接受）。
+          语言沿用既有的 sm 起显示；刷新只在 lg 起显示，小屏可下拉整页刷新。 */}
+      <ThemeMenu />
       <div data-slot="header-language-compact" className="hidden sm:inline-flex">
         <LanguageMenu />
-      </div>
-      <div data-slot="header-theme-compact" className="hidden sm:inline-flex">
-        <ThemeMenu />
       </div>
       <NotificationsMenu />
       <div data-slot="header-refresh-compact" className="hidden lg:inline-flex">

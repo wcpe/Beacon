@@ -112,8 +112,10 @@ const clientIPMaxLen = 45
 // trustedMCPClientIP 取受信反代注入的 X-Forwarded-For 首段作为客户端地址。
 //
 // 该值是**观测字段而非安全边界**，但会直接进入审计落库路径，故在此做归一化：
-// 能解析为合法 IP 就取规范形式（同时去掉端口、方括号等噪声），否则去掉控制字符并截断到列宽。
-// 不可信输入因此不可能超出 client_ip 列能容纳的长度，避免单行超限拖垮整批审计写入。
+// 能解析为合法 IP 就取规范形式（同时去掉端口、方括号等噪声），
+// 否则只保留可打印 ASCII 并截断到列宽。
+// 两条路径的结果都保证：合法 UTF-8、长度不超 client_ip 列宽，
+// 从而使不可信输入无法借"超长"或"非法编码"拖垮整批审计写入。
 func trustedMCPClientIP(r *http.Request) string {
 	raw := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0])
 	if raw == "" {
@@ -127,13 +129,21 @@ func trustedMCPClientIP(r *http.Request) string {
 	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
 		return ip.String()
 	}
-	// 非 IP 形态（脏头 / 伪造值）：剔除控制字符后截断，保证不超列宽、不破坏日志。
+	// 非 IP 形态（脏头 / 伪造值）：只保留可打印 ASCII 再截断。
+	//
+	// 这里刻意不保留非 ASCII 字符，而不是"按字节截断后保留 UTF-8"：
+	//   - 该字段是 IP 列的观测值，非 IP 的脏值本身就是无效数据，没有保留原意可言；
+	//   - 按字节截断可能切断多字节字符，产出**非法 UTF-8**，MySQL strict 模式会以 1366
+	//     （Incorrect string value）拒绝写入——与 1406 同样属于确定性失败，
+	//     最终仍会拖垮整批审计写入。即"修掉超长"却换个错误码复发。
+	// 只留可打印 ASCII 后，结果既是合法 UTF-8（ASCII 是其子集），又天然不超列宽。
 	cleaned := strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r > 0x7e {
 			return -1
 		}
 		return r
 	}, raw)
+	// 按字节截断在纯 ASCII 下等价于按字符截断，不会切断字符。
 	if len(cleaned) > clientIPMaxLen {
 		cleaned = cleaned[:clientIPMaxLen]
 	}

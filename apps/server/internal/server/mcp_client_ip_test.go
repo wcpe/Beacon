@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // TestTrustedMCPClientIP 守护审计落库的入口归一化：该返回值会直接写入
@@ -28,6 +29,14 @@ func TestTrustedMCPClientIP(t *testing.T) {
 		{"非 IP 脏值原样保留但不超限", "not-an-ip", "not-an-ip"},
 		{"超长非 IP 值被截断到列宽", longIPv6, longIPv6[:clientIPMaxLen]},
 		{"控制字符被剔除", "1.2.3.4\x00\x01evil", "1.2.3.4evil"},
+		// 回归：按字节截断会切断多字节字符，产出非法 UTF-8，MySQL strict 模式以 1366 拒绝，
+		// 与 1406 同样会拖垮整批审计写入。故非 IP 脏值只保留可打印 ASCII。
+		{
+			"含中文的脏头不产生非法 UTF-8",
+			strings.Repeat("a", 44) + "中文攻击",
+			strings.Repeat("a", 44),
+		},
+		{"非 ASCII 字符被剔除", "1.2.3.4-中文", "1.2.3.4-"},
 	}
 
 	for _, tc := range cases {
@@ -43,6 +52,11 @@ func TestTrustedMCPClientIP(t *testing.T) {
 			// 兜底断言：无论输入如何，结果都不得超过列宽。
 			if len(got) > clientIPMaxLen {
 				t.Fatalf("结果长度 %d 超过列宽 %d：%q", len(got), clientIPMaxLen, got)
+			}
+			// 兜底断言：结果必须是合法 UTF-8。按字节截断多字节字符会产出非法编码，
+			// MySQL strict 模式以 1366 拒绝，导致整批审计写入被丢弃。
+			if !utf8.ValidString(got) {
+				t.Fatalf("结果不是合法 UTF-8（会触发 MySQL 1366）：%q 字节=% x", got, []byte(got))
 			}
 		})
 	}
