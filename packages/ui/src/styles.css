@@ -72,6 +72,7 @@
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
@@ -130,6 +131,8 @@
   --popover-foreground: oklch(0.203 0.03 266);
   /* 品牌靛蓝 #4f46e5：主操作按钮 / 链接 / 选中 / 图表主线 */
   --primary: oklch(0.511 0.234 277);
+  /* 亮色 hover 加深一档（沿用原 brand-600），保证白字对比度只升不降 */
+  --primary-hover: oklch(0.455 0.238 277);
   --primary-foreground: oklch(0.985 0 0);
   /* 次面 #fbfbfd 作 secondary 底；secondary 文字用正文墨 #3d4657 */
   --secondary: oklch(0.988 0.0012 277);
@@ -212,6 +215,9 @@
   --popover-foreground: oklch(0.985 0 0);
   /* 品牌靛蓝（暗底提亮）：主操作 / 链接 / 选中 */
   --primary: oklch(0.62 0.2 277);
+  /* 暗色 hover 不能沿用 brand-600：该令牌在暗色语义里是「浅底上的亮字」（0.88），
+     当实底按钮背景会把白字对比度压到不可读。主按钮 hover 反而加深，保住近白文字。 */
+  --primary-hover: oklch(0.5 0.19 277);
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.28 0.02 277);
   --secondary-foreground: oklch(0.985 0 0);
