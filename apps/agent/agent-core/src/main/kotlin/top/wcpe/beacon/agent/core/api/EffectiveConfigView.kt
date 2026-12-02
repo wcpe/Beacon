@@ -5,6 +5,7 @@ import top.wcpe.beacon.agent.api.DataIdPrefix
 import top.wcpe.beacon.agent.api.EffectiveConfig
 import top.wcpe.beacon.agent.api.ListenerHandle
 import top.wcpe.beacon.agent.core.config.EffectiveConfigStore
+import java.util.Collections
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -153,10 +154,19 @@ class EffectiveConfigView(
          * 1. 无前缀 → 原样返回（含空集合也照常回调，保持既有行为不变）。
          * 2. 有前缀且零匹配 → null，跳过（这才是「不被无关唤醒」）。
          * 3. 有前缀且部分匹配 → 只给匹配项，插件无需再自行筛选，且不会顺手读到别人的文件。
+         *
+         * <p>无前缀分支返回**不可变视图**而非入参本身：该集合会被同批多个无前缀监听器共享，
+         * 而 dispatchAll 是真并发。包装成不可变后，插件若误改会立刻抛
+         * UnsupportedOperationException，而不是静默污染其它插件的入参与本次重载报告。</p>
          */
         fun relevantSubsetOf(changedDataIds: Set<String>): Set<String>? {
             if (!DataIdPrefix.isFiltering(pathPrefix)) {
-                return changedDataIds
+                // 已包装过就不再重复包装，避免同一批里多层套壳。
+                return if (changedDataIds.javaClass.name.contains("Unmodifiable")) {
+                    changedDataIds
+                } else {
+                    Collections.unmodifiableSet(changedDataIds)
+                }
             }
             val matched = DataIdPrefix.filter(pathPrefix, changedDataIds)
             return matched.ifEmpty { null }

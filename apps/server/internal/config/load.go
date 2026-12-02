@@ -121,6 +121,10 @@ func applyEnv(cfg *Config) {
 // validate 校验关键项，缺失即 fail-fast（中文报错）。
 // validateMCP 校验启用 MCP 时的公网基址与可信代理网段（FR-212；内网直连见 FR-222）。
 // 拆为独立方法，避免 validate 内嵌套过深触发 nestif 门禁。
+// authTokenTTLMaxSec 是令牌有效期上限（30 天）：给运维留足空间，同时挡住
+// 「换算 time.Duration 时溢出」与「令牌实质永不过期」两类的错误配置。
+const authTokenTTLMaxSec = 30 * 24 * 60 * 60
+
 func (c Config) validateMCP() error {
 	if !c.MCP.Enabled {
 		return nil
@@ -217,6 +221,15 @@ func (c Config) validate() error {
 	}
 	if strings.TrimSpace(c.Auth.Secret) == "" {
 		return fmt.Errorf("配置校验失败: 令牌签名密钥不能为空（经环境变量或当前目录 .env 文件的 BEACON_AUTH_SECRET 注入）")
+	}
+	// 令牌有效期须为正且不超过上限：0 / 负数会让令牌签发即过期（登录成功但下一次请求即 401，
+	// 极难排查），超大值则在 main 侧换算 time.Duration 时溢出为负。
+	if c.Auth.TokenTTLSec <= 0 {
+		return fmt.Errorf("配置校验失败: auth.token-ttl-sec 须为正（单位：秒），实际 %d", c.Auth.TokenTTLSec)
+	}
+	if c.Auth.TokenTTLSec > authTokenTTLMaxSec {
+		return fmt.Errorf("配置校验失败: auth.token-ttl-sec 不得超过 %d 秒（30 天），实际 %d",
+			authTokenTTLMaxSec, c.Auth.TokenTTLSec)
 	}
 	switch strings.ToUpper(c.Log.Level) {
 	case "ERROR", "WARN", "INFO", "DEBUG":

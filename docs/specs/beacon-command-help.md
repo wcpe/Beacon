@@ -22,7 +22,7 @@ FR-17 已给 agent 落地本地运维根命令 `/beacon`（status/reload/reconne
 
 ## 3. 设计（怎么做）
 
-### 文案单一来源（core，TabooLib-free，守 [ADR-0005](adr/0005-agent-transport-codec-abstraction.md)）
+### 文案单一来源（core，TabooLib-free，守 [ADR-0005](../adr/0005-agent-transport-codec-abstraction.md)）
 
 所有帮助 / 提示文案仍收敛在 `agent-core` 的 `OpsCommandText`（纯对象、无平台依赖、双端壳共用）：
 - 新增 `Subcommand(name, usage)` 值对象 + 权威清单 `SUBCOMMANDS`（顺序即展示顺序）；`USAGE_HEADER` / `USAGE_LINES` / `HELP_LINES` 均由它派生，新增子命令只改一处（杜绝复制粘贴、防文案漂移）。

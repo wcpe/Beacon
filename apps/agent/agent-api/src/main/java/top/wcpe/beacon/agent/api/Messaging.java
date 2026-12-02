@@ -86,7 +86,18 @@ public interface Messaging {
     /**
      * 按玩家寻址：解析玩家当前所在服后定向发送（依赖 beacon-proxy 维护的玩家名册）。
      *
-     * @return true=已解析并投递；false=名册无此玩家（找不到目标兜底，调用方可重试 / 丢弃）
+     * <p><b>返回值语义随通道而异，不可用作「已送达」确认</b>：</p>
+     * <ul>
+     *   <li>Redis 通道（注入本地名册）：{@code true} = 已解析到目标服并投递；
+     *       {@code false} = 名册无此玩家（找不到目标兜底，调用方可重试 / 丢弃）。</li>
+     *   <li>HTTP 中转通道（未注入本地名册）：恒返回 {@code true}，表示<b>已提交控制面解析</b>；
+     *       玩家是否在线由控制面按连接明细名册判定，不在线只记 failed，
+     *       <b>不会反映在本返回值上</b>。</li>
+     * </ul>
+     *
+     * <p>若业务需要「确认送达」，请改用带回执的消息语义，不要依赖本方法的布尔值。</p>
+     *
+     * @return {@code true}=已解析到目标（Redis）/ 已提交解析（HTTP）；{@code false}=名册无此玩家（仅 Redis 通道会出现）
      * @throws IllegalStateException 模块不可用 / 未配置玩家位置解析
      */
     boolean sendToPlayer(String playerName, String type, Object payload);

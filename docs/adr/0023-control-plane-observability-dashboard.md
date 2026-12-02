@@ -6,7 +6,7 @@
 
 控制面当前的运行可见性只有「当前快照」一层，且不完整：
 
-- 实例的负载指标只有 `PlayerCount` / `TPS`（[`registry.go`](../../internal/runtime/registry.go) 标注「仅展示不参与决策」），**没有内存、没有 CPU**。
+- 实例的负载指标只有 `PlayerCount` / `TPS`（[`registry.go`](../../apps/server/internal/runtime/registry.go) 标注「仅展示不参与决策」），**没有内存、没有 CPU**。
 - agent report 载荷（`BeaconApiClient.report`）只发 `playerCount` / `tps`，而 `AgentLifecycle` 当前**恒报 0**（壳层未注入真值），管理台看到的人数/TPS 是假的。
 - 注册/健康是内存真源（[ADR-0003](0003-no-redis-in-mvp.md)），**只有此刻、没有历史**：无法回答「过去一段时间这台服人数怎么变化」「哪台服在掉 TPS」。
 - [ADR-0020](0020-prometheus-metrics-observability.md) 已用 Prometheus client 暴露 `/metrics`，但那是给**外部**监控系统（Prometheus/Grafana）抓取的运维出口，需要另搭一套外部栈才能看图；运维想在 **Beacon 管理台内**直接看到全集群负载总览与趋势，目前无处可看。

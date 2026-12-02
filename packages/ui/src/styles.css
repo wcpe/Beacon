@@ -16,7 +16,9 @@
   --font-sans: 'Geist Variable', sans-serif;
   /* B 版设计语言扩展令牌：次面 / 强边框 / 四级墨阶 / 双层阴影 / 状态浅底描边。
      统一由页面与组件引用（如 bg-surface-2 / text-ink-3 / shadow-card / border-ok-bd），禁止各处硬编码 hex。 */
+  --color-surface-1: var(--surface-1);
   --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
   --color-border-strong: var(--border-strong);
   --color-ink-1: var(--ink-1);
   --color-ink-2: var(--ink-2);
@@ -25,7 +27,10 @@
   --color-brand: var(--brand);
   --color-brand-50: var(--brand-50);
   --color-brand-100: var(--brand-100);
+  --color-brand-200: var(--brand-200);
+  --color-brand-300: var(--brand-300);
   --color-brand-600: var(--brand-600);
+  --color-brand-700: var(--brand-700);
   /* 状态语义色 + 浅底 + 描边（仅用于状态药丸 / 告警等级 / KPI 图标角标） */
   --color-ok: var(--ok);
   --color-ok-bg: var(--ok-bg);
@@ -67,6 +72,7 @@
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
@@ -125,6 +131,8 @@
   --popover-foreground: oklch(0.203 0.03 266);
   /* 品牌靛蓝 #4f46e5：主操作按钮 / 链接 / 选中 / 图表主线 */
   --primary: oklch(0.511 0.234 277);
+  /* 亮色 hover 加深一档（沿用原 brand-600），保证白字对比度只升不降 */
+  --primary-hover: oklch(0.455 0.238 277);
   --primary-foreground: oklch(0.985 0 0);
   /* 次面 #fbfbfd 作 secondary 底；secondary 文字用正文墨 #3d4657 */
   --secondary: oklch(0.988 0.0012 277);
@@ -150,8 +158,10 @@
   --radius: 0.75rem;
 
   /* ---- B 版扩展原始令牌（供 @theme inline 映射为 Tailwind 工具类） ---- */
-  /* 次面 #fbfbfd：搜索框 / 表格斑马 / 区域标签底 */
+  /* 三级面阶：#ffffff 主面（卡片）/ #fbfbfd 次面（搜索框、表格斑马、区域标签底）/ #f4f5f8 更深的嵌入面（骨架屏、内嵌区块） */
+  --surface-1: oklch(1 0 0);
   --surface-2: oklch(0.988 0.0012 277);
+  --surface-3: oklch(0.957 0.003 264);
   /* 强边框 #e2e5ea：搜索框 / 分隔更清晰处 */
   --border-strong: oklch(0.905 0.005 264);
   /* 四级墨阶：标题 #0f1729 / 正文 #3d4657 / 次要 #6b7385 / 弱标签 #9aa1b0 */
@@ -159,9 +169,12 @@
   --ink-2: oklch(0.375 0.025 264);
   --ink-3: oklch(0.52 0.022 266);
   --ink-4: oklch(0.685 0.018 266);
-  /* 靛蓝品牌四档 #4f46e5 / #4338ca / #eef0fe / #e0e2fb */
+  /* 靛蓝品牌档：50/100/200/300 为浅底档（逐级加深的描边），600/700 为文字档（逐级加深） */
   --brand: oklch(0.511 0.234 277);
   --brand-600: oklch(0.455 0.238 277);
+  --brand-700: oklch(0.395 0.2 277);
+  --brand-300: oklch(0.82 0.09 277);
+  --brand-200: oklch(0.885 0.06 280);
   --brand-50: oklch(0.958 0.021 282);
   --brand-100: oklch(0.915 0.035 282);
   /* 状态语义色：ok #16a34a / warn #d97706 / crit #dc2626 / off #94a3b8，各配浅底 + 描边 */
@@ -202,6 +215,9 @@
   --popover-foreground: oklch(0.985 0 0);
   /* 品牌靛蓝（暗底提亮）：主操作 / 链接 / 选中 */
   --primary: oklch(0.62 0.2 277);
+  /* 暗色 hover 不能沿用 brand-600：该令牌在暗色语义里是「浅底上的亮字」（0.88），
+     当实底按钮背景会把白字对比度压到不可读。主按钮 hover 反而加深，保住近白文字。 */
+  --primary-hover: oklch(0.5 0.19 277);
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.28 0.02 277);
   --secondary-foreground: oklch(0.985 0 0);
@@ -221,16 +237,27 @@
   --chart-5: oklch(0.7 0.15 230);
 
   /* ---- 暗色下的 B 版扩展令牌（保持语义一致、深底适配） ---- */
+  /* 三级面阶：暗色下 1 最浅（浮起卡片）/ 2 次面 / 3 更深（骨架屏、内嵌区块），与亮色语义对应但方向适配深底 */
+  --surface-1: oklch(0.235 0.013 277);
   --surface-2: oklch(0.24 0.014 277);
+  --surface-3: oklch(0.28 0.016 277);
   --border-strong: oklch(1 0 0 / 16%);
   --ink-1: oklch(0.985 0 0);
   --ink-2: oklch(0.88 0.01 277);
   --ink-3: oklch(0.72 0.02 277);
   --ink-4: oklch(0.6 0.02 277);
-  --brand: oklch(0.62 0.2 277);
-  --brand-600: oklch(0.55 0.2 277);
-  --brand-50: oklch(0.3 0.05 277);
-  --brand-100: oklch(0.34 0.06 277);
+  /* 品牌档（暗色）：必须重建「浅底 + 深字」的方向。
+     亮色下 brand-50(0.958) 当最浅底、brand-600(0.455) 当深字；
+     暗色若沿用原值会让 brand-50 变深(0.30)、brand-600 也偏暗(0.55)，
+     bg-brand-50 text-brand-600 的对比度掉到 2.65:1（WCAG AA 要求 4.5:1）。
+     故暗色下把「底」压到更深（0.26 一带）、把「字」提到很亮（0.88），恢复浅底深字语义。 */
+  --brand: oklch(0.72 0.17 277);
+  --brand-600: oklch(0.88 0.07 277);
+  --brand-700: oklch(0.93 0.05 277);
+  --brand-50: oklch(0.27 0.055 277);
+  --brand-100: oklch(0.32 0.07 277);
+  --brand-200: oklch(0.4 0.1 277);
+  --brand-300: oklch(0.5 0.13 277);
   --ok: oklch(0.72 0.16 150);
   --ok-bg: oklch(0.32 0.07 152);
   --ok-bd: oklch(0.42 0.09 152);
@@ -259,6 +286,14 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
+  }
+  /* 声明 color-scheme 让原生控件跟随主题：滚动条、<select>、<input type="date">、
+     自动填充底色、<dialog> 背板都依赖它。缺失时暗色界面里仍会渲染出白色滚动条等割裂效果。 */
+  :root {
+    color-scheme: light;
+  }
+  .dark {
+    color-scheme: dark;
   }
   body {
     @apply bg-background text-foreground;

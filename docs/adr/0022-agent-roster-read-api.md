@@ -1,6 +1,6 @@
 # ADR-0022：agent-api 暴露玩家位置名册只读查询
 
-**状态**：已接受
+**状态**：已接受；**决策 4 / 决策 5 的 Redis 实现与「备选方案」中对 HTTP 名册端点的否决均已被 [ADR-0063](0063-cross-server-message-control-plane-relay.md) 决策 4 取代**。现行实现是控制面 HTTP 端点 `GET /beacon/v2/agent/player-roster`（见 `apps/agent/agent-adapters/src/main/kotlin/top/wcpe/beacon/agent/adapters/HttpRosterDirectory.kt`），agent 侧已无任何 Redis 名册实现。决策 1-3 确立的「名册只读查询面」仍有效。
 
 ## 背景
 

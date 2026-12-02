@@ -42,9 +42,9 @@ public final class ScheduleResult {
     /**
      * 带三态结论的构造器（FR-244 新增）。
      *
-     * @param state 结论类别；实现方<b>必须</b>如实给出，不得把"决策没做成"报成
+     * @param state 结论类别；实现方应如实给出，不得把"决策没做成"报成
      *              {@link ScheduleState#NO_CANDIDATE}（那是另一类结论，恢复动作方向相反）；
-     *              {@code null} 按 {@code chosen} 兜底推导（见
+     *              {@code null} 按 {@code chosen} 兜底推导（兼容 1.5.0 既有调用方，见
      *              {@link #ScheduleResult(CandidateView, String, DecisionSource, String, ScheduleState, int)}）
      * @throws IllegalArgumentException {@code state} 与 {@code chosen} 自相矛盾（一致性校验见 6 参构造器）
      */
@@ -61,7 +61,8 @@ public final class ScheduleResult {
      * {@link ScheduleState#UNAVAILABLE} 必须不带。否则调用方按 {@link #state()} 读到的结论
      * 与 {@link #chosen()} 表达的结论会打架，而两个读数都是一眼可信的，
      * 谁也不会想到要去交叉验证。{@code state} 为 {@code null} 时仍按 {@code chosen} 兜底推导
-     * （选中了即 {@code CHOSEN}，未选中即 {@code NO_CANDIDATE}），故 {@code null} 不参与一致性校验。</p>
+     * （选中了即 {@code CHOSEN}，未选中即 {@code NO_CANDIDATE}），以兼容 1.5.0 已发布的公开构造器；
+     * 该推导表达不了 {@link ScheduleState#UNAVAILABLE}，故第一方实现必须显式传入非 null 结论。</p>
      *
      * @param admissionExcludedCount 本次因准入作用域被排除的候选台数；{@code < 0} 归 0。
      *                               它只统计**作用域那一类**排除（健康原因不算），故调用方可以据此

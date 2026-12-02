@@ -26,7 +26,7 @@
 
 涉及架构决策（推翻 ADR-0010 决策1「绝不深合并」）→ 另写 [ADR-0029](../adr/0029-file-tree-structured-deep-merge.md)，此处不重复决策正文。
 
-**单一改造点**：`internal/filetree` 的纯解析函数 `Resolve`。`files/manifest` 与 `files/content` 两端点都经 `FileEffectiveService.Resolve → filetree.Resolve` 取 `tree.Files`（[file_handler.go](../../internal/handler/file_handler.go) Content 复用同一结果），故只改 `Resolve` 一处，两端点同时生效。
+**单一改造点**：`internal/filetree` 的纯解析函数 `Resolve`。`files/manifest` 与 `files/content` 两端点都经 `FileEffectiveService.Resolve → filetree.Resolve` 取 `tree.Files`（[file_handler.go](../../apps/server/internal/handler/file_handler.go) Content 复用同一结果），故只改 `Resolve` 一处，两端点同时生效。
 
 - **格式探测**：导出纯函数 `FormatFromPath(path) (format string, structured bool)`，按后缀映射到 `merge.FormatYAML/JSON/Properties`；未知后缀 `structured=false`。发布期校验复用同一函数。
 - **Resolve 改造**：候选按 `path` 分组；每个 `path`：

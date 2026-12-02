@@ -14,6 +14,7 @@ import { useShellStore } from '../store'
 import CommandPalette from './command-palette'
 import EnvFilter from './env-filter'
 import LanguageMenu from './language-menu'
+import ThemeMenu from './theme-menu'
 import MetricsStrip from './metrics-strip'
 import ControlPlaneResources from './control-plane-resources'
 import NotificationsMenu from './notifications-menu'
@@ -35,6 +36,7 @@ function HeaderUtilities({
         type="button"
         size="icon-sm"
         variant="ghost"
+        className="shrink-0"
         aria-label={t('common.header.search')}
         title={`${t('common.header.search')} (Ctrl+K)`}
         data-slot="header-search"
@@ -42,13 +44,18 @@ function HeaderUtilities({
       >
         <Search className="size-4" />
       </Button>
-      {/* 语言是硬功能入口，不能在小屏直接消失：sm 起就保留（手机横屏/平板可用）。
-          刷新则只在 lg 起显示，小屏可下拉整页刷新，避免占用宝贵横向空间。 */}
-      <div data-slot="header-language-compact" className="hidden sm:inline-flex">
+      {/* 主题是硬功能入口，任何视口都必须可达——手机竖屏同样需要切换亮/暗。
+          语言沿用既有的 sm 起显示；刷新只在 lg 起显示，小屏可下拉整页刷新。 */}
+      <div className="shrink-0">
+        <ThemeMenu />
+      </div>
+      <div data-slot="header-language-compact" className="hidden shrink-0 sm:inline-flex">
         <LanguageMenu />
       </div>
-      <NotificationsMenu />
-      <div data-slot="header-refresh-compact" className="hidden lg:inline-flex">
+      <div className="shrink-0">
+        <NotificationsMenu />
+      </div>
+      <div data-slot="header-refresh-compact" className="hidden shrink-0 lg:inline-flex">
         <PageRefreshButton onRefreshingChange={onRefreshingChange} />
       </div>
     </>
@@ -100,14 +107,23 @@ export default function Header() {
         {/* 环境 / 命名空间选择器固定在左侧：所有页面（含 /approvals）统一渲染 */}
         <EnvFilter />
         <ControlPlaneResources isRefreshing={isRefreshing} />
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
+        {/* 弹性 spacer 吃掉剩余宽度；右侧工具区按内容实际宽度占位（flex-none）。
+            这是窄屏不重叠的关键：工具区若允许缩到比按钮组更窄，justify-end 会让超出的
+            按钮向左溢出，盖住 EnvFilter 的下拉箭头（点箭头变成点搜索）。EnvFilter 自身
+            min-w-0 + 文本 truncate，负责吸收窄屏收缩。 */}
+        <div className="min-w-0 flex-1" aria-hidden />
+        <div className="flex flex-none items-center justify-end gap-1">
           <HeaderUtilities
             onOpenSearch={() => {
               setPaletteOpen(true)
             }}
             onRefreshingChange={setIsRefreshing}
           />
-          {!demo && <OperatorMenu />}
+          {!demo && (
+            <div className="shrink-0">
+              <OperatorMenu />
+            </div>
+          )}
         </div>
       </header>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

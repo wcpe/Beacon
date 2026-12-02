@@ -13,6 +13,8 @@ import {
   Pause,
   Play,
   Search,
+  Sun,
+  Moon,
   Server,
   ShieldAlert,
   SlidersHorizontal,
@@ -885,6 +887,13 @@ const covered = new Set(UI_WIKI_COVERED_EXPORTS)
 function App() {
   const [query, setQuery] = useState('')
   const [activeId, setActiveId] = useState(items[0].id)
+  // 暗色态切换：控件博物馆必须能渲染并验证 dark 变体，否则「每个导出控件都有展示页」
+  // 这条覆盖率要求对暗色是空的（暗色令牌与 dark: 变体从未被渲染过）。
+  const [dark, setDark] = useState(false)
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark)
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+  }, [dark])
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase()
     if (!keyword) return items
@@ -906,12 +915,24 @@ function App() {
             <div className="grid size-8 place-items-center rounded-md bg-primary text-primary-foreground">
               <Boxes className="size-4" />
             </div>
-            <div>
+            <div className="flex-1">
               <h1 className="text-base font-semibold">Beacon UI 控件博物馆</h1>
               <p className="text-xs text-muted-foreground">
                 已覆盖 {covered.size} 个 UI 包导出
               </p>
             </div>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={dark ? '切换到亮色' : '切换到暗色'}
+              aria-pressed={dark}
+              onClick={() => {
+                setDark((v) => !v)
+              }}
+            >
+              {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+            </Button>
           </div>
           <div className="relative mt-4">
             <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />

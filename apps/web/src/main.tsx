@@ -12,6 +12,7 @@ import RequireAuth from './shell/require-auth'
 import LoginPage from './pages/login'
 import { isDemoMode } from './demo-mode'
 import { setOnUnauthorized } from './state/auth'
+import { initTheme } from './state/theme'
 
 const queryClient = new QueryClient()
 
@@ -58,6 +59,10 @@ async function bootstrap() {
   if (!rootElement) {
     throw new Error('缺少应用根节点')
   }
+
+  // 主题初始化：把偏好应用到 <html> 并订阅系统配色变化。
+  // index.html 的内联脚本已为首帧预置过 class，此处负责后续 system 模式的实时跟随。
+  initTheme()
 
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>

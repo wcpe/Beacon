@@ -1,5 +1,6 @@
 package top.wcpe.beacon.agent.core.api
 
+import org.junit.jupiter.api.DisplayName
 import top.wcpe.beacon.agent.api.CandidateView
 import top.wcpe.beacon.agent.api.DecisionSource
 import top.wcpe.beacon.agent.api.HealthLevel
@@ -16,8 +17,8 @@ import kotlin.test.assertNull
  * 锁三件事：
  * ① 三态"取值即事实"——CHOSEN 必带选中候选、NO_CANDIDATE / UNAVAILABLE 必不带，
  *    自相矛盾的组合在构造时就被拒（否则调用方按 state 与按 chosen 会读出两个打架的结论）；
- * ② 既有 4 参构造器行为逐位不变（按 chosen 兜底推导），且表达不出 UNAVAILABLE；
- * ③ 作用域排除台数负数归 0。
+ * ② 既有 4/5/6 参构造器对 null state 保持 1.5.0 兼容推导（按 chosen 兜底）；
+ * ③ 作用域排除台数负数归 0，兼容推导不得丢失该台数。
  */
 class ScheduleResultTest {
     private val chosen = CandidateView("srv-1", "z-a", 90, HealthLevel.HEALTHY, 10, 200)
@@ -81,17 +82,29 @@ class ScheduleResultTest {
     }
 
     @Test
-    fun `state 为 null 时按选中与否兜底推导`() {
-        val hit = ScheduleResult(chosen, "trace-1", DecisionSource.CONTROL_PLANE, null, null)
+    @DisplayName("null 结论保持 1.5.0 兼容推导并保留排除台数")
+    fun nullStateKeepsV150Inference() {
+        val inferredHit = ScheduleResult(chosen, "trace-1", DecisionSource.CONTROL_PLANE, null, null)
+        assertEquals(ScheduleState.CHOSEN, inferredHit.state())
+
+        val inferredMiss = ScheduleResult(null, "trace-2", DecisionSource.LOCAL_FALLBACK, "no_candidate", null)
+        assertEquals(ScheduleState.NO_CANDIDATE, inferredMiss.state())
+        assertNull(inferredMiss.chosen())
+
+        val scopedMiss =
+            ScheduleResult(null, "trace-3", DecisionSource.LOCAL_FALLBACK, "no_candidate_in_scope", null, 5)
+        assertEquals(ScheduleState.NO_CANDIDATE, scopedMiss.state())
+        assertEquals(5, scopedMiss.admissionExcludedCount(), "兼容推导不得丢失作用域排除台数")
+    }
+
+    @Test
+    fun `四参兼容构造器仍按选中与否兜底推导`() {
+        // 兜底语义只保留在 4 参兼容构造器：它是「没给结论就用 chosen 推」的旧接口。
+        val hit = ScheduleResult(chosen, "trace-1", DecisionSource.CONTROL_PLANE, null)
         assertEquals(ScheduleState.CHOSEN, hit.state())
 
-        val miss = ScheduleResult(null, "trace-2", DecisionSource.LOCAL_FALLBACK, "no_candidate", null)
+        val miss = ScheduleResult(null, "trace-2", DecisionSource.LOCAL_FALLBACK, "no_candidate")
         assertEquals(ScheduleState.NO_CANDIDATE, miss.state())
-
-        val missWithCount =
-            ScheduleResult(null, "trace-3", DecisionSource.LOCAL_FALLBACK, "no_candidate_in_scope", null, 5)
-        assertEquals(ScheduleState.NO_CANDIDATE, missWithCount.state())
-        assertEquals(5, missWithCount.admissionExcludedCount())
     }
 
     @Test

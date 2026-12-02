@@ -12,7 +12,7 @@ const buttonVariants = cva(
       variant: {
         // 主操作：靛蓝实底 + 软投影；hover 加深并抬投影
         default:
-          'bg-primary text-primary-foreground shadow-card hover:bg-brand-600 hover:shadow-[var(--sh-pop)] active:shadow-none',
+          'bg-primary text-primary-foreground shadow-card hover:bg-primary-hover hover:shadow-[var(--sh-pop)] active:shadow-none',
         // 描边：与卡片同底的纯白 + 细边。此前用 bg-background（偏灰 oklch .977），
         // 落在纯白卡片上会显出一块脏灰块，因此改用 bg-card 让按钮"融"在卡面上。
         outline:
