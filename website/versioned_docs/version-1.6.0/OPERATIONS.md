@@ -450,19 +450,32 @@ go test -tags "e2e loadtest" -timeout=26h -v -run '^TestMidnightRolloverRealCloc
 - beacon 起不来：先看日志与配置校验；SQLite 检查数据卷挂载、路径和权限，外置 MySQL 再检查 DSN、网络和数据库可用性。
 - **控制面「所有需 DB 的端点都挂起」时的取证（goroutine 转储）**：这类现象通常是**锁序互等**（两条路径反序获取「DB 连接」与进程内锁），会**永久挂起、不可自愈，只能重启恢复**——所以务必在重启**之前**先取栈，否则唯一的生产证据就没了（2026-10-10 的生产事故正是因为在重启后才想起取证，环图只能靠代码推理还原）。步骤：
   ```bash
-  # 1) 取全部 goroutine 栈（debug=2 为可读文本；不带 debug 是 pprof 二进制格式）
-  #    需管理台登录令牌；端点走管理面鉴权 + full 角色，故只读密钥/只读角色会被 403
-  curl -sS -H "Authorization: Bearer $TOKEN" \
-    'http://127.0.0.1:8848/debug/pprof/goroutine?debug=2' > goroutine.txt
+  # 凭据不得进 curl argv：/proc/<pid>/cmdline 对同机用户可读。登录请求体与
+  # Authorization 头都写进 mktemp 目录里的 0600 curl 配置文件（-K），argv 只留路径。
+  work=$(mktemp -d) && chmod 700 "$work"
+  trap 'rm -rf "$work"' EXIT
 
-  # 2) 无凭据时先登录换令牌
-  TOKEN=$(curl -sS -X POST http://127.0.0.1:8848/admin/v1/auth/login \
-    -H 'Content-Type: application/json' \
-    -d "{\"username\":\"$BEACON_ADMIN_USERNAME\",\"password\":\"$BEACON_ADMIN_PASSWORD\"}" \
+  # 1) 无凭据时先登录换令牌（jq 经 env.* 读环境变量，密码也不会进 jq argv）
+  jq -n '{username: env.BEACON_ADMIN_USERNAME, password: env.BEACON_ADMIN_PASSWORD}' > "$work/login.json"
+  chmod 600 "$work/login.json"
+  {
+    printf 'header = "Content-Type: application/json"\n'
+    printf 'data-binary = "@%s"\n' "$work/login.json"
+  } > "$work/login.curl"
+  chmod 600 "$work/login.curl"
+  TOKEN=$(curl -sS -X POST -K "$work/login.curl" \
+    'http://127.0.0.1:8848/admin/v1/auth/login' \
     | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
 
+  # 2) 取全部 goroutine 栈（debug=2 为可读文本；不带 debug 是 pprof 二进制格式）
+  #    需管理台登录令牌；端点走管理面鉴权 + full 角色，故只读密钥/只读角色会被 403
+  printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" > "$work/auth.curl"
+  chmod 600 "$work/auth.curl"
+  curl -sS -K "$work/auth.curl" \
+    'http://127.0.0.1:8848/debug/pprof/goroutine?debug=2' > goroutine.txt
+
   # 3) 也可取 CPU profile / 堆 / trace 供离线分析
-  curl -sS -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8848/debug/pprof/profile?seconds=30' > cpu.pprof
+  curl -sS -K "$work/auth.curl" 'http://127.0.0.1:8848/debug/pprof/profile?seconds=30' > cpu.pprof
   go tool pprof -top ./dist/beacon cpu.pprof   # 二进制路径按实际部署位置调整（构建产物在 dist/）
   ```
   读栈要点：先滤掉 Go 运行时内部帧（`runtime.*` / `src/internal/**`），再找**成对**的阻塞点——一侧卡在 `database/sql.(*DB).conn`（等连接）而另一侧卡在 `sync.(*Mutex).Lock`（等内锁），且两者都持有对方在等的资源，即为互等环。
