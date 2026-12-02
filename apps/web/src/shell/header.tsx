@@ -36,6 +36,7 @@ function HeaderUtilities({
         type="button"
         size="icon-sm"
         variant="ghost"
+        className="shrink-0"
         aria-label={t('common.header.search')}
         title={`${t('common.header.search')} (Ctrl+K)`}
         data-slot="header-search"
@@ -44,14 +45,19 @@ function HeaderUtilities({
         <Search className="size-4" />
       </Button>
       {/* 主题是硬功能入口，任何视口都必须可达——手机竖屏同样需要切换亮/暗。
-          故不加 hidden 断点，始终渲染（图标按钮仅占 1 个 icon-sm 宽度，挤压可接受）。
+          各按钮自身 shrink-0：右侧工具区允许收缩，但按钮不许被压扁重叠，
+          否则 320px 级窄屏下会盖住左侧 EnvFilter 的下拉箭头。
           语言沿用既有的 sm 起显示；刷新只在 lg 起显示，小屏可下拉整页刷新。 */}
-      <ThemeMenu />
-      <div data-slot="header-language-compact" className="hidden sm:inline-flex">
+      <div className="shrink-0">
+        <ThemeMenu />
+      </div>
+      <div data-slot="header-language-compact" className="hidden shrink-0 sm:inline-flex">
         <LanguageMenu />
       </div>
-      <NotificationsMenu />
-      <div data-slot="header-refresh-compact" className="hidden lg:inline-flex">
+      <div className="shrink-0">
+        <NotificationsMenu />
+      </div>
+      <div data-slot="header-refresh-compact" className="hidden shrink-0 lg:inline-flex">
         <PageRefreshButton onRefreshingChange={onRefreshingChange} />
       </div>
     </>
@@ -103,6 +109,9 @@ export default function Header() {
         {/* 环境 / 命名空间选择器固定在左侧：所有页面（含 /approvals）统一渲染 */}
         <EnvFilter />
         <ControlPlaneResources isRefreshing={isRefreshing} />
+        {/* 右侧工具区：min-w-0 允许它在窄屏收缩，避免挤压左侧 EnvFilter。
+            收缩时靠各按钮自身的 shrink-0 保持可点尺寸，从而不会出现「按钮压到左侧
+            选择器上、点箭头变成点搜索」的重叠（见 HeaderUtilities 内各按钮）。 */}
         <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
           <HeaderUtilities
             onOpenSearch={() => {
@@ -110,7 +119,11 @@ export default function Header() {
             }}
             onRefreshingChange={setIsRefreshing}
           />
-          {!demo && <OperatorMenu />}
+          {!demo && (
+            <div className="shrink-0">
+              <OperatorMenu />
+            </div>
+          )}
         </div>
       </header>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
