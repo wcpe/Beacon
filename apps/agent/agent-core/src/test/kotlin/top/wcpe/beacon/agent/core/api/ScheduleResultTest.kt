@@ -1,5 +1,6 @@
 package top.wcpe.beacon.agent.core.api
 
+import org.junit.jupiter.api.DisplayName
 import top.wcpe.beacon.agent.api.CandidateView
 import top.wcpe.beacon.agent.api.DecisionSource
 import top.wcpe.beacon.agent.api.HealthLevel
@@ -16,8 +17,8 @@ import kotlin.test.assertNull
  * 锁三件事：
  * ① 三态"取值即事实"——CHOSEN 必带选中候选、NO_CANDIDATE / UNAVAILABLE 必不带，
  *    自相矛盾的组合在构造时就被拒（否则调用方按 state 与按 chosen 会读出两个打架的结论）；
- * ② 既有 4 参构造器行为逐位不变（按 chosen 兜底推导），且表达不出 UNAVAILABLE；
- * ③ 作用域排除台数负数归 0。
+ * ② 既有 4/5/6 参构造器对 null state 保持 1.5.0 兼容推导（按 chosen 兜底）；
+ * ③ 作用域排除台数负数归 0，兼容推导不得丢失该台数。
  */
 class ScheduleResultTest {
     private val chosen = CandidateView("srv-1", "z-a", 90, HealthLevel.HEALTHY, 10, 200)
@@ -81,18 +82,19 @@ class ScheduleResultTest {
     }
 
     @Test
-    fun `六参构造器拒绝 state 为 null 而非兜底成 NO_CANDIDATE`() {
-        // 契约：带三态的构造器要求实现方显式给出结论。若在此兜底成 NO_CANDIDATE，
-        // 一次「可重试」的 UNAVAILABLE 会被静默印成「稳定事实、重试无用」。
-        assertFailsWith<IllegalArgumentException> {
-            ScheduleResult(chosen, "trace-1", DecisionSource.CONTROL_PLANE, null, null)
-        }
-        assertFailsWith<IllegalArgumentException> {
-            ScheduleResult(null, "trace-2", DecisionSource.LOCAL_FALLBACK, "no_candidate", null)
-        }
-        assertFailsWith<IllegalArgumentException> {
+    @DisplayName("null 结论保持 1.5.0 兼容推导并保留排除台数")
+    fun nullStateKeepsV150Inference() {
+        val inferredHit = ScheduleResult(chosen, "trace-1", DecisionSource.CONTROL_PLANE, null, null)
+        assertEquals(ScheduleState.CHOSEN, inferredHit.state())
+
+        val inferredMiss = ScheduleResult(null, "trace-2", DecisionSource.LOCAL_FALLBACK, "no_candidate", null)
+        assertEquals(ScheduleState.NO_CANDIDATE, inferredMiss.state())
+        assertNull(inferredMiss.chosen())
+
+        val scopedMiss =
             ScheduleResult(null, "trace-3", DecisionSource.LOCAL_FALLBACK, "no_candidate_in_scope", null, 5)
-        }
+        assertEquals(ScheduleState.NO_CANDIDATE, scopedMiss.state())
+        assertEquals(5, scopedMiss.admissionExcludedCount(), "兼容推导不得丢失作用域排除台数")
     }
 
     @Test
