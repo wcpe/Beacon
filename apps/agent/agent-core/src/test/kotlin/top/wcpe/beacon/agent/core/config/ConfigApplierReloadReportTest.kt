@@ -16,17 +16,17 @@ import kotlin.test.assertTrue
  * 后者保证单个插件失败不得中断周期同步循环。
  */
 class ConfigApplierReloadReportTest {
-
     @Test
     fun `派发存在失败时记录 error 明细但仍返回 true`() {
         val store = EffectiveConfigStore()
         val adapter = RecordingAdapter()
         // 上报一个失败 outcome：模拟某插件 reload 抛异常。
-        adapter.report = ConfigReloadReport(
-            changedDataIds = setOf("plugins/Foo/config.yml"),
-            newMd5 = "md5-new",
-            outcomes = listOf(PluginReloadOutcome.failed("plugins/Foo", "配置解析失败")),
-        )
+        adapter.report =
+            ConfigReloadReport(
+                changedDataIds = setOf("plugins/Foo/config.yml"),
+                newMd5 = "md5-new",
+                outcomes = listOf(PluginReloadOutcome.failed("plugins/Foo", "配置解析失败")),
+            )
         val applier = ConfigApplier(store, null, adapter)
 
         val applied = applier.apply(result(md5 = "md5-new"))
@@ -47,11 +47,12 @@ class ConfigApplierReloadReportTest {
     fun `派发无失败时不记录 error`() {
         val store = EffectiveConfigStore()
         val adapter = RecordingAdapter()
-        adapter.report = ConfigReloadReport(
-            changedDataIds = setOf("plugins/Foo/config.yml"),
-            newMd5 = "md5-ok",
-            outcomes = listOf(PluginReloadOutcome.ok("plugins/Foo")),
-        )
+        adapter.report =
+            ConfigReloadReport(
+                changedDataIds = setOf("plugins/Foo/config.yml"),
+                newMd5 = "md5-ok",
+                outcomes = listOf(PluginReloadOutcome.ok("plugins/Foo")),
+            )
         val applier = ConfigApplier(store, null, adapter)
 
         val applied = applier.apply(result(md5 = "md5-ok"))
@@ -77,14 +78,15 @@ class ConfigApplierReloadReportTest {
         assertEquals(0, adapter.publishCount, "跳过时不应派发配置变更")
     }
 
-    private fun result(md5: String) = EffectiveResult(
-        namespace = "prod",
-        serverId = "lobby-1",
-        group = null,
-        zone = null,
-        md5 = md5,
-        items = emptyList(),
-    )
+    private fun result(md5: String) =
+        EffectiveResult(
+            namespace = "prod",
+            serverId = "lobby-1",
+            group = null,
+            zone = null,
+            md5 = md5,
+            items = emptyList(),
+        )
 
     /** 记录日志与派发次数的假适配器；report 可注入以模拟不同的派发结果。 */
     private class RecordingAdapter : PlatformAdapter {
