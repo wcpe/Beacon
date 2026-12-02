@@ -205,7 +205,7 @@ jobs:
           - { os: ubuntu-latest, target: linux-amd64 }
           - { os: ubuntu-24.04-arm, target: linux-arm64 }
           - { os: windows-latest, target: windows-amd64 }
-          - { os: macos-14, target: darwin-arm64 }
+          - { os: macos-latest, target: darwin-arm64 }
     env:
       CGO_ENABLED: "1"
     steps:
