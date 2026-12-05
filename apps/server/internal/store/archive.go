@@ -150,6 +150,7 @@ func archiveDatabaseName(driver string, arc config.ArchiveConfig, resolvedDSN st
 }
 
 // maskDSN 脱敏 DSN 供展示（去凭据）：mysql 走 ParseDSN 打码口令；sqlite 为文件路径无凭据、原样返回。
+// mysql 解析失败时不得回退原串：无法解析意味着无法可靠定位凭据边界，整段隐藏避免泄露口令。
 func maskDSN(driver, dsn string) string {
 	if driver == "mysql" {
 		if cfg, err := sqldriver.ParseDSN(dsn); err == nil {
@@ -158,6 +159,7 @@ func maskDSN(driver, dsn string) string {
 			}
 			return cfg.FormatDSN()
 		}
+		return "mysql DSN 无法解析（已隐藏）"
 	}
 	return dsn
 }

@@ -52,6 +52,15 @@ func TestMaskDSNMySQL(t *testing.T) {
 	}
 }
 
+// TestMaskDSNMySQLParseFailureHidesOriginal 校验 mysql DSN 解析失败时不得把含口令原串带到展示层。
+func TestMaskDSNMySQLParseFailureHidesOriginal(t *testing.T) {
+	raw := "root:s3cret@tcp(127.0.0.1:3306)"
+	masked := maskDSN("mysql", raw)
+	if strings.Contains(masked, "s3cret") || masked == raw {
+		t.Fatalf("解析失败时泄露原始 DSN：%s", masked)
+	}
+}
+
 // TestOpenArchiveSameInstanceSqliteInfo 校验同实例 sqlite 的 ArchiveInfo 形态（mode/database）。
 func TestOpenArchiveSameInstanceSqliteInfo(t *testing.T) {
 	dir := t.TempDir()
