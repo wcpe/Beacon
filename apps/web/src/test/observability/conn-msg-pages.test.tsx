@@ -29,7 +29,7 @@ async function waitForDataRows(serverId?: string): Promise<HTMLElement[]> {
       .filter((r): r is HTMLElement => r.classList.contains('cursor-pointer'))
     expect(rows.length).toBeGreaterThan(0)
     if (serverId) {
-      expect(rows.every((row) => row.textContent?.includes(serverId))).toBe(true)
+      expect(rows.every((row) => row.textContent.includes(serverId))).toBe(true)
     }
     return rows
   })
