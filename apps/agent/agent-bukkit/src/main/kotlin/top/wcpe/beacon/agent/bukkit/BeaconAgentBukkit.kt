@@ -61,7 +61,7 @@ import java.util.UUID
  */
 @RuntimeDependencies(
     RuntimeDependency(
-        "!com.squareup.okhttp3:okhttp:4.12.0",
+        "!com.squareup.okhttp3:okhttp:4.12.1",
         test = "!top.wcpe.beacon.agent.lib.okhttp3.OkHttpClient",
         relocate = ["!okhttp3", "!top.wcpe.beacon.agent.lib.okhttp3", "!okio", "!top.wcpe.beacon.agent.lib.okio", "!kotlin", "!kotlin1922"],
         transitive = false,
