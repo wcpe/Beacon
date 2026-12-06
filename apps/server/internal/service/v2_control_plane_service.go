@@ -934,18 +934,22 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		}
 		serverConds := make([]string, 0, len(columnExprs)*len(needles))
 		zoneConds := make([]string, 0, len(zoneColumnExprs)*len(needles))
-		args := make([]any, 0, (len(columnExprs)+len(zoneColumnExprs))*len(needles))
+		serverArgs := make([]any, 0, len(columnExprs)*len(needles))
+		zoneArgs := make([]any, 0, len(zoneColumnExprs)*len(needles))
 		for _, needle := range needles {
 			like := "%" + escapeSQLLikeKeyword(needle) + "%"
 			for _, column := range columnExprs {
 				serverConds = append(serverConds, column+` LIKE ? ESCAPE '!'`)
-				args = append(args, like)
+				serverArgs = append(serverArgs, like)
 			}
 			for _, column := range zoneColumnExprs {
 				zoneConds = append(zoneConds, column+` LIKE ? ESCAPE '!'`)
-				args = append(args, like)
+				zoneArgs = append(zoneArgs, like)
 			}
 		}
+		// SQL 先展开 server 字段再展开归属子查询；参数也必须分两段收集。
+		// 交错追加会让折叠串/原文串错绑到另一组占位符，CAFÉ 这类大写输入反而搜不到大区。
+		args := append(serverArgs, zoneArgs...)
 		// 交付向导按大区/小区名即输即滤。若只在第一页做前端过滤，匹配项可能被
 		// 无关 server 挤出 pageSize；归属名必须一并下推到 SQL，服务端分页才是全集语义。
 		// LIKE 通配符必须按字面量转义：用户输入 game_01 不应把 game-01 也匹配出来。

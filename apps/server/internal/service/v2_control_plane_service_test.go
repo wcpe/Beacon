@@ -1446,6 +1446,34 @@ func TestListServersKeywordFoldsUnicodeCase(t *testing.T) {
 	}
 }
 
+func TestListServersKeywordFoldsUnicodeZoneName(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	bc := &model.BCCluster{NamespaceID: ns.ID, Code: "bc1", Name: "BC1"}
+	if err := db.Create(bc).Error; err != nil {
+		t.Fatalf("创建 BC 集群失败: %v", err)
+	}
+	region := &model.Region{BCClusterID: bc.ID, Code: "r1", Name: "R1"}
+	if err := db.Create(region).Error; err != nil {
+		t.Fatalf("创建 region 失败: %v", err)
+	}
+	zone := &model.Zone{RegionID: region.ID, Code: "z1", Name: "Café 小区"}
+	if err := db.Create(zone).Error; err != nil {
+		t.Fatalf("创建 zone 失败: %v", err)
+	}
+	server := &model.Server{NamespaceID: ns.ID, ZoneID: &zone.ID, ServerID: "game-1", DisplayName: "一号服", Kind: model.ServerKindBackend}
+	if err := db.Create(server).Error; err != nil {
+		t.Fatalf("创建 server 失败: %v", err)
+	}
+	views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: "CAFÉ", PageSize: 20})
+	if err != nil || total != 1 || len(views) != 1 || views[0].ServerID != "game-1" {
+		t.Fatalf("大写 Unicode 输入应命中折叠后的大区名，total=%d views=%+v err=%v", total, views, err)
+	}
+}
+
 func TestListServersKeywordTreatsLikeWildcardsAsLiterals(t *testing.T) {
 	db, svc := newV2ControlPlaneTestService(t)
 	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
