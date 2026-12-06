@@ -101,11 +101,6 @@ function operationLabel(t: TFunction, operationKind: string): string | null {
 }
 
 /**
- * 摘要展示：优先「操作名 · 资源」，缺翻译才退回服务端 safeSummary。
- *
- * 资源拼装复用后端同一口径（`type/id`），两者都为空时只显示操作名。
- */
-/**
  * 摘要展示：只在服务端走「回落」时替换成翻译文案，其余情况原样展示。
  *
  * ## 为什么不能无条件替换
