@@ -56,15 +56,14 @@ export default function WizardStepSource({
   // 展开预览的差异项 id 集合
   const [expandedIds, setExpandedIds] = useState<number[]>([])
 
+  // 即输即滤下推到服务端：只在第一页本地过滤会把页外的完整 serverId 匹配项挡掉。
+  const needle = keyword.trim().toLowerCase()
   // 运行中且有拓扑归属的 backend 子服作为模板源候选；大厅/共享池服可作黄金模板，不参与目标下发
   const serversQuery = useQuery({
-    queryKey: ['change-orders', 'wizard-servers', namespaceId],
-    queryFn: () => fetchServers({ namespaceId, kind: 'backend', assigned: true, pageSize: 200 }),
+    queryKey: ['change-orders', 'wizard-servers', namespaceId, needle],
+    queryFn: () => fetchServers({ namespaceId, kind: 'backend', assigned: true, keyword: needle, pageSize: 200 }),
   })
   const candidates = (serversQuery.data?.items ?? []).filter((s) => s.online)
-
-  // 即输即滤：按 serverId / 小区名 / 大区名匹配（大小写不敏感）
-  const needle = keyword.trim().toLowerCase()
   const filtered =
     needle === ''
       ? candidates
