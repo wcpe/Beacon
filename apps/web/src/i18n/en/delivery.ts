@@ -1349,7 +1349,7 @@ export const delivery = {
     operations: {
       // ---- Agent commands and runtime settings ----
       'agent.command.fs_browse': 'Browse instance files',
-      'agent.command.imprint': 'Write back instance config',
+      'agent.command.imprint': 'Retrieve file from instance',
       'agent.command.imprint.confirm': 'Confirm config write-back',
       'agent.command.resync': 'Resync instance',
       'agent.command.reverse_resolve': 'Resolve file ownership',
@@ -1413,7 +1413,7 @@ export const delivery = {
       'override_set.delete': 'Delete override set',
       // ---- Topology ----
       'topology.server_assign': 'Assign servers',
-      'topology.server_rezone': 'Move server to another zone',
+      'topology.server_rezone': 'Move server to another topology target',
       'topology.default_entry.change': 'Change default entry',
       'topology.lobby_member.move': 'Move lobby member',
       'topology.draining.disable': 'Cancel server draining',

@@ -1348,7 +1348,7 @@ export const delivery = {
     operations: {
       // ---- agent 命令与运行参数 ----
       'agent.command.fs_browse': '浏览实例文件',
-      'agent.command.imprint': '写回实例配置',
+      'agent.command.imprint': '从实例取回文件',
       'agent.command.imprint.confirm': '确认写回实例配置',
       'agent.command.resync': '重同步实例',
       'agent.command.reverse_resolve': '反向解析文件归属',
@@ -1412,7 +1412,7 @@ export const delivery = {
       'override_set.delete': '删除覆盖集',
       // ---- 拓扑 ----
       'topology.server_assign': '分配服务器',
-      'topology.server_rezone': '服务器换区',
+      'topology.server_rezone': '调整服务器拓扑归属',
       'topology.default_entry.change': '变更默认入口',
       'topology.lobby_member.move': '迁移大厅成员',
       'topology.draining.disable': '取消服务器排空',

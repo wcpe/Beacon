@@ -29,6 +29,8 @@ import ListCard from '../features/shared/list-card'
 import Pager from '../features/observability/pager'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
+import { delivery as zhDelivery } from '../i18n/delivery'
+import { delivery as enDelivery } from '../i18n/en/delivery'
 
 const PAGE_SIZE = 20
 const statuses: (ApprovalStatus | 'all')[] = [
@@ -206,6 +208,31 @@ function isDefaultPendingFilter(filters: Filters): boolean {
   )
 }
 
+
+// 搜索别名：列表把后端回落摘要翻成中文/英文，数据库里却仍是 kind 原文。
+// 用户复制可见译名搜索时，这里把“译名”或“译名 + 资源”前缀换回 kind，
+// 其余自由文本保持原样；不做服务端翻译表反查，避免后端耦合前端语言。
+const operationSearchAliases = Object.entries({
+  ...zhDelivery.approvals.operations,
+  ...enDelivery.approvals.operations,
+}).flatMap(([kind]) => {
+  const labels = new Set<string>([
+    zhDelivery.approvals.operations[kind as keyof typeof zhDelivery.approvals.operations],
+    enDelivery.approvals.operations[kind as keyof typeof enDelivery.approvals.operations],
+  ])
+  return [...labels].filter(Boolean).map((label) => ({ kind, label }))
+}).sort((left, right) => right.label.length - left.label.length)
+
+function keywordForApprovalSearch(keyword: string): string {
+  const trimmed = keyword.trim()
+  if (trimmed === '') return keyword
+  for (const alias of operationSearchAliases) {
+    if (trimmed === alias.label) return alias.kind
+    if (trimmed.startsWith(`${alias.label} `)) return `${alias.kind}${trimmed.slice(alias.label.length)}`
+  }
+  return keyword
+}
+
 // 审批列表始终跨命名空间查询；这里只保留审批中心自己的筛选和分页参数。
 function queryFromFilters(filters: Filters, page: number): ApprovalListQuery {
   return {
@@ -214,7 +241,7 @@ function queryFromFilters(filters: Filters, page: number): ApprovalListQuery {
     riskLevel: filters.riskLevel || undefined,
     requesterType: filters.requesterType || undefined,
     requesterId: filters.requesterId || undefined,
-    keyword: filters.keyword || undefined,
+    keyword: filters.keyword ? keywordForApprovalSearch(filters.keyword) : undefined,
     createdFrom: toIso(filters.createdFrom),
     createdTo: toIso(filters.createdTo),
     expiresFrom: toIso(filters.expiresFrom),

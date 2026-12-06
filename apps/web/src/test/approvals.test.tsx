@@ -502,6 +502,25 @@ describe('/approvals 文案 i18n 守护', () => {
     expect((await screen.findAllByText(/允许身份重新申请/)).length).toBeGreaterThan(0)
     expect(screen.queryByText(/identity\.allow_reapply/)).not.toBeInTheDocument()
   })
+
+  it('按页面可见的译名搜索时换回 operation kind 查询', async () => {
+    const seenKeywords: string[] = []
+    server.use(
+      http.get('*/admin/v2/approval-requests', ({ request }) => {
+        const keyword = new URL(request.url).searchParams.get('keyword')
+        if (keyword !== null) seenKeywords.push(keyword)
+        return HttpResponse.json({ items: [], total: 0 })
+      }),
+    )
+    renderPage()
+
+    const input = await screen.findByRole('textbox', { name: '审批关键字' })
+    await userEvent.type(input, '允许身份重新申请 agent-identity/abc')
+
+    await waitFor(() => {
+      expect(seenKeywords).toContain('identity.allow_reapply agent-identity/abc')
+    })
+  })
 })
 
 describe('/approvals 源码不再硬编码中文文案', () => {
