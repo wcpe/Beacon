@@ -7,6 +7,7 @@ import type {
   AgentEndpoint,
   ConflictPeer,
   IdentityStatus,
+  LifecycleStatus,
   RezonePrefill,
   ServerKind,
   TrustCapability,
@@ -100,6 +101,8 @@ export interface ServerRow {
   draining: boolean
   /** 在线摘要（活性来自指标批上报，mock 直接给结论） */
   online: boolean
+  /** 生命周期；缺省按 active 处理。 */
+  lifecycle?: LifecycleStatus
   /** server 键值标签（FR-227），按 key 升序。 */
   tags?: { key: string; value: string }[]
   createdAt: string

@@ -64,7 +64,7 @@ export interface ZoneCountEntry {
 
 /** 估算所需的最小结构树形状（与 ZoneTreeResponse 结构兼容） */
 interface ZoneTreeLike {
-  clusters: { regions: { id: number; zones: { id: number; serverCount: number }[] }[] }[]
+  clusters: { regions: { id: number; zones: { id: number; serverCount: number; activeServerCount?: number }[] }[] }[]
 }
 
 /** 内容类型是否含文件载荷 */

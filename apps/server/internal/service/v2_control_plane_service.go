@@ -871,6 +871,10 @@ func (s *V2ControlPlaneService) UpdateServerDisplayName(p UpdateServerDisplayNam
 }
 
 // ListServers 分页查询 v2 server 资产列表，返回富化视图（含归属名 / 默认入口 / 在线摘要）。
+func escapeSQLLikeKeyword(value string) string {
+	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(value)
+}
+
 func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, int64, error) {
 	q := s.db.Model(&model.Server{})
 	lifecycle, err := normalizeLifecycleFilter(p.LifecycleStatus, p.Lifecycle)
@@ -909,12 +913,13 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		q = q.Where("bc_cluster_id = ?", p.BCClusterID)
 	}
 	if p.Keyword != "" {
-		like := "%" + p.Keyword + "%"
+		like := "%" + escapeSQLLikeKeyword(p.Keyword) + "%"
 		// 交付向导按大区/小区名即输即滤。若只在第一页做前端过滤，匹配项可能被
 		// 无关 server 挤出 pageSize；归属名必须一并下推到 SQL，服务端分页才是全集语义。
-		q = q.Where(`server_id LIKE ? OR display_name LIKE ? OR zone_id IN (
+		// LIKE 通配符必须按字面量转义：用户输入 game_01 不应把 game-01 也匹配出来。
+		q = q.Where(`server_id LIKE ? ESCAPE '!' OR display_name LIKE ? ESCAPE '!' OR zone_id IN (
 			SELECT zone.id FROM zone JOIN region ON region.id = zone.region_id
-			WHERE zone.name LIKE ? OR zone.code LIKE ? OR region.name LIKE ? OR region.code LIKE ?
+			WHERE zone.name LIKE ? ESCAPE '!' OR zone.code LIKE ? ESCAPE '!' OR region.name LIKE ? ESCAPE '!' OR region.code LIKE ? ESCAPE '!'
 		)`, like, like, like, like, like, like)
 	}
 	// 标签交集筛选（FR-227）：先求命中 server_pk 集合再限定 id IN，避免 join 重复行。

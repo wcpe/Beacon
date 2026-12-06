@@ -57,7 +57,9 @@ export default function WizardStepSource({
   const [expandedIds, setExpandedIds] = useState<number[]>([])
 
   // 即输即滤下推到服务端：只在第一页本地过滤会把页外的完整 serverId 匹配项挡掉。
-  const needle = keyword.trim().toLowerCase()
+  // 保留原始大小写：ASCII 由 SQL LIKE 做大小写不敏感； Unicode 大写（如 É）
+  // 若在浏览器侧先 lower 掉，SQLite 无法再做 Unicode 折叠，反而搜不到。
+  const needle = keyword.trim()
   // 运行中且有拓扑归属的 backend 子服作为模板源候选；大厅/共享池服可作黄金模板，不参与目标下发
   const serversQuery = useQuery({
     queryKey: ['change-orders', 'wizard-servers', namespaceId, needle],

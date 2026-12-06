@@ -42,6 +42,8 @@ export interface ZoneTreeZone {
   displayName?: string
   description: string
   serverCount: number
+  /** 仅 active 成员数，供交付估算；serverCount 仍保留归档成员用于拓扑占用语义。 */
+  activeServerCount?: number
   defaultEntryCount: number
 }
 

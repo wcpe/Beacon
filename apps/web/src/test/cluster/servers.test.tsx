@@ -117,7 +117,7 @@ describe('/servers 服务器页', () => {
     const gameFingerprint = within(gameRow as HTMLElement).getByText(/^token 指纹 [0-9a-f]{8}$/)
     expect(gameFingerprint).toBeInTheDocument()
     // mock 中两条待确认同属 namespace 1（同一 token），指纹必须一致——运维据此判断是否同一凭据接入
-    expect(within(unassignedRow as HTMLElement).getByText(gameFingerprint.textContent)).toBeInTheDocument()
+    expect(within(unassignedRow as HTMLElement).getByText(gameFingerprint.textContent ?? "")).toBeInTheDocument()
     // 硬约束：界面不得出现 token 明文形态（bn_ 前缀 + 长 hex）
     expect(document.body.textContent).not.toMatch(/bn_[0-9a-f]{16}/)
   })

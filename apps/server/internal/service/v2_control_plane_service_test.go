@@ -1426,6 +1426,24 @@ func TestListServersKeywordMatchesZoneAndRegionNames(t *testing.T) {
 	}
 }
 
+func TestListServersKeywordTreatsLikeWildcardsAsLiterals(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	for _, serverID := range []string{"game-01", "game_01"} {
+		server := &model.Server{NamespaceID: ns.ID, ServerID: serverID, DisplayName: serverID, Kind: model.ServerKindBackend}
+		if err := db.Create(server).Error; err != nil {
+			t.Fatalf("创建 server 失败: %v", err)
+		}
+	}
+	views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: "game_01", PageSize: 20})
+	if err != nil || total != 1 || len(views) != 1 || views[0].ServerID != "game_01" {
+		t.Fatalf("下划线必须按字面量匹配，total=%d views=%+v err=%v", total, views, err)
+	}
+}
+
 func TestFR205ServerDisplayNameUpdateAndKeyword(t *testing.T) {
 	db, svc := newV2ControlPlaneTestService(t)
 	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
