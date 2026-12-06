@@ -268,7 +268,7 @@ export const zoneAuthorityHandlers: HttpHandler[] = [
         if (keyword !== null) {
           const zone = row.zoneId === null ? null : (state.zones.find((z) => z.id === row.zoneId) ?? null)
           const region = zone === null ? null : (state.regions.find((r) => r.id === zone.regionId) ?? null)
-          const haystack = [row.serverId, zone?.name ?? '', region?.name ?? ''].join('\n').toLowerCase()
+          const haystack = [row.serverId, zone?.name ?? '', zone?.code ?? '', region?.name ?? '', region?.code ?? ''].join('\n').toLowerCase()
           if (!haystack.includes(keyword)) {
             return false
           }

@@ -64,14 +64,8 @@ export default function WizardStepSource({
     queryFn: () => fetchServers({ namespaceId, kind: 'backend', assigned: true, keyword: needle, pageSize: 200 }),
   })
   const candidates = (serversQuery.data?.items ?? []).filter((s) => s.online)
-  const filtered =
-    needle === ''
-      ? candidates
-      : candidates.filter((s) =>
-          [s.serverId, s.zoneName ?? '', s.regionName ?? ''].some((text) =>
-            text.toLowerCase().includes(needle),
-          ),
-        )
+  // 服务端已按完整关键字口径过滤；前端再筛一遍会用更窄字段把 displayName/code 命中误丢掉。
+  const filtered = candidates
 
   const counts = countActions(scan?.items ?? [])
 

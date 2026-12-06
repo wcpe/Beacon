@@ -1396,6 +1396,36 @@ func TestFR205StableNamesCreateAndPatch(t *testing.T) {
 	}
 }
 
+func TestListServersKeywordMatchesZoneAndRegionNames(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	cluster, err := svc.CreateBCCluster(CreateBCClusterParams{NamespaceID: ns.ID, Name: "bc", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 bc 失败: %v", err)
+	}
+	region, err := svc.CreateRegion(CreateRegionParams{BCClusterID: cluster.ID, Name: "华东一区", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 region 失败: %v", err)
+	}
+	zone, err := svc.CreateZone(CreateZoneParams{RegionID: region.ID, Name: "大厅小区", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 zone 失败: %v", err)
+	}
+	server := &model.Server{NamespaceID: ns.ID, ServerID: "game-1", DisplayName: "game-1", Kind: model.ServerKindBackend, ZoneID: &zone.ID}
+	if err := db.Create(server).Error; err != nil {
+		t.Fatalf("创建 server 失败: %v", err)
+	}
+	for _, keyword := range []string{"大厅小区", "华东一区"} {
+		views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: keyword, PageSize: 20})
+		if err != nil || total != 1 || len(views) != 1 || views[0].ServerID != "game-1" {
+			t.Fatalf("keyword %q 应匹配归属名，total=%d views=%+v err=%v", keyword, total, views, err)
+		}
+	}
+}
+
 func TestFR205ServerDisplayNameUpdateAndKeyword(t *testing.T) {
 	db, svc := newV2ControlPlaneTestService(t)
 	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})

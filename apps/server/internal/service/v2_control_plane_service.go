@@ -913,8 +913,8 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		// 交付向导按大区/小区名即输即滤。若只在第一页做前端过滤，匹配项可能被
 		// 无关 server 挤出 pageSize；归属名必须一并下推到 SQL，服务端分页才是全集语义。
 		q = q.Where(`server_id LIKE ? OR display_name LIKE ? OR zone_id IN (
-			SELECT zones.id FROM zones JOIN regions ON regions.id = zones.region_id
-			WHERE zones.name LIKE ? OR zones.code LIKE ? OR regions.name LIKE ? OR regions.code LIKE ?
+			SELECT zone.id FROM zone JOIN region ON region.id = zone.region_id
+			WHERE zone.name LIKE ? OR zone.code LIKE ? OR region.name LIKE ? OR region.code LIKE ?
 		)`, like, like, like, like, like, like)
 	}
 	// 标签交集筛选（FR-227）：先求命中 server_pk 集合再限定 id IN，避免 join 重复行。
