@@ -880,10 +880,14 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		q = q.Where("kind = ?", p.Kind)
 	}
 	if p.Assigned != nil {
+		// 归属四选一（FR-281）：zone / bc_cluster / lobby_cluster / shared_pool。
+		// 少写一项会让该池的成员被误判成「未分配」，与 isServerAssigned 的口径打架。
+		const assignedCond = "zone_id IS NOT NULL OR bc_cluster_id IS NOT NULL OR lobby_cluster_id IS NOT NULL OR shared_pool_id IS NOT NULL"
+		const unassignedCond = "zone_id IS NULL AND bc_cluster_id IS NULL AND lobby_cluster_id IS NULL AND shared_pool_id IS NULL"
 		if *p.Assigned {
-			q = q.Where("zone_id IS NOT NULL OR bc_cluster_id IS NOT NULL OR lobby_cluster_id IS NOT NULL")
+			q = q.Where(assignedCond)
 		} else {
-			q = q.Where("zone_id IS NULL AND bc_cluster_id IS NULL AND lobby_cluster_id IS NULL")
+			q = q.Where(unassignedCond)
 		}
 	}
 	if p.Keyword != "" {

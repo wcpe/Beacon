@@ -1074,6 +1074,84 @@ func TestV2ZoneTreeCountsAssignedServers(t *testing.T) {
 	}
 }
 
+// TestZoneTreeUnassignedExcludesArchivedAndTombstoned 归档 / 墓碑行不计入「未分配」。
+//
+// 回归：归档会把归属列清空，若 ZoneTree 不按 lifecycle 过滤，这些行会被算成
+// 「未分配」——页面显示 N 个未分配，但抽屉里一台也拿不到（它们已不可再分配）。
+func TestZoneTreeUnassignedExcludesArchivedAndTombstoned(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	// 三行：一台 active 未分配（应计入）、一台 archived、一台 tombstoned（都不该计入）
+	rows := []model.Server{
+		{NamespaceID: ns.ID, ServerID: "live-unassigned", Kind: model.ServerKindBackend, Lifecycle: model.ServerLifecycleActive},
+		{NamespaceID: ns.ID, ServerID: "old-archived", Kind: model.ServerKindBackend, Lifecycle: model.ServerLifecycleArchived},
+		{NamespaceID: ns.ID, ServerID: "old-tombstoned", Kind: model.ServerKindBackend, Lifecycle: model.ServerLifecycleTombstoned},
+	}
+	for i := range rows {
+		if err := db.Create(&rows[i]).Error; err != nil {
+			t.Fatalf("建 server 失败: %v", err)
+		}
+	}
+
+	tree, err := svc.ZoneTree(ns.ID)
+	if err != nil {
+		t.Fatalf("zone-tree 失败: %v", err)
+	}
+	if tree.UnassignedCount != 1 {
+		t.Fatalf("未分配应只含 active 那台（1），实际 %d", tree.UnassignedCount)
+	}
+
+	// 与列表口径对齐：ListServers 默认也不返回归档行
+	_, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, PageSize: 50})
+	if err != nil {
+		t.Fatalf("ListServers 失败: %v", err)
+	}
+	if total != 1 {
+		t.Fatalf("ListServers 默认应只 1 台 active，实际 %d", total)
+	}
+}
+
+// TestListServersAssignedCountsSharedPool 只属共享池的服务器算「已分配」。
+//
+// 回归：FR-281 把归属扩成四选一（zone / bc_cluster / lobby_cluster / shared_pool），
+// Assigned 过滤若漏掉 shared_pool_id，共享池成员会被误判成未分配。
+func TestListServersAssignedCountsSharedPool(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	poolID := uint(7)
+	row := model.Server{
+		NamespaceID: ns.ID, ServerID: "pool-only", Kind: model.ServerKindBackend,
+		Lifecycle: model.ServerLifecycleActive, SharedPoolID: &poolID,
+	}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatalf("建 server 失败: %v", err)
+	}
+
+	assigned := true
+	views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Assigned: &assigned, PageSize: 50})
+	if err != nil {
+		t.Fatalf("ListServers 失败: %v", err)
+	}
+	if total != 1 || len(views) != 1 || !views[0].Assigned {
+		t.Fatalf("共享池成员应算已分配，total=%d views=%+v", total, views)
+	}
+
+	unassigned := false
+	_, total, err = svc.ListServers(ListServersParams{NamespaceID: ns.ID, Assigned: &unassigned, PageSize: 50})
+	if err != nil {
+		t.Fatalf("ListServers 失败: %v", err)
+	}
+	if total != 0 {
+		t.Fatalf("共享池成员不应出现在未分配里，实际 %d", total)
+	}
+}
+
 func TestV2Q3ServerIDOccupiedRequiresForceUnbind(t *testing.T) {
 	db, svc := newV2ControlPlaneTestService(t)
 	ns, token, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})

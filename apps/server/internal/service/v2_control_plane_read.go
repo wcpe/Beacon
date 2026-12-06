@@ -392,7 +392,10 @@ func (s *V2ControlPlaneService) ZoneTree(namespaceID uint) (*ZoneTreeResponse, e
 	if err != nil {
 		return nil, err
 	}
-	serverQ := s.db.Model(&model.Server{})
+	// 只统计 active 行：归档与墓碑行的归属在归档时已被清空，若一并计入
+	// unassignedCount，页面会显示「N 个未分配」但抽屉里一台也没有——
+	// 那些行已经不可能再被分配。口径必须与 ListServers 的默认生命周期过滤一致。
+	serverQ := applyLifecycleFilter(s.db.Model(&model.Server{}), model.ServerLifecycleActive)
 	if namespaceID != 0 {
 		serverQ = serverQ.Where("namespace_id = ?", namespaceID)
 	}
