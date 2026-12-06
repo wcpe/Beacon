@@ -223,25 +223,28 @@ const operationSearchAliases = Object.entries({
   return [...labels].filter(Boolean).map((label) => ({ kind, label }))
 }).sort((left, right) => right.label.length - left.label.length)
 
-function keywordForApprovalSearch(keyword: string): string {
+function approvalSearchFromKeyword(keyword: string): { keyword?: string; operationKey?: string } {
   const trimmed = keyword.trim()
-  if (trimmed === '') return keyword
+  if (trimmed === '') return { keyword }
   for (const alias of operationSearchAliases) {
-    if (trimmed === alias.label) return alias.kind
-    if (trimmed.startsWith(`${alias.label} `)) return `${alias.kind}${trimmed.slice(alias.label.length)}`
+    if (trimmed === alias.label || trimmed === alias.kind) return { operationKey: alias.kind }
+    if (trimmed.startsWith(`${alias.label} `)) {
+      return { operationKey: alias.kind, keyword: trimmed.slice(alias.label.length).trim() || undefined }
+    }
   }
-  return keyword
+  return { keyword }
 }
 
 // 审批列表始终跨命名空间查询；这里只保留审批中心自己的筛选和分页参数。
 function queryFromFilters(filters: Filters, page: number): ApprovalListQuery {
+  const search = filters.keyword ? approvalSearchFromKeyword(filters.keyword) : {}
   return {
     status: filters.status,
-    operationKey: filters.operationKey || undefined,
+    operationKey: filters.operationKey || search.operationKey,
     riskLevel: filters.riskLevel || undefined,
     requesterType: filters.requesterType || undefined,
     requesterId: filters.requesterId || undefined,
-    keyword: filters.keyword ? keywordForApprovalSearch(filters.keyword) : undefined,
+    keyword: search.keyword,
     createdFrom: toIso(filters.createdFrom),
     createdTo: toIso(filters.createdTo),
     expiresFrom: toIso(filters.expiresFrom),

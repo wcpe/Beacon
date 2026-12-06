@@ -503,12 +503,12 @@ describe('/approvals 文案 i18n 守护', () => {
     expect(screen.queryByText(/identity\.allow_reapply/)).not.toBeInTheDocument()
   })
 
-  it('按页面可见的译名搜索时换回 operation kind 查询', async () => {
-    const seenKeywords: string[] = []
+  it('按页面可见的译名搜索时按精确 operation kind 加资源关键字查询', async () => {
+    const seen: { keyword: string | null; operationKey: string | null }[] = []
     server.use(
       http.get('*/admin/v2/approval-requests', ({ request }) => {
-        const keyword = new URL(request.url).searchParams.get('keyword')
-        if (keyword !== null) seenKeywords.push(keyword)
+        const params = new URL(request.url).searchParams
+        seen.push({ keyword: params.get('keyword'), operationKey: params.get('operationKey') })
         return HttpResponse.json({ items: [], total: 0 })
       }),
     )
@@ -518,7 +518,26 @@ describe('/approvals 文案 i18n 守护', () => {
     await userEvent.type(input, '允许身份重新申请 agent-identity/abc')
 
     await waitFor(() => {
-      expect(seenKeywords).toContain('identity.allow_reapply agent-identity/abc')
+      expect(seen).toContainEqual({ keyword: 'agent-identity/abc', operationKey: 'identity.allow_reapply' })
+    })
+  })
+
+  it('译名与父子操作前缀相同也不会串到 confirm 操作', async () => {
+    const seen: { keyword: string | null; operationKey: string | null }[] = []
+    server.use(
+      http.get('*/admin/v2/approval-requests', ({ request }) => {
+        const params = new URL(request.url).searchParams
+        seen.push({ keyword: params.get('keyword'), operationKey: params.get('operationKey') })
+        return HttpResponse.json({ items: [], total: 0 })
+      }),
+    )
+    renderPage()
+
+    const input = await screen.findByRole('textbox', { name: '审批关键字' })
+    await userEvent.type(input, '从实例取回文件')
+
+    await waitFor(() => {
+      expect(seen).toContainEqual({ keyword: null, operationKey: 'agent.command.imprint' })
     })
   })
 })
