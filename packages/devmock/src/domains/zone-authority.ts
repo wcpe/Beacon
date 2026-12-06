@@ -224,13 +224,14 @@ export const zoneAuthorityHandlers: HttpHandler[] = [
     return HttpResponse.json(row, { status: 201 })
   }),
 
-  // server 分页列表：namespaceId / kind / assigned / zoneId / bcClusterId / keyword 组合筛选
+  // server 分页列表：namespaceId / kind / assigned / zoneAssigned / zoneId / bcClusterId / keyword 组合筛选
   mockGet('/admin/v2/servers', ({ request }) => {
     const url = new URL(request.url)
     const state = getClusterState()
     const namespaceId = queryStr(url, 'namespaceId')
     const kind = queryStr(url, 'kind')
     const assigned = queryStr(url, 'assigned')
+    const zoneAssigned = queryStr(url, 'zoneAssigned')
     const zoneId = queryStr(url, 'zoneId')
     const bcClusterId = queryStr(url, 'bcClusterId')
     const keyword = queryStr(url, 'keyword')?.toLowerCase() ?? null
@@ -252,6 +253,9 @@ export const zoneAuthorityHandlers: HttpHandler[] = [
           return false
         }
         if (assigned !== null && String(isAssigned(row)) !== assigned) {
+          return false
+        }
+        if (zoneAssigned !== null && String(row.zoneId !== null) !== zoneAssigned) {
           return false
         }
         if (zoneId !== null && String(row.zoneId ?? '') !== zoneId) {

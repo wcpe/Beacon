@@ -806,9 +806,14 @@ func (s *V2ControlPlaneService) ListAgentIdentityReadViews(p ListAgentIdentities
 }
 
 type ListServersParams struct {
-	NamespaceID     uint
-	Kind            string
-	Assigned        *bool
+	NamespaceID uint
+	Kind        string
+	Assigned    *bool
+	// ZoneAssigned 专筛是否归属小区；交付向导需要 zone 成员，不能用“任一归属”代替。
+	ZoneAssigned *bool
+	// ZoneID / BCClusterID 是树成员抽屉与 spec 已承诺的精确归属筛选。
+	ZoneID          uint
+	BCClusterID     uint
 	Keyword         string
 	LifecycleStatus string
 	Lifecycle       string
@@ -889,6 +894,19 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		} else {
 			q = q.Where(unassignedCond)
 		}
+	}
+	if p.ZoneAssigned != nil {
+		if *p.ZoneAssigned {
+			q = q.Where("zone_id IS NOT NULL")
+		} else {
+			q = q.Where("zone_id IS NULL")
+		}
+	}
+	if p.ZoneID != 0 {
+		q = q.Where("zone_id = ?", p.ZoneID)
+	}
+	if p.BCClusterID != 0 {
+		q = q.Where("bc_cluster_id = ?", p.BCClusterID)
 	}
 	if p.Keyword != "" {
 		like := "%" + p.Keyword + "%"

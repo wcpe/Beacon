@@ -411,7 +411,7 @@ func lifecycleUpdates(payload serverLifecyclePayload, operation string, now time
 		return map[string]any{
 			"lifecycle": model.ServerLifecycleTombstoned, "tombstoned_at": &now,
 			"is_default_entry": false, "draining": false, "zone_id": nil, "bc_cluster_id": nil,
-			"lobby_cluster_id": nil, "pending_zone_id": nil, "pending_bc_cluster_id": nil,
+			"lobby_cluster_id": nil, "shared_pool_id": nil, "pending_zone_id": nil, "pending_bc_cluster_id": nil,
 		}
 	}
 	return map[string]any{

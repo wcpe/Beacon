@@ -392,10 +392,10 @@ func (s *V2ControlPlaneService) ZoneTree(namespaceID uint) (*ZoneTreeResponse, e
 	if err != nil {
 		return nil, err
 	}
-	// 只统计 active 行：归档与墓碑行的归属在归档时已被清空，若一并计入
-	// unassignedCount，页面会显示「N 个未分配」但抽屉里一台也没有——
-	// 那些行已经不可能再被分配。口径必须与 ListServers 的默认生命周期过滤一致。
-	serverQ := applyLifecycleFilter(s.db.Model(&model.Server{}), model.ServerLifecycleActive)
+	// 成员计数必须覆盖归档行：archive 保留归属供恢复，DeleteZone/DeleteCluster
+	// 后端也按全部 lifecycle 拒绝非空节点。只有 unassignedCount 需要按 active 过滤，
+	// 在 countServersForTree 内单独收口，不能在这里把归档成员从树计数中抹掉。
+	serverQ := s.db.Model(&model.Server{})
 	if namespaceID != 0 {
 		serverQ = serverQ.Where("namespace_id = ?", namespaceID)
 	}
@@ -480,7 +480,10 @@ func countServersForTree(servers []model.Server) (proxyByCluster, serverByZone, 
 				defaultEntryByZone[*server.ZoneID]++
 			}
 		}
-		if !isServerAssigned(server) {
+		// 未分配篮只统计 active：归档/墓碑即使原本就未分配，也不可能再被分配，
+		// 计入会让页面显示「N 个未分配」但抽屉里一台也没有。已分配成员计数不受此限，
+		// 因为 archive 保留归属供恢复，删除节点后端也仍把这些行算作占用。
+		if serverLifecycleValue(server) == model.ServerLifecycleActive && !isServerAssigned(server) {
 			unassigned++
 		}
 	}

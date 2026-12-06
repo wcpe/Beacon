@@ -195,6 +195,8 @@ export interface ServerQuery {
   namespaceId?: number
   kind?: string
   assigned?: boolean
+  /** 是否归属小区；交付候选必须用此口径，不能用“任一归属”代替。 */
+  zoneAssigned?: boolean
   zoneId?: number
   bcClusterId?: number
   keyword?: string

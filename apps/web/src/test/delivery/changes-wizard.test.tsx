@@ -38,7 +38,7 @@ async function openWizard(user: ReturnType<typeof userEvent.setup>): Promise<HTM
 
 /** 第 2 步：选模板源并完成扫描 */
 async function pickSourceAndScan(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement): Promise<void> {
-  await user.click(await within(dialog).findByRole('radio', { name: /lobby-2/ }))
+  await user.click(await within(dialog).findByRole('radio', { name: /game-1/ }))
   await user.click(within(dialog).getByRole('button', { name: /扫描差异/ }))
   // 差异清单出现（语义色计数徽标）
   await within(dialog).findByText(/新增 \d+/)
@@ -93,7 +93,7 @@ describe('/changes 引导创建向导', () => {
     // 纯文件跳过「选配置变更」，直接到范围与批次
     await throughScopeToReview(user, dialog)
     // 默认标题带模板源
-    expect(within(dialog).getByLabelText('变更单标题')).toHaveValue('文件更新（模板源 lobby-2）')
+    expect(within(dialog).getByLabelText('变更单标题')).toHaveValue('文件更新（模板源 game-1）')
     await submitAndAssert(user, dialog)
   })
 
@@ -227,7 +227,7 @@ describe('/changes 引导创建向导', () => {
     expect(within(dialog).getByRole('button', { name: '下一步' })).toBeDisabled()
 
     // 选了模板源但未扫描 → 仍禁用
-    await user.click(await within(dialog).findByRole('radio', { name: /lobby-2/ }))
+    await user.click(await within(dialog).findByRole('radio', { name: /game-1/ }))
     expect(within(dialog).getByRole('button', { name: '下一步' })).toBeDisabled()
 
     // 扫描完成 → 放行
@@ -344,11 +344,11 @@ describe('/changes 引导创建向导', () => {
       assigned: true,
       createdAt: '2025-01-01T00:00:00Z',
     }))
-    // 只接管向导的候选查询（kind=backend + assigned=true），其余 server 读请求仍走 devmock
+    // 只接管向导的候选查询（kind=backend + zoneAssigned=true），其余 server 读请求仍走 devmock
     server.use(
       http.get('*/admin/v2/servers', ({ request }) => {
         const url = new URL(request.url)
-        if (url.searchParams.get('assigned') !== 'true' || url.searchParams.get('kind') !== 'backend') {
+        if (url.searchParams.get('zoneAssigned') !== 'true' || url.searchParams.get('kind') !== 'backend') {
           return undefined
         }
         const pageSize = Number(url.searchParams.get('pageSize') ?? '20')
@@ -391,8 +391,8 @@ describe('/changes 引导创建向导', () => {
     await user.click(within(dialog).getByRole('button', { name: '下一步' }))
     await within(dialog).findByText('交付范围')
     await user.click(within(dialog).getByRole('button', { name: /^单服/ }))
-    await user.click(await within(dialog).findByRole('checkbox', { name: 'lobby-1' }))
-    await user.click(within(dialog).getByRole('checkbox', { name: 'lobby-2' }))
+    await user.click(await within(dialog).findByRole('checkbox', { name: 'game-2' }))
+    await user.click(within(dialog).getByRole('checkbox', { name: 'game-3' }))
     await within(dialog).findByText('预计目标 2 台（按当前范围估算）')
 
     // 一键推荐：2 台 → 按台数均分两批 [1,1]，每行显示实际与累计
@@ -584,21 +584,21 @@ describe('/changes 引导创建向导', () => {
     const dialog = await openWizard(user)
     await user.click(within(dialog).getByRole('button', { name: '下一步' }))
 
-    // 初始候选包含 lobby / game 系列
-    await within(dialog).findByRole('radio', { name: /lobby-1/ })
-    expect(within(dialog).getByRole('radio', { name: /game-1/ })).toBeInTheDocument()
+    // 初始候选只含小区成员；lobby/shared pool 等“任一归属”成员不得混入交付模板源
+    await within(dialog).findByRole('radio', { name: /game-1/ })
+    expect(within(dialog).queryByRole('radio', { name: /lobby-1/ })).not.toBeInTheDocument()
 
-    // 按 serverId 过滤：只剩 lobby 系列
-    await user.type(within(dialog).getByLabelText('搜索模板源'), 'lobby')
-    expect(within(dialog).getByRole('radio', { name: /lobby-2/ })).toBeInTheDocument()
+    // 按 serverId 过滤：只剩 game-2/3 等匹配项，game-1 被滤掉
+    await user.type(within(dialog).getByLabelText('搜索模板源'), 'game-2')
+    expect(within(dialog).getByRole('radio', { name: /game-2/ })).toBeInTheDocument()
     expect(within(dialog).queryByRole('radio', { name: /game-1/ })).not.toBeInTheDocument()
 
     // 选中后清掉关键字换按小区名过滤，选中态保留（已选提示常显）
-    await user.click(within(dialog).getByRole('radio', { name: /lobby-2/ }))
+    await user.click(within(dialog).getByRole('radio', { name: /game-2/ }))
     await user.clear(within(dialog).getByLabelText('搜索模板源'))
     await user.type(within(dialog).getByLabelText('搜索模板源'), 'area-2')
-    expect(within(dialog).queryByRole('radio', { name: /lobby-2/ })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('radio', { name: /game-2/ })).not.toBeInTheDocument()
     expect(within(dialog).getByRole('radio', { name: /game-3/ })).toBeInTheDocument()
-    expect(within(dialog).getByText('已选：lobby-2')).toBeInTheDocument()
+    expect(within(dialog).getByText('已选：game-2')).toBeInTheDocument()
   })
 })

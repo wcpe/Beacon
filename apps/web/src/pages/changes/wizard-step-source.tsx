@@ -59,7 +59,7 @@ export default function WizardStepSource({
   // 运行中且已分配小区的 backend 子服作为模板源候选
   const serversQuery = useQuery({
     queryKey: ['change-orders', 'wizard-servers', namespaceId],
-    queryFn: () => fetchServers({ namespaceId, kind: 'backend', assigned: true, pageSize: 200 }),
+    queryFn: () => fetchServers({ namespaceId, kind: 'backend', zoneAssigned: true, pageSize: 200 }),
   })
   const candidates = (serversQuery.data?.items ?? []).filter((s) => s.online)
 

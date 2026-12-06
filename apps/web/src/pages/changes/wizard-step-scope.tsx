@@ -66,7 +66,7 @@ export default function WizardStepScope({
       fetchServers({
         namespaceId,
         kind: 'backend',
-        assigned: true,
+        zoneAssigned: true,
         keyword: pickSearch.trim() === '' ? undefined : pickSearch.trim(),
         pageSize: SCOPE_SERVER_PAGE_SIZE,
       }),

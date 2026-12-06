@@ -1076,8 +1076,8 @@ func TestV2ZoneTreeCountsAssignedServers(t *testing.T) {
 
 // TestZoneTreeUnassignedExcludesArchivedAndTombstoned 归档 / 墓碑行不计入「未分配」。
 //
-// 回归：归档会把归属列清空，若 ZoneTree 不按 lifecycle 过滤，这些行会被算成
-// 「未分配」——页面显示 N 个未分配，但抽屉里一台也拿不到（它们已不可再分配）。
+// 回归：归档/墓碑行即使原本未分配，也不可能再被分配；若计入 unassignedCount，
+// 页面会显示 N 个未分配，但抽屉里一台也拿不到。
 func TestZoneTreeUnassignedExcludesArchivedAndTombstoned(t *testing.T) {
 	db, svc := newV2ControlPlaneTestService(t)
 	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
@@ -1118,6 +1118,50 @@ func TestZoneTreeUnassignedExcludesArchivedAndTombstoned(t *testing.T) {
 //
 // 回归：FR-281 把归属扩成四选一（zone / bc_cluster / lobby_cluster / shared_pool），
 // Assigned 过滤若漏掉 shared_pool_id，共享池成员会被误判成未分配。
+// TestZoneTreeKeepsArchivedMembersInNodeCounts 归档成员仍计入节点占用计数。
+//
+// archive 保留归属供 restore 还原，DeleteZone/DeleteCluster 后端也按全部 lifecycle
+// 把这些行算作占用；若树计数只按 active，前端会把非空节点误显示为可删除。
+func TestZoneTreeKeepsArchivedMembersInNodeCounts(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	cluster, err := svc.CreateBCCluster(CreateBCClusterParams{NamespaceID: ns.ID, Name: "bc-archive", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建集群失败: %v", err)
+	}
+	region, err := svc.CreateRegion(CreateRegionParams{BCClusterID: cluster.ID, Name: "r-archive", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建大区失败: %v", err)
+	}
+	zone, err := svc.CreateZone(CreateZoneParams{RegionID: region.ID, Name: "z-archive", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建小区失败: %v", err)
+	}
+	if err := db.Create(&model.Server{
+		NamespaceID: ns.ID, ServerID: "archived-member", Kind: model.ServerKindBackend,
+		Lifecycle: model.ServerLifecycleArchived, ZoneID: &zone.ID,
+	}).Error; err != nil {
+		t.Fatalf("建归档 server 失败: %v", err)
+	}
+
+	tree, err := svc.ZoneTree(ns.ID)
+	if err != nil {
+		t.Fatalf("zone-tree 失败: %v", err)
+	}
+	if len(tree.Clusters) != 1 || len(tree.Clusters[0].Regions) != 1 || len(tree.Clusters[0].Regions[0].Zones) != 1 {
+		t.Fatalf("树结构缺失，实际 %+v", tree.Clusters)
+	}
+	if got := tree.Clusters[0].Regions[0].Zones[0].ServerCount; got != 1 {
+		t.Fatalf("归档成员仍应计入小区占用（1），实际 %d", got)
+	}
+	if tree.UnassignedCount != 0 {
+		t.Fatalf("已分配归档成员不应计入未分配，实际 %d", tree.UnassignedCount)
+	}
+}
+
 func TestListServersAssignedCountsSharedPool(t *testing.T) {
 	db, svc := newV2ControlPlaneTestService(t)
 	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
@@ -1149,6 +1193,22 @@ func TestListServersAssignedCountsSharedPool(t *testing.T) {
 	}
 	if total != 0 {
 		t.Fatalf("共享池成员不应出现在未分配里，实际 %d", total)
+	}
+
+	zoneID := uint(11)
+	if err := db.Create(&model.Server{
+		NamespaceID: ns.ID, ServerID: "zone-member", Kind: model.ServerKindBackend,
+		Lifecycle: model.ServerLifecycleActive, ZoneID: &zoneID,
+	}).Error; err != nil {
+		t.Fatalf("建 zone server 失败: %v", err)
+	}
+	zoneAssigned := true
+	views, total, err = svc.ListServers(ListServersParams{NamespaceID: ns.ID, ZoneAssigned: &zoneAssigned, PageSize: 50})
+	if err != nil {
+		t.Fatalf("ListServers zoneAssigned 失败: %v", err)
+	}
+	if total != 1 || len(views) != 1 || views[0].ServerID != "zone-member" {
+		t.Fatalf("zoneAssigned 应只返回小区成员，total=%d views=%+v", total, views)
 	}
 }
 
