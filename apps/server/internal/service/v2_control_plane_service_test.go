@@ -1426,6 +1426,24 @@ func TestListServersKeywordMatchesZoneAndRegionNames(t *testing.T) {
 	}
 }
 
+func TestListServersKeywordFoldsUnicodeCase(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	server := &model.Server{NamespaceID: ns.ID, ServerID: "café-01", DisplayName: "Café 大厅", Kind: model.ServerKindBackend}
+	if err := db.Create(server).Error; err != nil {
+		t.Fatalf("创建 server 失败: %v", err)
+	}
+	for _, keyword := range []string{"CAFÉ", "café", "CAFÉ 大厅"} {
+		views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: keyword, PageSize: 20})
+		if err != nil || total != 1 || len(views) != 1 || views[0].ServerID != "café-01" {
+			t.Fatalf("Unicode 大小写应折叠匹配 keyword %q，total=%d views=%+v err=%v", keyword, total, views, err)
+		}
+	}
+}
+
 func TestListServersKeywordTreatsLikeWildcardsAsLiterals(t *testing.T) {
 	db, svc := newV2ControlPlaneTestService(t)
 	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})

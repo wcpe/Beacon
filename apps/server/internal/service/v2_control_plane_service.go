@@ -18,6 +18,7 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/agentauth"
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/authz"
+	"github.com/wcpe/Beacon/apps/server/internal/dbtext"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/redact"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
@@ -913,13 +914,22 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		q = q.Where("bc_cluster_id = ?", p.BCClusterID)
 	}
 	if p.Keyword != "" {
-		like := "%" + escapeSQLLikeKeyword(p.Keyword) + "%"
+		needle := dbtext.FoldNeedle(p.Keyword)
+		like := "%" + escapeSQLLikeKeyword(needle) + "%"
+		serverID := dbtext.FoldColumnSQL(q.Dialector.Name(), "server_id")
+		displayName := dbtext.FoldColumnSQL(q.Dialector.Name(), "display_name")
+		zoneName := dbtext.FoldColumnSQL(q.Dialector.Name(), "zone.name")
+		zoneCode := dbtext.FoldColumnSQL(q.Dialector.Name(), "zone.code")
+		regionName := dbtext.FoldColumnSQL(q.Dialector.Name(), "region.name")
+		regionCode := dbtext.FoldColumnSQL(q.Dialector.Name(), "region.code")
 		// 交付向导按大区/小区名即输即滤。若只在第一页做前端过滤，匹配项可能被
 		// 无关 server 挤出 pageSize；归属名必须一并下推到 SQL，服务端分页才是全集语义。
 		// LIKE 通配符必须按字面量转义：用户输入 game_01 不应把 game-01 也匹配出来。
-		q = q.Where(`server_id LIKE ? ESCAPE '!' OR display_name LIKE ? ESCAPE '!' OR zone_id IN (
+		// SQLite 的 LIKE/LOWER 只折叠 ASCII，列侧经方言表达式做 Unicode 折叠，
+		// 否则 CAFÉ 这类大写输入在 sqlite 下搜不到 café。
+		q = q.Where(serverID+` LIKE ? ESCAPE '!' OR `+displayName+` LIKE ? ESCAPE '!' OR zone_id IN (
 			SELECT zone.id FROM zone JOIN region ON region.id = zone.region_id
-			WHERE zone.name LIKE ? ESCAPE '!' OR zone.code LIKE ? ESCAPE '!' OR region.name LIKE ? ESCAPE '!' OR region.code LIKE ? ESCAPE '!'
+			WHERE `+zoneName+` LIKE ? ESCAPE '!' OR `+zoneCode+` LIKE ? ESCAPE '!' OR `+regionName+` LIKE ? ESCAPE '!' OR `+regionCode+` LIKE ? ESCAPE '!'
 		)`, like, like, like, like, like, like)
 	}
 	// 标签交集筛选（FR-227）：先求命中 server_pk 集合再限定 id IN，避免 join 重复行。
