@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/wcpe/Beacon/apps/server/internal/config"
+	"github.com/wcpe/Beacon/apps/server/internal/dbtext"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 )
 
@@ -359,6 +360,7 @@ func newDialector(cfg config.DatabaseConfig) (gorm.Dialector, error) {
 		}
 		return mysql.New(mysql.Config{DSN: cfg.DSN, Conn: conn}), nil
 	case "sqlite":
+		dbtext.RegisterSQLite()
 		dsn := applySQLiteTxLock(applySQLitePragmas(cfg.DSN))
 		conn, err := openPool(cfg.Driver, dsn, cfg, true) // 同 mysql 分支：装配期放宽
 		if err != nil {

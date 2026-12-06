@@ -15,6 +15,7 @@ import (
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/auth"
+	"github.com/wcpe/Beacon/apps/server/internal/dbtext"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/runtime"
 )
@@ -63,6 +64,7 @@ func (s *v2ControlPlaneTestService) TransferServerPlacement(p ServerPlacementTra
 func newV2ControlPlaneTestService(t *testing.T) (*gorm.DB, *v2ControlPlaneTestService) {
 	t.Helper()
 	dsn := "file:" + url.QueryEscape(t.Name()) + "?mode=memory&cache=shared"
+	dbtext.RegisterSQLite()
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})

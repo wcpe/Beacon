@@ -914,23 +914,47 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		q = q.Where("bc_cluster_id = ?", p.BCClusterID)
 	}
 	if p.Keyword != "" {
-		needle := dbtext.FoldNeedle(p.Keyword)
-		like := "%" + escapeSQLLikeKeyword(needle) + "%"
-		serverID := dbtext.FoldColumnSQL(q.Dialector.Name(), "server_id")
-		displayName := dbtext.FoldColumnSQL(q.Dialector.Name(), "display_name")
-		zoneName := dbtext.FoldColumnSQL(q.Dialector.Name(), "zone.name")
-		zoneCode := dbtext.FoldColumnSQL(q.Dialector.Name(), "zone.code")
-		regionName := dbtext.FoldColumnSQL(q.Dialector.Name(), "region.name")
-		regionCode := dbtext.FoldColumnSQL(q.Dialector.Name(), "region.code")
+		foldedNeedle := dbtext.FoldNeedle(p.Keyword)
+		needles := []string{foldedNeedle}
+		if p.Keyword != foldedNeedle {
+			// MySQL 的 Unicode 排序规则版本可能不认识较新字符的大小写映射
+			// （典型如格鲁吉亚语 Mtavruli）。保留原始串至少保证完整粘贴显示名
+			// 仍可命中；已识别的 Unicode 折叠仍走 foldedNeedle。
+			needles = append(needles, p.Keyword)
+		}
+		columnExprs := []string{
+			dbtext.FoldColumnSQL(q.Name(), "server_id"),
+			dbtext.FoldColumnSQL(q.Name(), "display_name"),
+		}
+		zoneColumnExprs := []string{
+			dbtext.FoldColumnSQL(q.Name(), "zone.name"),
+			dbtext.FoldColumnSQL(q.Name(), "zone.code"),
+			dbtext.FoldColumnSQL(q.Name(), "region.name"),
+			dbtext.FoldColumnSQL(q.Name(), "region.code"),
+		}
+		serverConds := make([]string, 0, len(columnExprs)*len(needles))
+		zoneConds := make([]string, 0, len(zoneColumnExprs)*len(needles))
+		args := make([]any, 0, (len(columnExprs)+len(zoneColumnExprs))*len(needles))
+		for _, needle := range needles {
+			like := "%" + escapeSQLLikeKeyword(needle) + "%"
+			for _, column := range columnExprs {
+				serverConds = append(serverConds, column+` LIKE ? ESCAPE '!'`)
+				args = append(args, like)
+			}
+			for _, column := range zoneColumnExprs {
+				zoneConds = append(zoneConds, column+` LIKE ? ESCAPE '!'`)
+				args = append(args, like)
+			}
+		}
 		// 交付向导按大区/小区名即输即滤。若只在第一页做前端过滤，匹配项可能被
 		// 无关 server 挤出 pageSize；归属名必须一并下推到 SQL，服务端分页才是全集语义。
 		// LIKE 通配符必须按字面量转义：用户输入 game_01 不应把 game-01 也匹配出来。
 		// SQLite 的 LIKE/LOWER 只折叠 ASCII，列侧经方言表达式做 Unicode 折叠，
 		// 否则 CAFÉ 这类大写输入在 sqlite 下搜不到 café。
-		q = q.Where(serverID+` LIKE ? ESCAPE '!' OR `+displayName+` LIKE ? ESCAPE '!' OR zone_id IN (
+		q = q.Where(strings.Join(serverConds, " OR ")+` OR zone_id IN (
 			SELECT zone.id FROM zone JOIN region ON region.id = zone.region_id
-			WHERE `+zoneName+` LIKE ? ESCAPE '!' OR `+zoneCode+` LIKE ? ESCAPE '!' OR `+regionName+` LIKE ? ESCAPE '!' OR `+regionCode+` LIKE ? ESCAPE '!'
-		)`, like, like, like, like, like, like)
+			WHERE `+strings.Join(zoneConds, " OR ")+`
+		)`, args...)
 	}
 	// 标签交集筛选（FR-227）：先求命中 server_pk 集合再限定 id IN，避免 join 重复行。
 	if len(p.Tags) > 0 {
