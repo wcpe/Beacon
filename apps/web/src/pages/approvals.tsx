@@ -238,13 +238,19 @@ function approvalSearchFromKeyword(keyword: string): { keyword?: string; operati
 // 审批列表始终跨命名空间查询；这里只保留审批中心自己的筛选和分页参数。
 function queryFromFilters(filters: Filters, page: number): ApprovalListQuery {
   const search = filters.keyword ? approvalSearchFromKeyword(filters.keyword) : {}
+  // 高级领域与搜索词解析出的领域冲突时，不能把搜索词静默丢掉：
+  // 保留原词做关键字过滤，两个条件按交集收敛（通常会为空），而不是返回无关审批。
+  const keyword =
+    filters.operationKey !== '' && search.operationKey !== undefined && search.operationKey !== filters.operationKey
+      ? filters.keyword
+      : search.keyword
   return {
     status: filters.status,
     operationKey: filters.operationKey || search.operationKey,
     riskLevel: filters.riskLevel || undefined,
     requesterType: filters.requesterType || undefined,
     requesterId: filters.requesterId || undefined,
-    keyword: search.keyword,
+    keyword,
     createdFrom: toIso(filters.createdFrom),
     createdTo: toIso(filters.createdTo),
     expiresFrom: toIso(filters.expiresFrom),

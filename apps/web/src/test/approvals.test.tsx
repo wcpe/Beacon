@@ -522,6 +522,30 @@ describe('/approvals 文案 i18n 守护', () => {
     })
   })
 
+
+  it('高级领域与搜索译名冲突时保留搜索词按交集过滤', async () => {
+    const seen: { keyword: string | null; operationKey: string | null }[] = []
+    server.use(
+      http.get('*/admin/v2/approval-requests', ({ request }) => {
+        const params = new URL(request.url).searchParams
+        seen.push({ keyword: params.get('keyword'), operationKey: params.get('operationKey') })
+        return HttpResponse.json({ items: [], total: 0 })
+      }),
+    )
+    renderPage()
+
+    await userEvent.click(await screen.findByRole('button', { name: /高级筛选/ }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'operation / 领域' }), 'agent.command.imprint')
+    await userEvent.type(await screen.findByRole('textbox', { name: '审批关键字' }), '允许身份重新申请 agent-identity/abc')
+
+    await waitFor(() => {
+      expect(seen).toContainEqual({
+        keyword: '允许身份重新申请 agent-identity/abc',
+        operationKey: 'agent.command.imprint',
+      })
+    })
+  })
+
   it('译名与父子操作前缀相同也不会串到 confirm 操作', async () => {
     const seen: { keyword: string | null; operationKey: string | null }[] = []
     server.use(
