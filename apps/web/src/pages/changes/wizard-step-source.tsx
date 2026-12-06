@@ -56,10 +56,10 @@ export default function WizardStepSource({
   // 展开预览的差异项 id 集合
   const [expandedIds, setExpandedIds] = useState<number[]>([])
 
-  // 运行中且已分配小区的 backend 子服作为模板源候选
+  // 运行中且有拓扑归属的 backend 子服作为模板源候选；大厅/共享池服可作黄金模板，不参与目标下发
   const serversQuery = useQuery({
     queryKey: ['change-orders', 'wizard-servers', namespaceId],
-    queryFn: () => fetchServers({ namespaceId, kind: 'backend', zoneAssigned: true, pageSize: 200 }),
+    queryFn: () => fetchServers({ namespaceId, kind: 'backend', assigned: true, pageSize: 200 }),
   })
   const candidates = (serversQuery.data?.items ?? []).filter((s) => s.online)
 

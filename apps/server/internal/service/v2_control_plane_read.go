@@ -337,13 +337,16 @@ func buildServerView(s *model.Server, zoneByID map[uint]model.Zone, regionNameBy
 
 // ZoneTreeZone 是 zone-tree 的小区节点。
 type ZoneTreeZone struct {
-	ID                uint   `json:"id"`
-	Name              string `json:"name"`
-	Code              string `json:"code"`
-	DisplayName       string `json:"displayName"`
-	Description       string `json:"description"`
-	ServerCount       int    `json:"serverCount"`
-	DefaultEntryCount int    `json:"defaultEntryCount"`
+	ID          uint   `json:"id"`
+	Name        string `json:"name"`
+	Code        string `json:"code"`
+	DisplayName string `json:"displayName"`
+	Description string `json:"description"`
+	ServerCount int    `json:"serverCount"`
+	// ActiveServerCount 只统计 active 成员，供交付向导估算实际可下发台数；
+	// ServerCount 仍包含归档成员，用于拓扑占用与删除保护语义。
+	ActiveServerCount int `json:"activeServerCount"`
+	DefaultEntryCount int `json:"defaultEntryCount"`
 }
 
 // ZoneTreeRegion 是 zone-tree 的大区节点。
@@ -436,13 +439,13 @@ func loadZonesForRegions(db *gorm.DB, regions []model.Region) ([]model.Zone, err
 
 // buildZoneTree 纯内存拼装结构树：先按 server 统计各维度计数，再逐层组装。
 func buildZoneTree(namespaceID uint, clusters []model.BCCluster, regions []model.Region, zones []model.Zone, servers []model.Server) *ZoneTreeResponse {
-	proxyByCluster, serverByZone, defaultEntryByZone, unassigned := countServersForTree(servers)
+	proxyByCluster, serverByZone, activeServerByZone, defaultEntryByZone, unassigned := countServersForTree(servers)
 	zonesByRegion := map[uint][]ZoneTreeZone{}
 	for i := range zones {
 		zone := &zones[i]
 		zonesByRegion[zone.RegionID] = append(zonesByRegion[zone.RegionID], ZoneTreeZone{
 			ID: zone.ID, Name: zone.Code, Code: zone.Code, DisplayName: zone.Name, Description: zone.Description,
-			ServerCount: serverByZone[zone.ID], DefaultEntryCount: defaultEntryByZone[zone.ID],
+			ServerCount: serverByZone[zone.ID], ActiveServerCount: activeServerByZone[zone.ID], DefaultEntryCount: defaultEntryByZone[zone.ID],
 		})
 	}
 	regionsByCluster := map[uint][]ZoneTreeRegion{}
@@ -465,9 +468,10 @@ func buildZoneTree(namespaceID uint, clusters []model.BCCluster, regions []model
 }
 
 // countServersForTree 按 server 行统计集群 proxy 数、各 zone 服务器数 / 默认入口数与全局未分配数。
-func countServersForTree(servers []model.Server) (proxyByCluster, serverByZone, defaultEntryByZone map[uint]int, unassigned int) {
+func countServersForTree(servers []model.Server) (proxyByCluster, serverByZone, activeServerByZone, defaultEntryByZone map[uint]int, unassigned int) {
 	proxyByCluster = map[uint]int{}
 	serverByZone = map[uint]int{}
+	activeServerByZone = map[uint]int{}
 	defaultEntryByZone = map[uint]int{}
 	for i := range servers {
 		server := &servers[i]
@@ -476,6 +480,9 @@ func countServersForTree(servers []model.Server) (proxyByCluster, serverByZone, 
 		}
 		if server.ZoneID != nil {
 			serverByZone[*server.ZoneID]++
+			if serverLifecycleValue(server) == model.ServerLifecycleActive {
+				activeServerByZone[*server.ZoneID]++
+			}
 			if server.IsDefaultEntry {
 				defaultEntryByZone[*server.ZoneID]++
 			}
@@ -487,7 +494,7 @@ func countServersForTree(servers []model.Server) (proxyByCluster, serverByZone, 
 			unassigned++
 		}
 	}
-	return proxyByCluster, serverByZone, defaultEntryByZone, unassigned
+	return proxyByCluster, serverByZone, activeServerByZone, defaultEntryByZone, unassigned
 }
 
 // NamespaceStat 是 namespace 列表项及其统计摘要（已分配 server 数 / BC 集群数 / 生效信任数）。

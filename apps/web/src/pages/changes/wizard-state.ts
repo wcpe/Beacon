@@ -121,7 +121,7 @@ export function flattenZoneCounts(tree: ZoneTreeLike | undefined): ZoneCountEntr
   }
   return tree.clusters.flatMap((cluster) =>
     cluster.regions.flatMap((region) =>
-      region.zones.map((zone) => ({ zoneId: zone.id, regionId: region.id, serverCount: zone.serverCount })),
+      region.zones.map((zone) => ({ zoneId: zone.id, regionId: region.id, serverCount: zone.activeServerCount ?? zone.serverCount })),
     ),
   )
 }

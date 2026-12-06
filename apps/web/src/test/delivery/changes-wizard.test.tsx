@@ -584,9 +584,9 @@ describe('/changes 引导创建向导', () => {
     const dialog = await openWizard(user)
     await user.click(within(dialog).getByRole('button', { name: '下一步' }))
 
-    // 初始候选只含小区成员；lobby/shared pool 等“任一归属”成员不得混入交付模板源
+    // 模板源可用有拓扑归属的在线 backend；大厅/共享池服可扫描作黄金模板，但不会成为交付目标
     await within(dialog).findByRole('radio', { name: /game-1/ })
-    expect(within(dialog).queryByRole('radio', { name: /lobby-1/ })).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('radio', { name: /lobby-1/ })).toBeInTheDocument()
 
     // 按 serverId 过滤：只剩 game-2/3 等匹配项，game-1 被滤掉
     await user.type(within(dialog).getByLabelText('搜索模板源'), 'game-2')

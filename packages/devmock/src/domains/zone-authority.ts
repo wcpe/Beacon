@@ -136,6 +136,7 @@ export const zoneAuthorityHandlers: HttpHandler[] = [
                 displayName: zone.name,
                 description: zone.description,
                 serverCount: state.servers.filter((s) => s.zoneId === zone.id).length,
+                activeServerCount: state.servers.filter((s) => s.zoneId === zone.id && (s.lifecycle ?? 'active') === 'active').length,
                 defaultEntryCount: state.servers.filter((s) => s.zoneId === zone.id && s.isDefaultEntry).length,
               })),
           })),

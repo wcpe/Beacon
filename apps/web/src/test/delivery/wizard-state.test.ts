@@ -132,7 +132,7 @@ describe('estimateTargetTotal 目标数估算', () => {
     clusters: [
       {
         regions: [
-          { id: 20, zones: [{ id: 30, serverCount: 4 }, { id: 31, serverCount: 4 }] },
+          { id: 20, zones: [{ id: 30, serverCount: 4, activeServerCount: 3 }, { id: 31, serverCount: 4, activeServerCount: 4 }] },
           { id: 21, zones: [{ id: 32, serverCount: 2 }, { id: 33, serverCount: 1 }] },
         ],
       },
@@ -141,9 +141,9 @@ describe('estimateTargetTotal 目标数估算', () => {
   const zones = flattenZoneCounts(tree)
 
   it('全量 = 全部小区台数和；按大区 / 小区取所选并集', () => {
-    expect(estimateTargetTotal(scopeOf({ mode: 'all' }), zones)).toBe(11)
-    expect(estimateTargetTotal(scopeOf({ mode: 'regions', regions: [20] }), zones)).toBe(8)
-    expect(estimateTargetTotal(scopeOf({ mode: 'zones', zones: [30, 33] }), zones)).toBe(5)
+    expect(estimateTargetTotal(scopeOf({ mode: 'all' }), zones)).toBe(10)
+    expect(estimateTargetTotal(scopeOf({ mode: 'regions', regions: [20] }), zones)).toBe(7)
+    expect(estimateTargetTotal(scopeOf({ mode: 'zones', zones: [30, 33] }), zones)).toBe(4)
   })
 
   it('单服模式恒为已选数；树未加载时其余模式未知', () => {
