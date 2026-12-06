@@ -1341,5 +1341,87 @@ export const delivery = {
     errors: {
       missingRequestId: 'Missing approval request ID',
     },
+    // 审批操作名：键 = 服务端 authz.Operation 的 Kind。
+    //
+    // safe_summary / impact_summary 是提审时刻写库的纯文本（服务端只拼
+    // `kind + " " + resource/id`），历史申请无法回改，因此文案必须在展示层
+    // 按 operationKind 翻译；缺翻译才回落服务端原文。
+    operations: {
+      // ---- Agent commands and runtime settings ----
+      'agent.command.fs_browse': 'Browse instance files',
+      'agent.command.imprint': 'Write back instance config',
+      'agent.command.imprint.confirm': 'Confirm config write-back',
+      'agent.command.resync': 'Resync instance',
+      'agent.command.reverse_resolve': 'Resolve file ownership',
+      'agent.command.reverse_scan': 'Scan file ownership',
+      'agent.command.reverse_submit': 'Submit ownership results',
+      'agent.command.tail_logs': 'Read instance logs',
+      'agent-settings.update.dangerous': 'Push high-risk runtime settings',
+      // ---- Config center ----
+      'config.publish': 'Publish config',
+      'config.rollback': 'Roll back config',
+      'config.delete': 'Delete config',
+      'config.gray_publish': 'Gray publish config',
+      'config.gray_promote': 'Promote gray config',
+      'config.batch_enable': 'Batch enable configs',
+      'config.batch_disable': 'Batch disable configs',
+      'config.batch_delete': 'Batch delete configs',
+      'config.sensitive_plaintext_read': 'View sensitive config plaintext',
+      // ---- Credentials ----
+      'credential.create': 'Create API key',
+      'credential.rotate': 'Rotate API key',
+      // ---- Delivery ----
+      'delivery.approve': 'Approve delivery change order',
+      'delivery.confirm_batch': 'Confirm delivery batch',
+      'delivery.resume': 'Resume delivery',
+      'delivery.rollback': 'Roll back delivery',
+      'delivery.rollback_finish': 'Finish delivery rollback',
+      'delivery.draft_delete': 'Delete delivery draft',
+      // ---- File assets ----
+      'file.create': 'Create file',
+      'file.publish': 'Publish file',
+      'file.rollback': 'Roll back file',
+      'file.delete': 'Delete file',
+      'file.import': 'Import files',
+      'file.batch_enable': 'Batch enable files',
+      'file.batch_disable': 'Batch disable files',
+      'file.batch_delete': 'Batch delete files',
+      'file.sensitive_content_read': 'View sensitive file content',
+      // ---- Identity ----
+      'identity.approve': 'Confirm agent identity',
+      'identity.unbind': 'Unbind identity',
+      'identity.enable': 'Enable identity',
+      'identity.resolve_conflict': 'Resolve identity conflict',
+      'identity.allow_reapply': 'Allow identity to reapply',
+      // ---- MCP clients ----
+      'mcp.client.create': 'Create MCP client',
+      'mcp.client.rotate': 'Rotate MCP client secret',
+      'mcp.client.enable': 'Enable MCP client',
+      // ---- Messages ----
+      'message.payload.read': 'View message payload',
+      // ---- Lifecycle ----
+      'namespace.archive': 'Archive namespace',
+      'namespace.restore': 'Restore namespace',
+      'namespace.permanent_delete': 'Permanently delete namespace',
+      'server.archive': 'Archive server',
+      'server.restore': 'Restore server',
+      'server.permanent_delete': 'Permanently delete server',
+      'namespace_trust.grant': 'Grant namespace trust',
+      // ---- Override sets ----
+      'override_set.publish': 'Publish override set',
+      'override_set.rollback': 'Roll back override set',
+      'override_set.delete': 'Delete override set',
+      // ---- Topology ----
+      'topology.server_assign': 'Assign servers',
+      'topology.server_rezone': 'Move server to another zone',
+      'topology.default_entry.change': 'Change default entry',
+      'topology.lobby_member.move': 'Move lobby member',
+      'topology.draining.disable': 'Cancel server draining',
+      // ---- System ----
+      'settings.update.dangerous': 'Change high-risk settings',
+      'system.update.apply': 'Apply control-plane update',
+      'system.update.rollback': 'Roll back control-plane version',
+    },
+    unknownOperation: 'Unknown operation ({{kind}})',
   },
 } as const

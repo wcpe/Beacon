@@ -75,6 +75,87 @@ function principalLabel(t: TFunction, type: ApprovalRequest['requesterType']): s
   return t(`delivery.approvals.principal.${type}`, { defaultValue: type })
 }
 
+/**
+ * 操作名：把服务端 authz `Operation.Kind` 翻成人类可读文案。
+ *
+ * ## 为什么不能直接显示 safeSummary
+ *
+ * `safe_summary` / `impact_summary` 是**提审时刻写库的纯文本**，服务端只做
+ * `kind + " " + resource + "/" + resourceId` 拼接（见 approval_service.go 的
+ * safeSummary），不含任何文案。历史申请已经落库、改不回去，所以未翻译时
+ * 界面上就会出现 `identity.allow_reapply agent-identity/7d16b419-...`。
+ *
+ * ## 为什么按 operationKind 而不是 safeSummary 前缀匹配
+ *
+ * 后端同时投影了 `operationKind` / `resourceType` / `resourceId` 三个结构化字段，
+ * 直接按键查表即可；拿文本前缀去猜会在资源名含空格时误判。
+ * 键未收录时回落到服务端原文（而不是报错），保证新操作上线后界面不空白。
+ */
+function operationLabel(t: TFunction, operationKind: string): string | null {
+  if (!operationKind) return null
+  const key = `delivery.approvals.operations.${operationKind}`
+  const label = t(key, { defaultValue: '' })
+  return label === '' ? null : label
+}
+
+/**
+ * 摘要展示：优先「操作名 · 资源」，缺翻译才退回服务端 safeSummary。
+ *
+ * 资源拼装复用后端同一口径（`type/id`），两者都为空时只显示操作名。
+ */
+/**
+ * 摘要展示：只在服务端走「回落」时替换成翻译文案，其余情况原样展示。
+ *
+ * ## 为什么不能无条件替换
+ *
+ * `safe_summary` 有两种来源：业务侧写入的人类可读摘要（如「提审变更单 #5002：
+ * 经济系统配置调优」），以及后端在没给摘要时的回落 —— `kind + " " + resource/id`
+ * （approval_service.go 的 safeSummary）。前者信息量更大，绝不能丢；后者才是
+ * 该翻译成人类语言的原始 key。
+ *
+ * ## 回落的识别口径
+ *
+ * 按后端同一规则重建回落串再比对：`<kind> <resourceType>/<resourceId>`，
+ * 资源为空时只有 `<kind>`。相等即说明服务端当年就是拼出来的，不是人写的。
+ * 不用「是否包含 kind」判断：人类摘要完全可能合法地提到 `identity.allow_reapply`。
+ */
+function isKindFallback(row: ApprovalRequest): boolean {
+  if (!row.operationKind) return false
+  const resource =
+    row.resourceType === '' && row.resourceId === ''
+      ? ''
+      : `${row.resourceType}/${row.resourceId}`
+  const fallback = resource === '' ? row.operationKind : `${row.operationKind} ${resource}`
+  return row.safeSummary === fallback
+}
+
+function summaryLabel(t: TFunction, row: ApprovalRequest): string {
+  if (!isKindFallback(row)) return row.safeSummary
+  const label = operationLabel(t, row.operationKind)
+  // 字典没收录（新操作上线）时保持原样，而不是把界面变成空白
+  if (label === null) return row.safeSummary
+  const resource =
+    row.resourceType === '' && row.resourceId === ''
+      ? ''
+      : `${row.resourceType}/${row.resourceId}`
+  return resource === '' ? label : `${label} ${resource}`
+}
+
+/**
+ * 影响摘要：后端 `approvalImpactSummary` 在申请方没写影响说明时**直接回落成
+ * safeSummary**（同样含原始 operation kind 串）。两个字段相等即说明走了回落，
+ * 此时改用翻译后的摘要；否则保留申请人写的影响说明原文。
+ *
+ * 用「相等」而不是「是否含 kind」判断：影响说明是自由文本，可能合法地提到
+ * `identity.allow_reapply` 这类字样，按内容猜会误改用户原话。
+ */
+function impactLabel(t: TFunction, row: ApprovalRequest): string | undefined {
+  if (row.impactSummary === undefined) return undefined
+  // 仅当服务端把影响摘要回落成同一条原始 key 串时才改写；申请人写的影响说明原样保留
+  if (row.impactSummary === row.safeSummary && isKindFallback(row)) return summaryLabel(t, row)
+  return row.impactSummary
+}
+
 function formatTime(value?: string | null): string {
   if (!value) return '—'
   return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
@@ -388,7 +469,7 @@ function ApprovalRow({ row, selected, onOpen }: ApprovalRowProps) {
         <span className="truncate font-mono text-xs text-ink-3" title={row.requestId}>{row.requestId}</span>
       </span>
       <span className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate text-sm font-medium text-ink-1" title={row.safeSummary}>{row.safeSummary}</span>
+        <span className="truncate text-sm font-medium text-ink-1" title={summaryLabel(t, row)}>{summaryLabel(t, row)}</span>
         <Badge
           variant={row.riskLevel === 'critical' ? 'destructive' : 'secondary'}
           className="shrink-0 text-[10px]"
@@ -397,7 +478,14 @@ function ApprovalRow({ row, selected, onOpen }: ApprovalRowProps) {
         </Badge>
       </span>
       <span className="flex min-w-0 flex-col md:flex-row md:items-center md:gap-1.5">
-        <span className="truncate text-xs text-ink-2">{row.operationKey}</span>
+        {/* 领域列显示操作名而非 operationKey：后者是内部标识（identity.allow_reapply），
+            直接呈现等于把 i18n key 露给用户；未收录时回落 key 保证可辨识。 */}
+        <span
+          className="truncate text-xs text-ink-2"
+          title={row.operationKey}
+        >
+          {operationLabel(t, row.operationKind) ?? row.operationKey}
+        </span>
         <span className="shrink-0 text-[11px] text-ink-4 md:hidden">{namespace}</span>
       </span>
       <span className="truncate text-xs text-ink-3">
@@ -462,7 +550,7 @@ function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps
     <div className="flex min-h-full flex-col gap-4">
       <div className="grid gap-1">
         <div className="font-mono text-xs text-ink-3">{detail.requestId}</div>
-        <div className="text-sm font-semibold text-ink-1">{detail.safeSummary}</div>
+        <div className="text-sm font-semibold text-ink-1">{summaryLabel(t, detail)}</div>
         <div className="flex flex-wrap gap-2">
           <Badge variant="outline">{statusLabel(t, detail.status)}</Badge>
           <Badge variant={detail.riskLevel === 'critical' ? 'destructive' : 'secondary'}>
@@ -472,7 +560,7 @@ function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps
       </div>
       <DetailSection title={t('delivery.approvals.detail.sections.riskImpact')}>
         <p className="text-sm text-ink-2">{detail.riskSummary}</p>
-        <p className="text-sm text-ink-2">{detail.impactSummary}</p>
+        <p className="text-sm text-ink-2">{impactLabel(t, detail)}</p>
         <p className="text-sm text-ink-2">{detail.securitySummary}</p>
       </DetailSection>
       <DetailSection title={t('delivery.approvals.detail.sections.snapshot')}>
@@ -777,7 +865,7 @@ export default function ApprovalsPage() {
             />
           ) : null
         }
-        detailTitle={selected?.safeSummary ?? t('delivery.approvals.detail.title')}
+        detailTitle={selected ? summaryLabel(t, selected) : t('delivery.approvals.detail.title')}
         onClose={() => {
           void navigate('/approvals')
         }}
