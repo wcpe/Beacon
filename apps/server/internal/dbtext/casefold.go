@@ -43,5 +43,10 @@ func FoldColumnSQL(dialect, column string) string {
 	if dialect == "sqlite" {
 		return "beacon_unicode_lower(" + column + ")"
 	}
+	if dialect == "mysql" {
+		// MySQL 的 utf8mb4 排序规则本身做大小写不敏感匹配；额外 LOWER 反而会按
+		// 服务端认识的 Unicode 版本改写列值，导致较新字符连原样完全匹配都失真。
+		return column
+	}
 	return "LOWER(" + column + ")"
 }

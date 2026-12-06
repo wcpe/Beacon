@@ -914,13 +914,14 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		q = q.Where("bc_cluster_id = ?", p.BCClusterID)
 	}
 	if p.Keyword != "" {
-		foldedNeedle := dbtext.FoldNeedle(p.Keyword)
-		needles := []string{foldedNeedle}
-		if p.Keyword != foldedNeedle {
-			// MySQL 的 Unicode 排序规则版本可能不认识较新字符的大小写映射
-			// （典型如格鲁吉亚语 Mtavruli）。保留原始串至少保证完整粘贴显示名
-			// 仍可命中；已识别的 Unicode 折叠仍走 foldedNeedle。
-			needles = append(needles, p.Keyword)
+		needles := []string{p.Keyword}
+		if q.Name() == "sqlite" {
+			foldedNeedle := dbtext.FoldNeedle(p.Keyword)
+			needles[0] = foldedNeedle
+			if p.Keyword != foldedNeedle {
+				// SQLite 自定义折叠函数认识完整 Unicode；保留原始串只是防御性兜底。
+				needles = append(needles, p.Keyword)
+			}
 		}
 		columnExprs := []string{
 			dbtext.FoldColumnSQL(q.Name(), "server_id"),
@@ -949,7 +950,9 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		}
 		// SQL 先展开 server 字段再展开归属子查询；参数也必须分两段收集。
 		// 交错追加会让折叠串/原文串错绑到另一组占位符，CAFÉ 这类大写输入反而搜不到大区。
-		args := append(serverArgs, zoneArgs...)
+		args := make([]any, 0, len(serverArgs)+len(zoneArgs))
+		args = append(args, serverArgs...)
+		args = append(args, zoneArgs...)
 		// 交付向导按大区/小区名即输即滤。若只在第一页做前端过滤，匹配项可能被
 		// 无关 server 挤出 pageSize；归属名必须一并下推到 SQL，服务端分页才是全集语义。
 		// LIKE 通配符必须按字面量转义：用户输入 game_01 不应把 game-01 也匹配出来。
