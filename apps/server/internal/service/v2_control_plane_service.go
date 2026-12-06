@@ -914,37 +914,49 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		q = q.Where("bc_cluster_id = ?", p.BCClusterID)
 	}
 	if p.Keyword != "" {
-		needles := []string{p.Keyword}
-		if q.Name() == "sqlite" {
-			foldedNeedle := dbtext.FoldNeedle(p.Keyword)
-			needles[0] = foldedNeedle
-			if p.Keyword != foldedNeedle {
-				// SQLite 自定义折叠函数认识完整 Unicode；保留原始串只是防御性兜底。
-				needles = append(needles, p.Keyword)
-			}
+		type keywordNeedle struct {
+			value  string
+			folded bool
 		}
-		columnExprs := []string{
-			dbtext.FoldColumnSQL(q.Name(), "server_id"),
-			dbtext.FoldColumnSQL(q.Name(), "display_name"),
+		type searchColumn struct {
+			folded string
+			raw    string
 		}
-		zoneColumnExprs := []string{
-			dbtext.FoldColumnSQL(q.Name(), "zone.name"),
-			dbtext.FoldColumnSQL(q.Name(), "zone.code"),
-			dbtext.FoldColumnSQL(q.Name(), "region.name"),
-			dbtext.FoldColumnSQL(q.Name(), "region.code"),
+		foldedNeedle := dbtext.FoldNeedle(p.Keyword)
+		needles := []keywordNeedle{{value: foldedNeedle, folded: true}}
+		if p.Keyword != foldedNeedle {
+			needles = append(needles, keywordNeedle{value: p.Keyword})
+		}
+		columnExprs := []searchColumn{
+			{folded: dbtext.FoldColumnSQL(q.Name(), "server_id"), raw: "server_id"},
+			{folded: dbtext.FoldColumnSQL(q.Name(), "display_name"), raw: "display_name"},
+		}
+		zoneColumnExprs := []searchColumn{
+			{folded: dbtext.FoldColumnSQL(q.Name(), "zone.name"), raw: "zone.name"},
+			{folded: dbtext.FoldColumnSQL(q.Name(), "zone.code"), raw: "zone.code"},
+			{folded: dbtext.FoldColumnSQL(q.Name(), "region.name"), raw: "region.name"},
+			{folded: dbtext.FoldColumnSQL(q.Name(), "region.code"), raw: "region.code"},
 		}
 		serverConds := make([]string, 0, len(columnExprs)*len(needles))
 		zoneConds := make([]string, 0, len(zoneColumnExprs)*len(needles))
 		serverArgs := make([]any, 0, len(columnExprs)*len(needles))
 		zoneArgs := make([]any, 0, len(zoneColumnExprs)*len(needles))
 		for _, needle := range needles {
-			like := "%" + escapeSQLLikeKeyword(needle) + "%"
+			like := "%" + escapeSQLLikeKeyword(needle.value) + "%"
 			for _, column := range columnExprs {
-				serverConds = append(serverConds, column+` LIKE ? ESCAPE '!'`)
+				expr := column.folded
+				if !needle.folded {
+					expr = column.raw
+				}
+				serverConds = append(serverConds, expr+` LIKE ? ESCAPE '!'`)
 				serverArgs = append(serverArgs, like)
 			}
 			for _, column := range zoneColumnExprs {
-				zoneConds = append(zoneConds, column+` LIKE ? ESCAPE '!'`)
+				expr := column.folded
+				if !needle.folded {
+					expr = column.raw
+				}
+				zoneConds = append(zoneConds, expr+` LIKE ? ESCAPE '!'`)
 				zoneArgs = append(zoneArgs, like)
 			}
 		}
