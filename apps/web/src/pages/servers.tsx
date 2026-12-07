@@ -18,6 +18,8 @@ export default function ServersPage() {
   const [searchParams] = useSearchParams()
   // 区服树 / 告警互跳：?keyword=serverId 预填资产搜索
   const initialKeyword = searchParams.get('keyword') ?? ''
+  // 首页「不健康实例」卡下钻：?level=unhealthy 预置健康等级过滤
+  const initialLevel = searchParams.get('level') ?? 'all'
   // 健康详情抽屉当前查看的 serverId
   const [healthServerId, setHealthServerId] = useState<string | null>(null)
   // 注册待确认抽屉开关
@@ -48,6 +50,7 @@ export default function ServersPage() {
       <PageTitle titleKey="nav.servers" />
       <AssetsPanel
         initialKeyword={initialKeyword}
+        initialLevel={initialLevel}
         onViewHealth={setHealthServerId}
         onOpenPending={() => {
           setPendingOpen(true)

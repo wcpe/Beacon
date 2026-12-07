@@ -4,10 +4,9 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
-import { ChartLine, ChevronRight } from 'lucide-react'
+import { ChartLine } from 'lucide-react'
 
-import { CardGridSkeleton, SectionHeader } from '@beacon/ui'
+import { CardActionLink, CardGridSkeleton, SectionHeader } from '@beacon/ui'
 import PageAsyncSection from '../../features/shared/page-async-section'
 
 import { fetchConnStats } from '../../api/connections'
@@ -70,6 +69,17 @@ export default function FlowOverview() {
 
   const isEmpty = buckets.length === 0 || (totalOpens === 0 && peakOnline === 0)
 
+  // 窗口内最后一次连接活动距今多久：空态下这是「数据链路是否还活着」的唯一可判断依据。
+  // 只看 opens/closes 的桶，不把 estimatedOpen（会话存量）算作「活动」——
+  // 存量在长时间无人进出时恒为 0，拿它判断会与「无活动」混为一谈。
+  const lastActivityMs = useMemo(() => {
+    for (let i = buckets.length - 1; i >= 0; i -= 1) {
+      const b = buckets[i]
+      if (b && (b.opens > 0 || b.closes > 0)) return new Date(b.startAt).getTime()
+    }
+    return null
+  }, [buckets])
+
   // 两条折线共用同一 y 域（取两序列最大值），保证可比。
   const yMax = Math.max(peakOnline, totalOpens === 0 ? 0 : Math.max(...opensSeries), 1)
   const onlinePts = toPoints(onlineSeries, yMax)
@@ -87,13 +97,7 @@ export default function FlowOverview() {
       title={t('dashboard.flow.title')}
       count={t('dashboard.flow.window1h')}
       actions={
-        <Link
-          className="flex items-center gap-0.5 text-[11.5px] text-brand-600 hover:underline"
-          to="/connections?window=1h"
-        >
-          {t('dashboard.flow.detail')}
-          <ChevronRight className="size-3" />
-        </Link>
+        <CardActionLink to="/connections?window=1h">{t('dashboard.flow.detail')}</CardActionLink>
       }
     />
   )
@@ -110,7 +114,21 @@ export default function FlowOverview() {
         {endpointPending ? (
           <p className="text-sm text-ink-3">{t('dashboard.flow.pending')}</p>
         ) : isEmpty ? (
-          <p className="text-sm text-ink-3">{t('dashboard.flow.empty')}</p>
+          <div className="grid gap-1">
+            <p className="text-sm text-ink-3">{t('dashboard.flow.empty')}</p>
+            {/* 空态要能自证「不是统计坏了」：给出窗口内最后活动时间。
+                没有这行时，用户只能看到一片 0，无法区分「确实没玩家进出」与「采集/查询链路断了」。 */}
+            <p className="text-[11.5px] text-ink-4">
+              {lastActivityMs === null
+                ? t('dashboard.flow.emptyNoActivity')
+                : t('dashboard.flow.emptyLastActivity', {
+                    time: new Intl.DateTimeFormat('zh-CN', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }).format(new Date(lastActivityMs)),
+                  })}
+            </p>
+          </div>
         ) : (
           <div className="grid gap-3">
             {/* 图例 */}

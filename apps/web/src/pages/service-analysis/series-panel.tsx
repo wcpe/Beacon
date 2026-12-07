@@ -46,6 +46,11 @@ interface SeriesPanelProps {
   onMetricChange: (metric: MetricKey) => void
   step: number
   onStepChange: (step: number) => void
+  /**
+   * 精确时间点（毫秒）。来自首页趋势卡的「点某个时间点下钻」。
+   * 有值时以该时刻为中心开窗，而不是「从现在往前推」。
+   */
+  anchorMs?: number
 }
 
 // 取某指标在某点上的值
@@ -68,6 +73,7 @@ export default function SeriesPanel({
   onMetricChange,
   step,
   onStepChange,
+  anchorMs,
 }: SeriesPanelProps) {
   const { t } = useTranslation()
   const joined = serverIds.join(',')
@@ -77,15 +83,18 @@ export default function SeriesPanel({
   const [cold, setCold] = useState(false)
 
   const query = useQuery({
-    queryKey: ['service-analysis', 'series', joined, step, windowKey, cold],
+    queryKey: ['service-analysis', 'series', joined, step, windowKey, cold, anchorMs],
     queryFn: () => {
-      // 时间窗按预设窗口自「现在」往前推（RFC3339）；冷查询强制携带时间范围（≤ 冷查询上限）
-      const to = Date.now()
+      // 有 anchorMs（深链带 ?at=）时以该时刻为中心开窗，前后各半个窗口；
+      // 否则按预设窗口自「现在」往前推。前者是「看历史某一刻」，
+      // 用相对窗口会落到完全不相干的区间——首页趋势点下钻就属于前者。
+      const span = WINDOW_MS[windowKey]
+      const to = anchorMs ?? Date.now()
       return fetchMetricsSeries({
         serverId: joined,
         step,
-        from: new Date(to - WINDOW_MS[windowKey]).toISOString(),
-        to: new Date(to).toISOString(),
+        from: new Date(anchorMs === undefined ? to - span : to - span / 2).toISOString(),
+        to: new Date(anchorMs === undefined ? to : to + span / 2).toISOString(),
         includeArchived: cold ? true : undefined,
       })
     },

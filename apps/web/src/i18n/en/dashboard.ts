@@ -23,7 +23,45 @@ export const dashboard = {
     levelUnhealthy: 'Unhealthy',
     // Accessible label for the distribution SVG
     distributionAria: 'Health level distribution',
+    // Pending approvals: the operator's to-do entry
+    pendingApprovals: 'Pending approvals',
+    pendingApprovalsAction: 'Click to review',
+    pendingApprovalsClear: 'Nothing awaiting you',
+    pendingApprovalsAria: '{{count}} pending approvals; open the approval center',
+    pendingApprovalsTipTitle: 'Pending by risk',
+    pendingApprovalsTipHint: 'Pending requests split by risk level; click to open the approval center.',
+    pendingApprovalsTipClick: 'Click to open the approval center',
+    // Hover trend popover
+    trendTpsTitle: 'TPS over the last hour',
+    trendCpuTitle: 'CPU over the last hour',
+    trendOnlineTitle: 'Online players over the last hour',
+    trendUnhealthyTitle: 'Health level distribution',
+    trendUnhealthyHint:
+      'Health levels are a current snapshot with no history; click to open the server list and act.',
+    trendNoData: 'No samples for this metric in the last hour (server may be new or offline).',
+    trendCurrent: 'Latest',
+    trendAvg: 'Average',
+    trendPeak: 'Peak',
+    playersUnit: 'players',
   },
+    // Left-hand cluster health panel
+    healthPanel: {
+      title: 'Cluster health',
+      totalInstances: 'instances',
+      worstTitle: 'Needs attention',
+      viewAll: 'All servers',
+      loading: 'Loading…',
+      empty: 'No health data yet',
+      tipLevel: 'Level',
+      tipZone: 'Zone',
+      tipUnassigned: 'Unassigned',
+      tipSchedulable: 'Schedulable',
+      tipYes: 'Yes',
+      tipNo: 'No',
+      tipSampledAt: 'Sampled',
+      tipReasons: 'Deductions',
+      tipClick: 'Click to open this server',
+    },
   // Server status wall
   wall: {
     title: 'Server status wall',
@@ -64,6 +102,10 @@ export const dashboard = {
     estimatedOpen: 'Open connections',
     window1h: 'Last 1 hour',
     empty: 'No connection activity in this window',
+    emptyNoActivity:
+      'No player joined or left during this window — a normal quiet period. Entries appear as soon as players connect through the proxy.',
+    emptyLastActivity:
+      'No activity in this window; the last connection was at {{time}}. Check “Details” for earlier periods.',
     pending: 'Connection flow data not available yet (coming in a later release)',
     peakOnline: 'Peak online',
     totalOpens: 'Total opens',

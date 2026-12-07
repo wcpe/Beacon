@@ -3,10 +3,9 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
-import { ChevronRight, Workflow } from 'lucide-react'
+import { Workflow } from 'lucide-react'
 
-import { CardGridSkeleton, SectionHeader } from '@beacon/ui'
+import { CardActionLink, CardGridSkeleton, SectionHeader } from '@beacon/ui'
 import PageAsyncSection from '../../features/shared/page-async-section'
 
 import { fetchSchedSummary } from '../../api/metrics'
@@ -27,16 +26,10 @@ export default function SchedOverview() {
 
   // 两个下钻链接，href 与文案不变
   const analysisLink = (
-    <Link className="flex items-center gap-0.5 text-brand-600 hover:underline" to="/service-analysis">
-      {t('dashboard.sched.viewAnalysis')}
-      <ChevronRight className="size-3" />
-    </Link>
+    <CardActionLink to="/service-analysis">{t('dashboard.sched.viewAnalysis')}</CardActionLink>
   )
   const alertsLink = (
-    <Link className="flex items-center gap-0.5 text-brand-600 hover:underline" to="/alert-events">
-      {t('dashboard.sched.viewAlerts')}
-      <ChevronRight className="size-3" />
-    </Link>
+    <CardActionLink to="/alert-events">{t('dashboard.sched.viewAlerts')}</CardActionLink>
   )
 
   // 标题行：复用 @beacon/ui SectionHeader，时间窗进 count 槽、两个下钻链接进 actions 槽

@@ -45,12 +45,30 @@ interface Committed {
   closeKind?: string
   windowKey: WindowKey
   cold: boolean
+  /**
+   * 精确时间点（毫秒）。来自 `/dashboard` KPI 趋势浮层的「点某个时间点下钻」。
+   *
+   * 有值时时间范围以该时刻为中心开窗（前后各半个 windowKey），而不是「从现在往前推」——
+   * 用户点的是历史某一刻，用相对窗口会落到完全不相干的区间。
+   */
+  atMs?: number
 }
 
 // URL ?window= 解析：仅接受 WindowSelect 的合法 key，非法 / 缺省回落默认窗（不因脏参数改变默认口径）。
 // 默认窗取 24h：本页按「窗口内新开会话」过滤，真实流量稀疏时 1h 窗几乎恒空（真机报「页面没数据」的根因）。
 function windowFromUrl(raw: string | null): WindowKey {
   return raw !== null && raw in WINDOW_MS ? (raw as WindowKey) : DEFAULT_WINDOW
+}
+
+/**
+ * URL ?at= 解析：接受毫秒时间戳或 RFC3339，非法值一律忽略（回落相对窗口）。
+ * 违规输入不报错也不改变窗口：深链参数是辅助手段，不该因为参数脏就让页面不可用。
+ */
+function atMsFromUrl(raw: string | null): number | undefined {
+  if (raw === null || raw.trim() === '') return undefined
+  const asNumber = Number(raw)
+  const ms = Number.isFinite(asNumber) ? asNumber : Date.parse(raw)
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined
 }
 
 export default function ConnectionsPage() {
@@ -60,6 +78,8 @@ export default function ConnectionsPage() {
   const [searchParams] = useSearchParams()
   const initialServerId = searchParams.get('serverId') ?? ''
   const initialWindowKey = windowFromUrl(searchParams.get('window'))
+  // 精确时间点（KPI 趋势浮层点某一点下钻）：有值时以该时刻为中心开窗
+  const initialAtMs = atMsFromUrl(searchParams.get('at'))
   const [connId, setConnId] = useState('')
   const [serverId, setServerId] = useState(initialServerId)
   const [playerUuid, setPlayerUuid] = useState('')
@@ -72,6 +92,7 @@ export default function ConnectionsPage() {
     serverId: initialServerId.trim() === '' ? undefined : initialServerId,
     windowKey: initialWindowKey,
     cold: false,
+    ...(initialAtMs === undefined ? {} : { atMs: initialAtMs }),
   }))
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const cursor = useCursorStack()
@@ -111,9 +132,17 @@ export default function ConnectionsPage() {
       }
       // 精确 connId 直查免时间范围；条件查询按预设窗口自「现在」往前推
       if (c.connId === undefined) {
-        const to = Date.now()
-        q.from = new Date(to - WINDOW_MS[c.windowKey]).toISOString()
-        q.to = new Date(to).toISOString()
+        const span = WINDOW_MS[c.windowKey]
+        if (c.atMs !== undefined) {
+          // 深链指定了历史时刻：以它为中心开窗，前后各半个窗口。
+          // 不从「现在」往前推——用户点的是那一刻，用相对窗口会落到不相干区间。
+          q.from = new Date(c.atMs - span / 2).toISOString()
+          q.to = new Date(c.atMs + span / 2).toISOString()
+        } else {
+          const to = Date.now()
+          q.from = new Date(to - span).toISOString()
+          q.to = new Date(to).toISOString()
+        }
       }
       return fetchConnections(q)
     },

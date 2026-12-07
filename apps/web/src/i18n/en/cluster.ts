@@ -24,6 +24,7 @@ export const cluster = {
       keyword: 'Search Server ID',
       filterKind: 'Kind',
       filterAssigned: 'Assignment',
+      filterHealth: 'Health level',
       filterIdentity: 'Identity',
       filterZone: 'Zone',
       assignedYes: 'Assigned',
@@ -201,6 +202,8 @@ export const cluster = {
       deleteImpactHasChildren: 'Still has children or assigned servers; delete will be rejected',
       deleteOk: 'Deleted “{{name}}”',
       deleteFail: 'Delete failed: {{message}}',
+      // 树节点的成员分页：超出首屏批次后手动续载
+      loadMoreServers: 'Load more',
     },
     basket: {
       title: 'Unassigned',
@@ -214,6 +217,11 @@ export const cluster = {
       selectHint: 'Select servers to batch-assign (same kind required)',
       lobbyAssigned: 'Created lobby-migration approvals for {{count}} server(s) (pending approval)',
       lobbyPartialFail: 'Partial failure: {{ok}} ok, {{fail}} failed',
+      // 服务器挑选（未分配池）：搜索 + 分页加载
+      search: 'Search unassigned server IDs',
+      loadedCount: '{{loaded}} of {{total}} loaded',
+      loadMore: 'Load more',
+      loadingMore: 'Loading…',
     },
     drag: {
       hintBackend: 'Drag a backend onto a zone node to place it',
@@ -248,6 +256,12 @@ export const cluster = {
       submit: 'Create',
       cancel: 'Cancel',
       namePlaceholder: 'Enter a name',
+      // 业务标识（code）创建后不可改，用于系统寻址
+      code: 'Code',
+      codeHint: 'Cannot be changed after creation; used for system addressing.',
+      codePlaceholder: 'e.g. bc-main',
+      displayName: 'Display name',
+      displayNamePlaceholder: 'e.g. Main entry cluster',
       needNamespace: 'Select a specific namespace first (not “All namespaces”), then create a BC cluster',
     },
     assign: {

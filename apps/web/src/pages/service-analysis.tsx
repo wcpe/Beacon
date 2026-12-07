@@ -38,6 +38,14 @@ export default function ServiceAnalysisPage() {
   const selected = useMemo(() => new Set(persistedIds), [persistedIds])
   const [metric, setMetric] = useState<MetricKey>('cpu')
   const [step, setStep] = useState(60)
+  // 精确时间点（KPI 趋势点下钻）：有值时以该时刻为中心开窗，见 SeriesPanel.anchorMs
+  const initialAnchorMs = (() => {
+    const raw = searchParams.get('at')
+    if (raw === null || raw.trim() === '') return undefined
+    const asNumber = Number(raw)
+    const ms = Number.isFinite(asNumber) ? asNumber : Date.parse(raw)
+    return Number.isFinite(ms) && ms > 0 ? ms : undefined
+  })()
   // 初始板块可由 ?view= 指定（如 dashboard 调度概览下钻到调度决策）
   const [tab, setTab] = useState<PanelTab>(() => {
     const view = searchParams.get('view')
@@ -116,6 +124,7 @@ export default function ServiceAnalysisPage() {
                   onMetricChange={setMetric}
                   step={step}
                   onStepChange={setStep}
+                  anchorMs={initialAnchorMs}
                 />
               ))}
             {tab === 'compare' &&

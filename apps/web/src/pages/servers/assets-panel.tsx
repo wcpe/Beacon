@@ -140,6 +140,14 @@ interface AssetsPanelProps {
   pendingCount: number | null
   // URL / 互跳预填搜索（如 ?keyword=lobby）
   initialKeyword?: string
+  /**
+   * URL 深链预置健康等级过滤（如首页「不健康实例」卡下钻 ?level=unhealthy）。
+   *
+   * 由前端按已拉取的健康映射过滤当前页，而不是加后端参数：
+   * 健康等级来自运行态健康视图（内存），不是 servers 表里的列，
+   * 后端 ListServers 无法按它建 WHERE；而本页本来就为每行拉取了健康数据。
+   */
+  initialLevel?: string
 }
 
 export default function AssetsPanel(props: AssetsPanelProps) {
@@ -156,6 +164,7 @@ function AssetsPanelContent({
   onOpenPending,
   pendingCount,
   initialKeyword = '',
+  initialLevel = 'all',
 }: AssetsPanelProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -168,6 +177,8 @@ function AssetsPanelContent({
   const [keyword, setKeyword] = useState(initialKeyword)
   const [kind, setKind] = useState<string>('all')
   const [assigned, setAssigned] = useState<string>('all')
+  // 健康等级过滤（all / healthy / degraded / unhealthy）：深链可预置
+  const [healthLevel, setHealthLevel] = useState<string>(initialLevel)
   // FR-227：标签交集筛选（空格 / 逗号分隔 key:value），与列表 API 的重复 tag 参数对齐。
   const [tagFilter, setTagFilter] = useState('')
   // 标签编辑弹窗目标 server（null 关闭）
@@ -269,17 +280,22 @@ function AssetsPanelContent({
     return map
   }, [healthQuery.data])
 
-  // 身份维仅作用于当前页。
+  // 身份维与健康等级都只作用于当前页。
   const rows = useMemo(() => {
     const items = query.data?.items ?? []
-    if (identityFilter === 'all') {
-      return items
+    let filtered = items
+    if (identityFilter !== 'all') {
+      filtered = filtered.filter((row) => {
+        const residual = !canTransitionIdentity(row)
+        return identityFilter === 'residual' ? residual : !residual
+      })
     }
-    return items.filter((row) => {
-      const residual = !canTransitionIdentity(row)
-      return identityFilter === 'residual' ? residual : !residual
-    })
-  }, [query.data, identityFilter, identitiesQuery.data])
+    if (healthLevel !== 'all') {
+      // 无健康数据的行不参与该过滤：健康视图缺失不等于「健康」
+      filtered = filtered.filter((row) => healthByServer.get(row.serverId)?.level === healthLevel)
+    }
+    return filtered
+  }, [query.data, identityFilter, identitiesQuery.data, healthLevel, healthByServer])
 
   // 当前页各服的最新指标点（TPS / CPU / 在线人数）：一次请求带上整页 serverId，避免逐行 N+1。
   const pageServerIds = useMemo(() => rows.map((row) => row.serverId).join(','), [rows])
@@ -857,6 +873,25 @@ function AssetsPanelContent({
               <SelectItem value="all">{t('cluster.servers.assets.filterAssigned')}</SelectItem>
               <SelectItem value="yes">{t('cluster.servers.assets.assignedYes')}</SelectItem>
               <SelectItem value="no">{t('cluster.servers.assets.assignedNo')}</SelectItem>
+            </SelectContent>
+          </Select>
+          {/* 健康等级筛选：首页「不健康实例」卡通过 ?level=unhealthy 深链预置到这里，
+              同时也让用户在本页自行收窄。过滤作用在已拉取的健康映射上（见 rows 注释）。 */}
+          <Select
+            value={healthLevel}
+            onValueChange={(value) => {
+              setHealthLevel(value)
+              setPage(1)
+            }}
+          >
+            <SelectTrigger className="w-28" aria-label={t('cluster.servers.assets.filterHealth')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t('cluster.servers.assets.filterHealth')}</SelectItem>
+              <SelectItem value="healthy">{t('dashboard.kpi.levelHealthy')}</SelectItem>
+              <SelectItem value="degraded">{t('dashboard.kpi.levelDegraded')}</SelectItem>
+              <SelectItem value="unhealthy">{t('dashboard.kpi.levelUnhealthy')}</SelectItem>
             </SelectContent>
           </Select>
           <Select

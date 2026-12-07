@@ -5,11 +5,11 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
-import { ChevronRight, Network, Server } from 'lucide-react'
+import { Network, Server } from 'lucide-react'
 
 import {
   Badge,
+  CardActionLink,
   SectionHeader,
   Table,
   TableBody,
@@ -147,13 +147,7 @@ export default function ServerWall() {
 
   // 下钻链接：href 与文案不变
   const viewAllLink = (
-    <Link
-      className="flex items-center gap-0.5 rounded-md px-1.5 py-1 text-[11.5px] text-ink-4 hover:bg-surface-2 hover:text-brand"
-      to="/servers"
-    >
-      {t('dashboard.wall.viewAll')}
-      <ChevronRight className="size-3" />
-    </Link>
+    <CardActionLink to="/servers">{t('dashboard.wall.viewAll')}</CardActionLink>
   )
 
   // 标题行：复用 @beacon/ui SectionHeader（FR-107 已抽出的统一区段头），下钻链接进 actions 槽

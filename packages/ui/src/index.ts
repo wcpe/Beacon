@@ -1,5 +1,6 @@
 export { default as AnchorRailLayout, AnchorSectionBlock, type AnchorSection } from './components/AnchorRailLayout'
 export { default as AsyncSection } from './components/AsyncSection'
+export { default as CardActionLink, type CardActionLinkProps } from './components/CardActionLink'
 export { default as DataTable, type DataTableColumn } from './components/DataTable'
 export { default as DestructiveConfirmDialog } from './components/DestructiveConfirmDialog'
 export { default as JumpValue, type JumpValueProps } from './components/JumpValue'
@@ -11,6 +12,13 @@ export { default as GaugeRing } from './components/dashboard/GaugeRing'
 export { default as HealthBar, type HealthSegment } from './components/dashboard/HealthBar'
 export { default as IconStat } from './components/dashboard/IconStat'
 export { default as KpiCard, type KpiTone, type KpiTrend } from './components/dashboard/KpiCard'
+export {
+  // 组件名与上面的 KpiTrend（趋势方向）区分开：同名导出会让消费者拿到哪一个取决于顺序
+  default as KpiTrendCard,
+  type KpiTrendPoint,
+  type KpiTrendProps,
+  type KpiTrendSummaryRow,
+} from './components/dashboard/KpiTrend'
 export { default as MiniSparkline } from './components/dashboard/MiniSparkline'
 export {
   countLevel,

@@ -4,10 +4,9 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
 import { CircleAlert, Info, TriangleAlert } from 'lucide-react'
 
-import { Badge, CardGridSkeleton, SectionHeader, cn } from '@beacon/ui'
+import { Badge, CardActionLink, CardGridSkeleton, SectionHeader, cn } from '@beacon/ui'
 import PageAsyncSection from '../../features/shared/page-async-section'
 import type { AlertEventItem } from '@beacon/contracts'
 
@@ -55,6 +54,22 @@ export default function AlertOverview() {
   // 只列 4 条（配下方限高自区滚），一屏放得下更多区段
   const latest: AlertEventItem[] = openItems.slice(0, 4)
 
+  /**
+   * 按告警类型统计未处理数量。
+   *
+   * 为什么补这张分布图：等级药丸只回答「有几条危急」，回答不了「哪一类问题在反复发生」——
+   * 而后者才决定该去修健康探测、还是去修发布链路。类型是有限枚举（3 种），
+   * 固定按契约顺序列出、含 0 值，避免「今天没有某类」被读成「这类不存在」。
+   */
+  const typeDist = useMemo(() => {
+    const order: AlertEventItem['type'][] = ['health-transition', 'publish-fail', 'backend-unreachable']
+    return order.map((type) => ({
+      type,
+      count: openItems.filter((i) => i.type === type).length,
+    }))
+  }, [openItems])
+  const typeMax = Math.max(1, ...typeDist.map((d) => d.count))
+
   // 等级计数药丸（仅在计数 > 0 时出现）
   const sevBadges = (
     <>
@@ -66,9 +81,7 @@ export default function AlertOverview() {
 
   // 下钻链接：href 与文案不变
   const viewAllLink = (
-    <Link className="text-xs text-brand-600 hover:underline" to="/alert-events">
-      {t('dashboard.alerts.viewAll')}
-    </Link>
+    <CardActionLink to="/alert-events">{t('dashboard.alerts.viewAll')}</CardActionLink>
   )
 
   // 标题行：复用 @beacon/ui SectionHeader；「查看告警事件」在此，列表内不再重复
@@ -99,6 +112,31 @@ export default function AlertOverview() {
           <p className="text-sm text-ink-3">{t('dashboard.alerts.empty')}</p>
         ) : (
           <div className="grid min-w-0 gap-2">
+            {/* 类型分布条：哪一类告警在反复发生，比单纯的总数更有指向性 */}
+            <div className="grid gap-1">
+              {typeDist.map((d) => (
+                <div className="flex items-center gap-2" key={d.type}>
+                  <span className="w-[7.5rem] shrink-0 truncate text-[11px] text-ink-3">
+                    {t(`observability.alertEvents.type.${d.type}`)}
+                  </span>
+                  <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+                    <span
+                      className={cn(
+                        'block h-full rounded-full',
+                        d.count === 0 ? 'bg-off' : 'bg-brand',
+                      )}
+                      style={{
+                        // 至少留 2% 可见宽度：0 与「有但极少」在视觉上要能区分
+                        width: `${String(d.count === 0 ? 0 : Math.max(2, (d.count / typeMax) * 100))}%`,
+                      }}
+                    />
+                  </span>
+                  <span className="w-6 shrink-0 text-right text-[11px] font-semibold text-ink-2 tnum">
+                    {d.count}
+                  </span>
+                </div>
+              ))}
+            </div>
             <ul className="flex max-h-[9.5rem] min-w-0 flex-col overflow-y-auto">
               {latest.map((item) => {
                 const meta = sevMeta(item.level)
