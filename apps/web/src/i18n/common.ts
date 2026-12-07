@@ -50,6 +50,7 @@ export const common = {
   },
   combobox: {
     noMatch: '没有匹配的候选项',
+    clear: '清除选择',
   },
   // 顶栏环境过滤器（FR-178 / FR-192）：按环境过滤各页视图的作用域
   envFilter: {

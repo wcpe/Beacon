@@ -170,11 +170,15 @@ describe('/service-analysis 调度决策下钻板块', () => {
 })
 
 describe('/service-analysis 健康快照回放板块', () => {
-  it('未选服时显选服引导占位', async () => {
+  it('清空选择后显选服引导占位', async () => {
     useScenario('normal')
     const user = userEvent.setup()
     renderPage(<ServiceAnalysisPage />)
 
+    // 本页现在会在「无持久化选中」时默认落一台在线服务器，
+    // 因此「未选服」的空态要显式清空才能复现。
+    const clear = await screen.findByRole('button', { name: '清空选择' })
+    await user.click(clear)
     await user.click(await screen.findByRole('tab', { name: '健康快照' }))
 
     expect(await screen.findByText('至少选择一台在线子服回放健康快照')).toBeInTheDocument()
@@ -185,7 +189,9 @@ describe('/service-analysis 健康快照回放板块', () => {
     const user = userEvent.setup()
     renderPage(<ServiceAnalysisPage />)
 
-    // 选一台在线子服（devmock 已知 lobby-1）
+    // 先清空默认选中，再选一台在线子服（devmock 已知 lobby-1）：
+    // 本页在无持久化选中时会默认落一台，直接点 lobby-1 可能是「取消」而不是「选中」。
+    await user.click(await screen.findByRole('button', { name: '清空选择' }))
     await user.click(await screen.findByRole('checkbox', { name: 'lobby-1' }))
     await user.click(screen.getByRole('tab', { name: '健康快照' }))
 
@@ -204,6 +210,8 @@ describe('/service-analysis 健康快照回放板块', () => {
     const user = userEvent.setup()
     renderPage(<ServiceAnalysisPage />)
 
+    // 同上：先清空默认选中，避免把「选中」变成「取消」
+    await user.click(await screen.findByRole('button', { name: '清空选择' }))
     await user.click(await screen.findByRole('checkbox', { name: 'lobby-1' }))
     await user.click(screen.getByRole('tab', { name: '健康快照' }))
     await screen.findByText(/个快照点/)

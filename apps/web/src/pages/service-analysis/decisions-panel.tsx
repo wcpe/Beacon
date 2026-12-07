@@ -6,7 +6,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Workflow } from 'lucide-react'
 
-import { Badge, Checkbox, Input, TableSkeleton, type DataTableColumn } from '@beacon/ui'
+import { Badge, Checkbox, TableSkeleton, type DataTableColumn } from '@beacon/ui'
 import PageDataTable from '../../features/shared/page-data-table'
 import PageAsyncSection from '../../features/shared/page-async-section'
 import type { SchedDecisionItem } from '@beacon/contracts'
@@ -21,6 +21,7 @@ import ListCard from '../../features/shared/list-card'
 import MasterDetail from '../../features/shared/master-detail'
 import DecisionDetail from './decision-detail'
 import WindowSelect, { WINDOW_MS, type WindowKey } from '../../features/observability/window-select'
+import ServerFilterSelect from '../../features/shared/server-filter-select'
 
 const PAGE_SIZE = 15
 // 结果过滤候选（「全部」由 FilterSelect 自动前置）
@@ -174,14 +175,14 @@ export default function DecisionsPanel() {
             resetPaging()
           }}
         />
-        <Input
-          aria-label={t('observability.serviceAnalysis.decisions.filterServer')}
-          placeholder={t('observability.serviceAnalysis.decisions.filterServer')}
+        {/* 服务器筛选走下拉 + 关键字：手输完整 serverId 容易拼错 */}
+        <ServerFilterSelect
           value={keyword}
-          onChange={(e) => {
-            setKeyword(e.target.value)
+          onChange={(value) => {
+            setKeyword(value)
             resetPaging()
           }}
+          label={t('observability.serviceAnalysis.decisions.filterServer')}
           className="w-56"
         />
         <FilterSelect

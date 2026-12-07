@@ -30,6 +30,7 @@ import PayloadDialog from '../features/observability/payload-dialog'
 import ListCard from '../features/shared/list-card'
 import MasterDetail from '../features/shared/master-detail'
 import PageTitle from '../shell/page-title'
+import ServerFilterSelect from '../features/shared/server-filter-select'
 
 const PAGE_SIZE = 20
 const STATUSES = ['accepted', 'dispatched', 'delivered', 'failed', 'expired'] as const
@@ -209,14 +210,12 @@ export default function MessagesPage() {
           />
         </QueryField>
         <QueryField label={t('observability.messages.filterServer')}>
-          <Input
-            aria-label={t('observability.messages.filterServer')}
-            placeholder={t('observability.messages.filterServer')}
+          {/* 下拉 + 关键字搜索取代手输 */}
+          <ServerFilterSelect
             value={serverId}
-            onChange={(e) => {
-              setServerId(e.target.value)
-            }}
-            className="w-44"
+            onChange={setServerId}
+            label={t('observability.messages.filterServer')}
+            className="w-52"
             disabled={exactMode}
           />
         </QueryField>

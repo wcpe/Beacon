@@ -18,6 +18,17 @@ afterAll(() => {
   server.close()
 })
 
+/**
+ * 清空默认选中。
+ *
+ * 本页在「无持久化选中」时会默认落一台在线服务器（让首屏就有数据），
+ * 因此凡是要从「零选中」开始断言的用例，都必须先清空这一次兜底。
+ */
+async function clearDefaultSelection(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  const clear = await screen.findByRole('button', { name: '清空选择' })
+  await user.click(clear)
+}
+
 describe('/service-analysis 服务分析页', () => {
   it('常规态渲染可选服务器清单', async () => {
     useScenario('normal')
@@ -46,6 +57,7 @@ describe('/service-analysis 服务分析页', () => {
     renderPage(<ServiceAnalysisPage />)
 
     await screen.findByText('选择服务器（可多选对比）')
+    await clearDefaultSelection(user)
     const firstCheckbox = (await screen.findAllByRole('checkbox'))[0]
     await user.click(firstCheckbox)
 
@@ -63,6 +75,7 @@ describe('/service-analysis 服务分析页', () => {
     renderPage(<ServiceAnalysisPage />)
 
     await screen.findByText('选择服务器（可多选对比）')
+    await clearDefaultSelection(user)
     await user.click(await screen.findByRole('checkbox', { name: 'lobby-1' }))
     await waitFor(() => {
       expect(screen.getByText('最新')).toBeInTheDocument()
@@ -84,6 +97,7 @@ describe('/service-analysis 服务分析页', () => {
     renderPage(<ServiceAnalysisPage />)
 
     await screen.findByText('选择服务器（可多选对比）')
+    await clearDefaultSelection(user)
     // 选两台以上才可对比
     await user.click(await screen.findByRole('checkbox', { name: 'lobby-1' }))
     await user.click(screen.getByRole('checkbox', { name: 'game-1' }))
@@ -125,6 +139,9 @@ describe('/service-analysis 服务分析页', () => {
     renderPage(<ServiceAnalysisPage />)
 
     await screen.findByText('选择服务器（可多选对比）')
+    // 本页现在会在「无持久化选中」时默认落一台在线服务器；
+    // 这个用例要验证「从零开始选两台」，故先清空默认选中。
+    await user.click(await screen.findByRole('button', { name: '清空选择' }))
     await waitFor(() => {
       expect(screen.getAllByRole('checkbox')).toHaveLength(80)
     })

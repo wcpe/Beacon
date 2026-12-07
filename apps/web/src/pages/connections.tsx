@@ -26,6 +26,7 @@ import QueryField from '../features/observability/query-field'
 import CursorPager from '../features/observability/cursor-pager'
 import { useCursorStack } from '../features/observability/use-cursor-stack'
 import WindowSelect, { WINDOW_MS, type WindowKey } from '../features/observability/window-select'
+import ServerFilterSelect from '../features/shared/server-filter-select'
 import ListCard from '../features/shared/list-card'
 import MasterDetail from '../features/shared/master-detail'
 import PageTitle from '../shell/page-title'
@@ -237,14 +238,13 @@ export default function ConnectionsPage() {
           />
         </QueryField>
         <QueryField label={t('observability.connections.filterServer')}>
-          <Input
-            aria-label={t('observability.connections.filterServer')}
-            placeholder={t('observability.connections.filterServer')}
+          {/* 下拉 + 关键字搜索取代手输：用户不必记住完整 serverId，
+              输错一个字符也不会变成「静默空结果」。 */}
+          <ServerFilterSelect
             value={serverId}
-            onChange={(e) => {
-              setServerId(e.target.value)
-            }}
-            className="w-44"
+            onChange={setServerId}
+            label={t('observability.connections.filterServer')}
+            className="w-52"
             disabled={exactMode}
           />
         </QueryField>

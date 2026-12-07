@@ -2,7 +2,8 @@
 // 右侧主区分「指标时序 / 数据对比 / 调度决策 / 健康快照」板块（吸顶切换常驻）。指标时序 / 数据对比 /
 // 健康快照选服即时出图；调度决策自带时间窗与筛选、不依赖左侧选服。支持 ?view= 定位板块
 //（dashboard 调度概览下钻入口）。选中服务器经 localStorage 持久化，刷新恢复。
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { GitCompareArrows, History, MousePointerClick, TrendingUp, Workflow } from 'lucide-react'
@@ -14,6 +15,7 @@ import {
   useServiceAnalysisSelected,
 } from '../state/service-analysis-selection'
 import PageTitle from '../shell/page-title'
+import { fetchHealthList } from '../api/metrics'
 import ComparePanel from './service-analysis/compare-panel'
 import DecisionsPanel from './service-analysis/decisions-panel'
 import ServerPicker from './service-analysis/server-picker'
@@ -36,6 +38,45 @@ export default function ServiceAnalysisPage() {
   // 从持久化恢复上次选中；toggle/clear 同步写回 localStorage
   const persistedIds = useServiceAnalysisSelected()
   const selected = useMemo(() => new Set(persistedIds), [persistedIds])
+  // 首次进入且没有任何持久化选中时，默认选中第一台在线服务器。
+  //
+  // 为什么要有这个默认：本页四大板块都依赖「选了服才有内容」，未选时整片都是
+  // 「请选择服务器」的提示——用户进来只看到空壳，还得自己去找选择器。
+  // 默认落一台最常用的（在线、可调度优先），让页面一进来就有真实数据，
+  // 又不至于把用户的上次选择覆盖掉（仅在持久化为空时生效）。
+  //
+  // ## 只在首次挂载兜底一次
+  //
+  // 若把「持久化为空就填充」写成持续生效的副作用，用户点「清空选择」后会立刻
+  // 被重新填上一台——清空这个动作等于失效。所以用 ref 记住「本次挂载是否已经
+  // 兜过底」，只做一次。
+  const bootstrappedRef = useRef(false)
+  const bootstrapServers = useQuery({
+    queryKey: ['service-analysis', 'bootstrap-server'],
+    queryFn: () => fetchHealthList({ pageSize: 50 }),
+    // 已有持久化选中就不必再拉
+    enabled: persistedIds.length === 0 && !bootstrappedRef.current,
+    staleTime: 60_000,
+  })
+  useEffect(() => {
+    if (bootstrappedRef.current) return
+    if (persistedIds.length > 0) {
+      bootstrappedRef.current = true
+      return
+    }
+    const items = bootstrapServers.data?.items ?? []
+    if (items.length === 0) return
+    // 优先在线且可调度的，次选任意一台：默认值要「大概率有意义」，但仍保证必定落一个
+    const pick =
+      items.find((i) => i.schedulable) ??
+      items.find((i) => i.level !== 'unhealthy') ??
+      items[0]
+    if (pick !== undefined) {
+      bootstrappedRef.current = true
+      setServiceAnalysisSelected([pick.serverId])
+    }
+  }, [persistedIds, bootstrapServers.data])
+
   const [metric, setMetric] = useState<MetricKey>('cpu')
   const [step, setStep] = useState(60)
   // 精确时间点（KPI 趋势点下钻）：有值时以该时刻为中心开窗，见 SeriesPanel.anchorMs
