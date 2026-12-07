@@ -941,6 +941,16 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		zoneConds := make([]string, 0, len(zoneColumnExprs)*len(needles))
 		serverArgs := make([]any, 0, len(columnExprs)*len(needles))
 		zoneArgs := make([]any, 0, len(zoneColumnExprs)*len(needles))
+		buildPredicate := func(column searchColumn, needle keywordNeedle, like, mysqlPattern string) (string, any) {
+			if mysqlPattern != "" {
+				return column.raw + " REGEXP ?", mysqlPattern
+			}
+			expr := column.folded
+			if !needle.folded {
+				expr = column.raw
+			}
+			return expr + ` LIKE ? ESCAPE '!'`, like
+		}
 		for _, needle := range needles {
 			mysqlPattern := ""
 			if q.Name() == "mysql" && needle.folded {
@@ -948,30 +958,14 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 			}
 			like := "%" + escapeSQLLikeKeyword(needle.value) + "%"
 			for _, column := range columnExprs {
-				expr := column.folded
-				if mysqlPattern != "" {
-					serverConds = append(serverConds, column.raw+" REGEXP ?")
-					serverArgs = append(serverArgs, dbtext.MySQLFoldPattern(needle.value))
-				} else {
-					if !needle.folded {
-						expr = column.raw
-					}
-					serverConds = append(serverConds, expr+` LIKE ? ESCAPE '!'`)
-					serverArgs = append(serverArgs, like)
-				}
+				condition, arg := buildPredicate(column, needle, like, mysqlPattern)
+				serverConds = append(serverConds, condition)
+				serverArgs = append(serverArgs, arg)
 			}
 			for _, column := range zoneColumnExprs {
-				expr := column.folded
-				if mysqlPattern != "" {
-					zoneConds = append(zoneConds, column.raw+" REGEXP ?")
-					zoneArgs = append(zoneArgs, dbtext.MySQLFoldPattern(needle.value))
-				} else {
-					if !needle.folded {
-						expr = column.raw
-					}
-					zoneConds = append(zoneConds, expr+` LIKE ? ESCAPE '!'`)
-					zoneArgs = append(zoneArgs, like)
-				}
+				condition, arg := buildPredicate(column, needle, like, mysqlPattern)
+				zoneConds = append(zoneConds, condition)
+				zoneArgs = append(zoneArgs, arg)
 			}
 		}
 		// SQL 先展开 server 字段再展开归属子查询；参数也必须分两段收集。
