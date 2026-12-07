@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"strconv"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -591,6 +592,44 @@ func TestListServersHealthLevelFiltersCompositeKeysBeforePagination(t *testing.T
 	code, response = invokeJSON(h.ListServers, http.MethodGet, "/admin/v2/servers?healthLevel=degraded", "", nil)
 	if code != http.StatusOK || response["total"] != float64(0) {
 		t.Fatalf("健康命中空集应返回空页而非未过滤列表，实际 code=%d response=%v", code, response)
+	}
+}
+
+// TestListServersHealthLevelScalesBeyondSQLiteExprDepth 锁定大集群健康筛选：
+// 千台命中时元组 IN 的布尔深度恒定，不得超出 SQLite 表达式深度上限（PRD 要求支持千台以上子服）。
+func TestListServersHealthLevelScalesBeyondSQLiteExprDepth(t *testing.T) {
+	db, svc, h := newV2HandlerTestService(t)
+	ns, _, err := svc.CreateV2Namespace(service.CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	const scale = 1100
+	views := make([]healthview.View, 0, scale)
+	for i := 0; i < scale; i++ {
+		serverID := "game-" + strconv.Itoa(i)
+		row := model.Server{NamespaceID: ns.ID, ServerID: serverID, Kind: model.ServerKindBackend}
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatalf("创建服务器失败: %v", err)
+		}
+		views = append(views, healthview.View{
+			NamespaceID: ns.ID, ServerID: serverID, Kind: model.ServerKindBackend, Level: healthview.LevelHealthy,
+		})
+	}
+	store := healthview.NewStore()
+	store.ReplaceAll(views)
+	h.SetHealthQuery(service.NewHealthQueryService(store, nil, nil, nil))
+
+	code, response := invokeJSON(h.ListServers, http.MethodGet,
+		"/admin/v2/servers?healthLevel=healthy&namespaceId="+strconv.FormatUint(uint64(ns.ID), 10)+"&page=1&pageSize=20", "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("千台命中不得超出 SQLite 表达式深度，实际 code=%d response=%v", code, response)
+	}
+	if response["total"] != float64(scale) {
+		t.Fatalf("千台命中总数应完整计入（分页前过滤），实际 total=%v", response["total"])
+	}
+	items, ok := response["items"].([]any)
+	if !ok || len(items) != 20 {
+		t.Fatalf("首页应返回 pageSize 条，实际 len=%v", len(items))
 	}
 }
 

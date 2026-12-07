@@ -23,7 +23,7 @@ import {
 import PageAsyncSection from '../../features/shared/page-async-section'
 import type { MetricsSeriesPoint } from '@beacon/contracts'
 
-import { fetchMetricsSeriesForServers } from '../../api/metrics'
+import { fetchAllHealthList, fetchMetricsSeriesForServers } from '../../api/metrics'
 import FilterSelect from '../../features/observability/filter-select'
 import WindowSelect, { WINDOW_MS, type WindowKey } from '../../features/observability/window-select'
 import { useObservationScopeQuery } from '../../features/env/use-env-scope'
@@ -77,22 +77,38 @@ export default function SeriesPanel({
   anchorMs,
 }: SeriesPanelProps) {
   const { t } = useTranslation()
-  const joined = serverIds.join(',')
   // 时间窗（默认近 1h，与原服务端缺省一致）；冷查询回溯用 30d 档（热采样保留 14 天，更早走归档）
   const [windowKey, setWindowKey] = useState<WindowKey>('1h')
   // 冷查询（含归档）开关：开启后跨热 / 冷并表聚合（FR-152，无分页、响应形状不变）
   const [cold, setCold] = useState(false)
 
   const scopeQuery = useObservationScopeQuery()
+  // 权威范围内集合求交：页眉收窄后，范围外选服不能继续驱动时序查询——
+  // 服务端遇一台范围外服务器即整单拒绝，范围内服的曲线也会被连坐隐藏。
+  // 交集只影响查询，不清除用户持久化的选服（那些服在其它范围下仍有效）。
+  const scopeRoster = useQuery({
+    queryKey: ['service-analysis', 'series-roster', scopeQuery],
+    queryFn: () => fetchAllHealthList(scopeQuery),
+    staleTime: 60_000,
+  })
+  const inScopeIds = useMemo(
+    () => new Set((scopeRoster.data ?? []).map((item) => item.serverId)),
+    [scopeRoster.data],
+  )
+  const effectiveIds = useMemo(
+    () => (scopeRoster.data === undefined ? serverIds : serverIds.filter((id) => inScopeIds.has(id))),
+    [serverIds, inScopeIds, scopeRoster.data],
+  )
+  const effectiveJoined = effectiveIds.join(',')
   const query = useQuery({
-    queryKey: ['service-analysis', 'series', joined, step, windowKey, cold, anchorMs, scopeQuery],
+    queryKey: ['service-analysis', 'series', effectiveJoined, step, windowKey, cold, anchorMs, scopeQuery],
     queryFn: () => {
       // 有 anchorMs（深链带 ?at=）时以该时刻为中心开窗，前后各半个窗口；
       // 否则按预设窗口自「现在」往前推。前者是「看历史某一刻」，
       // 用相对窗口会落到完全不相干的区间——首页趋势点下钻就属于前者。
       const span = WINDOW_MS[windowKey]
       const to = anchorMs ?? Date.now()
-      return fetchMetricsSeriesForServers(serverIds, {
+      return fetchMetricsSeriesForServers(effectiveIds, {
         step,
         from: new Date(anchorMs === undefined ? to - span : to - span / 2).toISOString(),
         to: new Date(anchorMs === undefined ? to : to + span / 2).toISOString(),
@@ -100,7 +116,7 @@ export default function SeriesPanel({
         ...scopeQuery,
       })
     },
-    enabled: serverIds.length > 0,
+    enabled: effectiveIds.length > 0,
   })
 
   const metricLabel: Record<MetricKey, string> = {

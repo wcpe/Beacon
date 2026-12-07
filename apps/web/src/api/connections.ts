@@ -56,6 +56,8 @@ export interface ConnectionsQuery {
   // 状态 / 断开类别过滤
   status?: string
   closeKind?: string
+  // 观测范围（FR-213）：与后端统一 scope 解析对齐；与 serverId 过滤叠加而非互斥
+  envId?: number
   namespaceId?: number
   // 时间范围（RFC3339）：条件查询必填且跨度 ≤168h；冷查询 ≤ 冷查询上限
   from?: string

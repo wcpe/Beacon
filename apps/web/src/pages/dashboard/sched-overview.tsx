@@ -117,6 +117,7 @@ export default function SchedOverview() {
                     count: reason.count,
                     barClass: 'bg-gradient-to-r from-warn to-crit',
                     hint: reason.reason,
+                    href: `/service-analysis?view=decisions&result=failed&reason=${encodeURIComponent(reason.reason)}`,
                   }))}
                 />
               </div>

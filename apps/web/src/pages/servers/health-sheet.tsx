@@ -45,8 +45,8 @@ export default function HealthSheet({ serverId, namespaceId, onOpenChange }: Hea
   })
   // 当前交付版本（FR-271）：该服最近一条 activated 且未被回滚的交付记录；与变更单目标列表同源取值。
   const deliveredQuery = useQuery({
-    queryKey: ['delivered-versions', serverId],
-    queryFn: () => fetchDeliveredVersions([serverId ?? '']),
+    queryKey: ['delivered-versions', serverId, namespaceId],
+    queryFn: () => fetchDeliveredVersions([serverId ?? ''], namespaceId ?? undefined),
     enabled: serverId !== null,
   })
   const detail = query.data

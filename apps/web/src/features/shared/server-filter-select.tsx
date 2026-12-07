@@ -12,28 +12,45 @@
 // 而历史里可能存在已经下线、或不在当前观测范围内的服务器 ID——严格选择会让这类
 // 查询彻底做不了。所以候选只是「省去记忆与拼写」，手输仍是兜底路径。
 //
-// ## 候选来源
+// ## 候选来源与范围
 //
-// 走 /admin/v2/servers（按当前观测范围收窄），一次最多取 200 台——筛选器只需要
-// 「能认出目标」，不需要枚举到最后一台；超出时靠关键字收窄，而不是继续翻页。
+// 走 /admin/v2/servers，默认跟随页眉观测范围（多 namespace 逐空间拉取合并）；
+// 输入关键字时下推服务端 keyword 过滤——本地 200 条候选之外的服也必须能搜到。
+//
+// ## 复合身份
+//
+// serverId 仅 namespace 内唯一。点选候选时通过 onPickComposite 上报
+// {serverId, namespaceId}，记录查询可同时提交两者；手输历史 ID 无复合身份可言，
+// 保持原有裸 serverId 查询行为。
 
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
 import { Combobox } from '@beacon/ui'
 
+import type { ServerItem } from '@beacon/contracts'
+
 import { fetchServers } from '../../api/cluster'
+import { useEnvNamespaceScope } from '../env/use-env-scope'
+
+export interface ServerCompositeSelection {
+  serverId: string
+  /** 点选候选时为该服归属 namespace；手输 / 清空时为 null */
+  namespaceId: number | null
+}
 
 export interface ServerFilterSelectProps {
   /** 当前选中的 serverId（空串 = 不限） */
   value: string
   onChange: (value: string) => void
+  /** 点选候选 / 手输 / 清空时的复合身份回调；页面需要按 namespace 精确过滤时必传 */
+  onPickComposite?: (selection: ServerCompositeSelection) => void
   /** 无障碍标签与占位文案（各页面文案不同，由调用方注入） */
   label: string
   /** 只列某一类（proxy / backend）；缺省不限制 */
   kind?: 'proxy' | 'backend'
-  /** 观测范围的命名空间；0 / 省略表示全部 */
+  /** 观测范围的命名空间；省略时跟随页眉观测范围，显式传 [] 表示不限 */
   namespaceIds?: number[]
   disabled?: boolean
   className?: string
@@ -43,10 +60,11 @@ export interface ServerFilterSelectProps {
   allowCustom?: boolean
 }
 
-/** 服务器筛选选择器：候选来自真实服务器列表，按关键字过滤。 */
+/** 服务器筛选选择器：候选来自真实服务器列表，关键字下推服务端搜索。 */
 export default function ServerFilterSelect({
   value,
   onChange,
+  onPickComposite,
   label,
   kind,
   namespaceIds,
@@ -56,35 +74,73 @@ export default function ServerFilterSelect({
   allowCustom = true,
 }: ServerFilterSelectProps) {
   const { t } = useTranslation()
+  // 未显式指定范围时跟随页眉观测范围（FR-213）：命令历史 / 调度决策按环境查询记录，
+  // 候选若仍列全部环境的服，选中即空结果。null = 全部环境，不逐 namespace 拆查。
+  const headerScope = useEnvNamespaceScope()
+  const effectiveScope = namespaceIds ?? headerScope
+  // 服务端关键字搜索：本地候选只有一页，目标排在候选之后时本地过滤永远搜不到（FR 审查）。
+  const [keyword, setKeyword] = useState('')
+  const scopeKey = effectiveScope === null ? 'all' : effectiveScope.join(',')
 
-  // 一次取一页（200 台）足够覆盖筛选场景；再多就靠关键字收窄。
   const query = useQuery({
-    queryKey: ['server-filter-options', kind ?? 'all', namespaceIds ?? 'all'],
-    queryFn: () =>
-      fetchServers({
+    queryKey: ['server-filter-options', kind ?? 'all', scopeKey, keyword],
+    queryFn: async () => {
+      const base = {
         ...(kind === undefined ? {} : { kind }),
-        ...(namespaceIds?.length === 1 ? { namespaceId: namespaceIds[0] } : {}),
+        ...(keyword.trim() === '' ? {} : { keyword: keyword.trim() }),
         pageSize: 200,
-      }),
-    staleTime: 60_000,
+      }
+      // null = 全部环境：一次请求即可；数组 = 逐 namespace 受限请求合并，
+      // 与资产页同一纪律——绝不拉全量后客户端过滤冒充范围收窄。
+      if (effectiveScope === null) {
+        const page = await fetchServers(base)
+        return page.items
+      }
+      const pages = await Promise.all(
+        effectiveScope.map((namespaceId) => fetchServers({ ...base, namespaceId })),
+      )
+      return pages.flatMap((page) => page.items)
+    },
+    staleTime: 30_000,
+    placeholderData: (previous) => previous,
   })
 
-  // 候选项形如「serverId · 小区名」，让同名不同区的服也能区分
+  // 候选项形如「serverId · 小区名」，让同名不同区的服也能区分；
+  // value 必须携带 namespaceId 复合键——跨 namespace 同名服若共用裸 serverId 值，
+  // combobox 会把两项视为同一候选，点选后无法还原用户到底选了哪一台。
+  // 点选路径由 onPickOption 还原复合身份并把裸 serverId 回写给调用方。
   const options = useMemo(() => {
-    // query.data 可能尚未返回：?? 给空数组，后面不必再判空
-    const items = query.data?.items ?? []
-    return items
-      .filter((s) => namespaceIds?.length !== 1 || namespaceIds.includes(s.namespaceId))
-      .map((s) => ({
-        value: s.serverId,
-        label: s.zoneName === null ? s.serverId : `${s.serverId} · ${s.zoneName}`,
-      }))
-  }, [query.data, namespaceIds])
+    const items: ServerItem[] = query.data ?? []
+    return items.map((s) => ({
+      value: `${String(s.namespaceId)}:${s.serverId}`,
+      label: s.zoneName === null ? s.serverId : `${s.serverId} · ${s.zoneName}`,
+    }))
+  }, [query.data])
 
   return (
     <Combobox
       value={value}
-      onChange={onChange}
+      onChange={(next) => {
+        onChange(next)
+        // 键入 / 清空路径没有复合身份；点选路径随后由 onPickOption 覆盖为精确身份。
+        onPickComposite?.({ serverId: next, namespaceId: null })
+      }}
+      onSearchInput={(text) => {
+        setKeyword(text)
+      }}
+      onPickOption={(opt) => {
+        // 复合键 value 形如 "<namespaceId>:<serverId>"；还原点选精确身份。
+        const sep = opt.value.indexOf(':')
+        const namespaceId = sep > 0 ? Number(opt.value.slice(0, sep)) : Number.NaN
+        const serverId = sep > 0 ? opt.value.slice(sep + 1) : opt.value
+        onChange(serverId)
+        onPickComposite?.({
+          serverId,
+          namespaceId: Number.isFinite(namespaceId) ? namespaceId : null,
+        })
+        // 点选后清空服务端关键字：下次打开应看到全量候选而不是只剩目标一台。
+        setKeyword('')
+      }}
       options={options}
       allowCustom={allowCustom}
       placeholder={label}

@@ -38,6 +38,7 @@ type ListSchedDecisionsParams struct {
 	Zone         string
 	ServerID     string
 	Result       string // "" / success / failed
+	FailReason   string // "" 不按原因；非空按 fail_reason 精确匹配（失败原因下钻）
 	FromMs       int64
 	ToMs         int64
 	Page         int
@@ -54,13 +55,14 @@ func (s *SchedDecisionQueryService) List(p ListSchedDecisionsParams) ([]model.Sc
 	}
 	return s.repo.QueryRange(repository.SchedDecisionQuery{
 		NamespaceID: p.NamespaceID, NamespaceIDs: p.NamespaceIDs, Scoped: p.Scoped,
-		Zone:     p.Zone,
-		ServerID: p.ServerID,
-		Result:   p.Result,
-		FromMs:   p.FromMs,
-		ToMs:     p.ToMs,
-		Offset:   pageOffset(p.Page, p.PageSize),
-		Limit:    pageSize(p.PageSize),
+		Zone:       p.Zone,
+		ServerID:   p.ServerID,
+		Result:     p.Result,
+		FailReason: p.FailReason,
+		FromMs:     p.FromMs,
+		ToMs:       p.ToMs,
+		Offset:     pageOffset(p.Page, p.PageSize),
+		Limit:      pageSize(p.PageSize),
 	})
 }
 
@@ -82,7 +84,7 @@ func (s *SchedDecisionQueryService) ListCold(p ListSchedDecisionsParams) (ColdPa
 		return ColdPage{}, apperr.ErrInvalidParam
 	}
 	rows, nextToken, err := s.repo.QueryRangeCold(repository.SchedDecisionQuery{
-		NamespaceID: p.NamespaceID, NamespaceIDs: p.NamespaceIDs, Scoped: p.Scoped, Zone: p.Zone, ServerID: p.ServerID, Result: p.Result,
+		NamespaceID: p.NamespaceID, NamespaceIDs: p.NamespaceIDs, Scoped: p.Scoped, Zone: p.Zone, ServerID: p.ServerID, Result: p.Result, FailReason: p.FailReason,
 		FromMs: p.FromMs, ToMs: p.ToMs,
 	}, p.ColdCursor, pageSize(p.PageSize))
 	if err != nil {

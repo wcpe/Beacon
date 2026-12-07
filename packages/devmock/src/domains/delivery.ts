@@ -1243,10 +1243,16 @@ export const deliveryHandlers: HttpHandler[] = [
       .split(',')
       .map((id) => id.trim())
       .filter((id) => id !== '')
+    // namespaceId 过滤（FR 审查）：跨 namespace 同 serverId 只有限定 namespace 才不会串版本。
+    const namespaceIdRaw = queryStr(url, 'namespaceId')
+    const namespaceId = namespaceIdRaw === null ? null : Number(namespaceIdRaw)
     const state = getDeliveryState()
     const items: DeliveredVersion[] = []
     for (const serverId of requested) {
       for (const order of state.orders) {
+        if (namespaceId !== null && order.namespaceId !== namespaceId) {
+          continue
+        }
         const version = order.targets.find((t) => t.serverId === serverId)?.deliveredVersion ?? null
         if (version !== null) {
           items.push(version)

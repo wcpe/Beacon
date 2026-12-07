@@ -111,6 +111,8 @@ export interface SchedDecisionsQuery {
   serverId?: string
   // 结果过滤：success / failed
   result?: string
+  // 失败原因精确过滤（服务端分页前下推；与 result=failed 叠加使用）
+  reason?: string
   page?: number
   pageSize?: number
   // 冷查询（FR-152）：为 true 时跨热 / 冷并表，分页改 keyset 游标（忽略 page，用 cursor）
@@ -124,17 +126,17 @@ export interface SchedDecisionsQuery {
  * includeArchived=true 时走冷查询 keyset 游标并表，两种形状归一为 ColdListResult。
  */
 export async function fetchSchedDecisions(query: SchedDecisionsQuery): Promise<ColdListResult<SchedDecisionItem>> {
-  const { from, to, namespaceId, envId, zone, serverId, result, page, pageSize, includeArchived, cursor } = query
+  const { from, to, namespaceId, envId, zone, serverId, result, reason, page, pageSize, includeArchived, cursor } = query
   if (includeArchived === true) {
     const cold = await request<CursorPage<SchedDecisionItem>>(
       'GET',
-      `/admin/v2/sched-decisions${buildQuery({ from, to, namespaceId, envId, zone, serverId, result, pageSize, cursor, includeArchived: true })}`,
+      `/admin/v2/sched-decisions${buildQuery({ from, to, namespaceId, envId, zone, serverId, result, reason, pageSize, cursor, includeArchived: true })}`,
     )
     return { items: cold.items, total: null, nextCursor: cold.nextCursor }
   }
   const hot = await request<Paged<SchedDecisionItem>>(
     'GET',
-    `/admin/v2/sched-decisions${buildQuery({ from, to, namespaceId, envId, zone, serverId, result, page, pageSize })}`,
+    `/admin/v2/sched-decisions${buildQuery({ from, to, namespaceId, envId, zone, serverId, result, reason, page, pageSize })}`,
   )
   return { items: hot.items, total: hot.total, nextCursor: null }
 }

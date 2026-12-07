@@ -466,6 +466,7 @@ export const metricsHealthHandlers: HttpHandler[] = [
     const zone = queryStr(url, 'zone')
     const serverId = queryStr(url, 'serverId')
     const result = queryStr(url, 'result')
+    const reason = queryStr(url, 'reason')
     const fromMs = queryTimeMs(url, 'from')
     const toMs = queryTimeMs(url, 'to')
     const rows = getDecisionState()
@@ -483,6 +484,10 @@ export const metricsHealthHandlers: HttpHandler[] = [
           return false
         }
         if (result === 'failed' && d.failReason === null) {
+          return false
+        }
+        // reason 精确匹配（FR 审查）：失败原因下钻只应见该原因的记录
+        if (reason !== null && d.failReason !== reason) {
           return false
         }
         if (fromMs !== null && d.tsMs < fromMs) {

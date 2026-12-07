@@ -43,6 +43,14 @@ export default function DecisionsPanel() {
   useEffect(() => {
     setResult(initialResult)
   }, [initialResult])
+  // 失败原因下钻（调度概览失败原因 Top）：URL ?reason= 预置并随导航更新，
+  // 服务端分页前过滤——只过滤当前页会让后续页的匹配记录永远不可见。
+  const urlReason = searchParams.get('reason') ?? ''
+  const [reason, setReason] = useState(urlReason)
+  useEffect(() => {
+    setReason(urlReason)
+    setPage(1)
+  }, [urlReason])
   const [page, setPage] = useState(1)
   // 冷查询（含归档）开关：开启后跨热 / 冷并表、分页改 keyset 游标（FR-152）
   const [cold, setCold] = useState(false)
@@ -63,6 +71,7 @@ export default function DecisionsPanel() {
       windowKey,
       keyword,
       result,
+      reason,
       cold,
       cold ? cursor.cursor : String(page),
       scopeQuery,
@@ -80,6 +89,7 @@ export default function DecisionsPanel() {
           ...scopeQuery,
           serverId,
           result: resultFilter,
+          reason: reason === '' ? undefined : reason,
           includeArchived: true,
           cursor: cursor.cursor,
           pageSize: PAGE_SIZE,
@@ -91,6 +101,7 @@ export default function DecisionsPanel() {
         ...scopeQuery,
         serverId,
         result: resultFilter,
+        reason: reason === '' ? undefined : reason,
         page,
         pageSize: PAGE_SIZE,
       })

@@ -396,8 +396,9 @@ func (h *DeliveryAdminHandler) RollbackTargets(w http.ResponseWriter, r *http.Re
 
 // DeliveredVersions 处理 GET /admin/v2/change-orders/delivered-versions：批量查各服当前交付版本（FR-271）。
 // serverIds 逗号分隔、上限 100；无交付记录的服不回行（由调用方展示「无交付记录」）。
+// namespaceId 可选但强烈建议携带：跨 namespace 同名服只有靠它才能精确隔离版本归属。
 func (h *DeliveryAdminHandler) DeliveredVersions(w http.ResponseWriter, r *http.Request) {
-	view, err := h.orders.DeliveredVersions(splitCSV(r.URL.Query().Get("serverIds")))
+	view, err := h.orders.DeliveredVersions(splitCSV(r.URL.Query().Get("serverIds")), uint(intQuery(r.URL.Query().Get("namespaceId"))))
 	if err != nil {
 		render.WriteError(w, r, err)
 		return

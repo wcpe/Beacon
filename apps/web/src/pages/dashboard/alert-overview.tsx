@@ -44,9 +44,11 @@ export default function AlertOverview() {
     () => [...(query.data ?? [])].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)),
     [query.data],
   )
-  const criticalOpen = openItems.filter((i) => i.level === 'critical').length
-  const warningOpen = openItems.filter((i) => i.level === 'warning').length
-  const infoOpen = openItems.filter((i) => i.level !== 'critical' && i.level !== 'warning').length
+  // 等级统计以「生效等级」为准：人工升降级（severityOverride）后与告警事件页口径一致。
+  const effectiveLevel = (i: AlertEventItem) => i.severityOverride ?? i.level
+  const criticalOpen = openItems.filter((i) => effectiveLevel(i) === 'critical').length
+  const warningOpen = openItems.filter((i) => effectiveLevel(i) === 'warning').length
+  const infoOpen = openItems.filter((i) => effectiveLevel(i) !== 'critical' && effectiveLevel(i) !== 'warning').length
   // 只列 4 条（配下方限高自区滚），一屏放得下更多区段
   const latest: AlertEventItem[] = openItems.slice(0, 4)
 
@@ -54,11 +56,11 @@ export default function AlertOverview() {
    * 按告警类型统计未处理数量。
    *
    * 为什么补这张分布图：等级药丸只回答「有几条危急」，回答不了「哪一类问题在反复发生」——
-   * 而后者才决定该去修健康探测、还是去修发布链路。类型是有限枚举（3 种），
+   * 而后者才决定该去修健康探测、还是去修发布链路。类型是有限枚举（4 种），
    * 固定按契约顺序列出、含 0 值，避免「今天没有某类」被读成「这类不存在」。
    */
   const typeDist = useMemo(() => {
-    const order: AlertEventItem['type'][] = ['health-transition', 'publish-fail', 'backend-unreachable']
+    const order: AlertEventItem['type'][] = ['health-transition', 'identity-conflict', 'publish-fail', 'backend-unreachable']
     return order.map((type) => ({
       type,
       count: openItems.filter((i) => i.type === type).length,
@@ -122,7 +124,7 @@ export default function AlertOverview() {
             />
             <ul className="flex max-h-[9.5rem] min-w-0 flex-col overflow-y-auto">
               {latest.map((item) => {
-                const meta = sevMeta(item.level)
+                const meta = sevMeta(item.severityOverride ?? item.level)
                 const Icon = meta.icon
                 // 行既可点（带 serverId 下钻）又可悬浮看详情。
                 // Radix 的 Trigger asChild 要合并到**直接** DOM 子元素上，

@@ -57,7 +57,7 @@ export type AlertEventStatus = 'open' | 'acknowledged' | 'resolved'
 /** 告警事件行（Legacy /admin/v1/alert-events items 元素） */
 export interface AlertEventItem {
   id: number
-  type: 'health-transition' | 'publish-fail' | 'backend-unreachable'
+  type: 'health-transition' | 'publish-fail' | 'backend-unreachable' | 'identity-conflict'
   level: 'info' | 'warning' | 'critical'
   serverId: string
   namespace: string

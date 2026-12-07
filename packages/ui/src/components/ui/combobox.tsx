@@ -43,6 +43,12 @@ export interface ComboboxProps {
   clearLabel?: string
   // 无匹配候选时的空态文案
   emptyText?: string
+  // 键入草稿回调（服务端候选搜索用）：可编辑与严格模式都在键入时上报当前草稿文本，
+  // 不阻断本地过滤；调用方借此把关键字下推服务端查询（解决首屏候选之后的服搜不到）。
+  onSearchInput?: (text: string) => void
+  // 点选具体候选时回调完整候选项：调用方需要候选的附加值（如 namespaceId 复合标识）时使用；
+  // 手输自定义值不会触发（无复合身份可言）。
+  onPickOption?: (option: ComboboxOption) => void
 }
 
 // 候选项归一化为 {value,label}：string 形态下 value 与 label 同值。
@@ -63,6 +69,8 @@ export function Combobox({
   clearable,
   clearLabel,
   emptyText = '无匹配候选',
+  onSearchInput,
+  onPickOption,
 }: ComboboxProps) {
   const [open, setOpen] = React.useState(false)
   const anchorRef = React.useRef<HTMLDivElement>(null)
@@ -101,6 +109,7 @@ export function Combobox({
 
   function handleInput(next: string) {
     if (!open) setOpen(true)
+    onSearchInput?.(next)
     if (allowCustom) {
       // 可编辑：键入即上报（放行列表外新值）
       onChange(next)
@@ -112,6 +121,7 @@ export function Combobox({
 
   function handlePick(opt: ComboboxOption) {
     onChange(opt.value)
+    onPickOption?.(opt)
     setQuery('')
     setOpen(false)
     setActiveIndex(-1)

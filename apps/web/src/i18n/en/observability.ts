@@ -746,6 +746,7 @@ export const observability = {
       'health-transition': 'Health transition',
       'publish-fail': 'Publish failed',
       'backend-unreachable': 'Backend unreachable',
+      'identity-conflict': 'Identity conflict',
     },
     status: {
       open: 'Open',

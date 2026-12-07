@@ -41,6 +41,8 @@ interface Committed {
   messageId?: string
   correlationId?: string
   serverId?: string
+  /** 点选候选带回的精确 namespace；手输 / 清空为 undefined（保持裸 serverId 查询） */
+  serverNamespaceId?: number
   playerUuid?: string
   status?: string
   targetKind?: string
@@ -67,6 +69,9 @@ export default function MessagesPage() {
   const [messageId, setMessageId] = useState('')
   const [correlationId, setCorrelationId] = useState('')
   const [serverId, setServerId] = useState('')
+  // 点选下拉候选时带回的 namespaceId：serverId 仅 namespace 内唯一，
+  // 跨 namespace 同名服只有提交复合身份才不会混查两台服的记录。
+  const [serverNamespaceId, setServerNamespaceId] = useState<number | null>(null)
   const [playerUuid, setPlayerUuid] = useState('')
   const [status, setStatus] = useState('all')
   const [targetKind, setTargetKind] = useState('all')
@@ -89,6 +94,7 @@ export default function MessagesPage() {
       messageId: messageId.trim() || undefined,
       correlationId: correlationId.trim() || undefined,
       serverId: serverId.trim() || undefined,
+      serverNamespaceId: serverNamespaceId ?? undefined,
       playerUuid: playerUuid.trim() || undefined,
       status: status === 'all' ? undefined : status,
       targetKind: targetKind === 'all' ? undefined : targetKind,
@@ -105,6 +111,7 @@ export default function MessagesPage() {
         messageId: c.messageId,
         correlationId: c.correlationId,
         serverId: c.serverId,
+        namespaceId: c.serverNamespaceId,
         playerUuid: c.playerUuid,
         status: c.status,
         targetKind: c.targetKind,
@@ -214,6 +221,9 @@ export default function MessagesPage() {
           <ServerFilterSelect
             value={serverId}
             onChange={setServerId}
+            onPickComposite={(sel) => {
+              setServerNamespaceId(sel.namespaceId)
+            }}
             label={t('observability.messages.filterServer')}
             className="w-52"
             disabled={exactMode}

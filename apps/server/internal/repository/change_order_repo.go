@@ -508,7 +508,9 @@ func (r *ChangeOrderRepository) ListOrdersWithPendingTargetRollback() ([]model.C
 // FindCurrentDeliveredVersions 批量取各服当前交付版本（FR-271）：每服最近一条 activated 且未被回滚的目标行所属变更单。
 // 无候选的服**不回行**（由调用方补「无交付记录」）。按 activated_at 倒序一次取齐后在内存里按服取首条，
 // 不用窗口函数 / 相关子查询——保持 MySQL 5.7 与 Postgres 双兼容（架构不变量 §4）。
-func (r *ChangeOrderRepository) FindCurrentDeliveredVersions(serverIDs []string) ([]model.CurrentDeliveredVersion, error) {
+// serverId 仅 namespace 内唯一：namespaceID 非 0 时必须按变更单归属 namespace 过滤，
+// 否则跨 namespace 同名服会按激活时间互相遮蔽，把别的环境的版本显示到本服详情里。
+func (r *ChangeOrderRepository) FindCurrentDeliveredVersions(serverIDs []string, namespaceID uint) ([]model.CurrentDeliveredVersion, error) {
 	if len(serverIDs) == 0 {
 		return nil, nil
 	}
@@ -518,12 +520,15 @@ func (r *ChangeOrderRepository) FindCurrentDeliveredVersions(serverIDs []string)
 		Title       string
 		ActivatedAt time.Time
 	}
-	err := r.db.Model(&model.ChangeTarget{}).
+	q := r.db.Model(&model.ChangeTarget{}).
 		Select("change_target.server_id AS server_id, change_target.order_id AS order_id, change_order.title AS title, change_target.activated_at AS activated_at").
 		Joins("JOIN change_order ON change_order.id = change_target.order_id").
 		Where("change_target.server_id IN ? AND change_target.status = ?", serverIDs, model.ChangeTargetStatusActivated).
-		Where("change_target.rollback_status IS NULL OR change_target.rollback_status <> ?", model.RollbackStatusRolledBack).
-		Order("change_target.activated_at DESC").
+		Where("change_target.rollback_status IS NULL OR change_target.rollback_status <> ?", model.RollbackStatusRolledBack)
+	if namespaceID != 0 {
+		q = q.Where("change_order.namespace_id = ?", namespaceID)
+	}
+	err := q.Order("change_target.activated_at DESC").
 		Scan(&rows).Error
 	if err != nil {
 		return nil, err

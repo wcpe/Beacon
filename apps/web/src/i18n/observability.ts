@@ -739,6 +739,7 @@ export const observability = {
       'health-transition': '健康流转',
       'publish-fail': '发布失败',
       'backend-unreachable': '子服失联',
+      'identity-conflict': '身份冲突',
     },
     status: {
       open: '待处理',

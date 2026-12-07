@@ -929,13 +929,14 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		q = q.Where("server_id IN ?", p.ServerIDs)
 	}
 	if len(p.ServerKeys) > 0 {
-		conds := make([]string, 0, len(p.ServerKeys))
+		// 用行值元组 IN 而不是逐键 OR：千台命中时 OR 链会超出 SQLite 表达式深度上限，
+		// 而元组 IN 的布尔深度恒定（SQLite 3.15+ / MySQL 均支持行构造器）。
+		placeholders := strings.TrimSuffix(strings.Repeat("(?,?),", len(p.ServerKeys)), ",")
 		args := make([]any, 0, len(p.ServerKeys)*2)
 		for _, key := range p.ServerKeys {
-			conds = append(conds, "(namespace_id = ? AND server_id = ?)")
 			args = append(args, key.NamespaceID, key.ServerID)
 		}
-		q = q.Where("("+strings.Join(conds, " OR ")+")", args...)
+		q = q.Where("(namespace_id, server_id) IN ("+placeholders+")", args...)
 	}
 	if p.Keyword != "" {
 		type keywordNeedle struct {

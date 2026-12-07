@@ -103,6 +103,23 @@ func TestSchedQueryRangeFiltersAndPaging(t *testing.T) {
 		{"按 serverId 匹配 requester", func(q *SchedDecisionQuery) { q.ServerID = "req-9" }, 1},
 		{"result=failed", func(q *SchedDecisionQuery) { q.Result = "failed" }, 1},
 		{"result=success", func(q *SchedDecisionQuery) { q.Result = "success" }, 4},
+		{"按 failReason 精确过滤", func(q *SchedDecisionQuery) { q.FailReason = "no_candidate" }, 1},
+		{"failReason 未命中", func(q *SchedDecisionQuery) { q.FailReason = "zone_not_found" }, 0},
+		{"scoped 后仍叠加 result", func(q *SchedDecisionQuery) {
+			q.Scoped = true
+			q.NamespaceIDs = []uint{1}
+			q.Result = "failed"
+		}, 1},
+		{"scoped 后仍叠加 serverId 且 OR 不脱出范围", func(q *SchedDecisionQuery) {
+			q.Scoped = true
+			q.NamespaceIDs = []uint{2}
+			q.ServerID = "s-b"
+		}, 0},
+		{"scoped 内 serverId 正常命中", func(q *SchedDecisionQuery) {
+			q.Scoped = true
+			q.NamespaceIDs = []uint{2}
+			q.ServerID = "req-9"
+		}, 1},
 	}
 	for _, c := range cases {
 		q := base

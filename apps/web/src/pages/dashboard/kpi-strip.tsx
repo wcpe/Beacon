@@ -111,6 +111,67 @@ function MiniBar({ pct, level }: { pct: number; level: HealthLevel }) {
 }
 
 
+/** 全局待审批卡：独立于环境健康空态渲染——审批中心不继承页眉观测筛选（docs/UX.md），
+ *  空环境也不能把管理员待办入口藏起来。KpiStrip 与健康空态共用同一组件。 */
+export function PendingApprovalsCard() {
+  const { t } = useTranslation()
+  const approvals = useQuery({
+    queryKey: ['dashboard', 'pending-approvals'],
+    // 拉齐全部待审批：总数与浮层的风险构成必须同口径。
+    queryFn: () => fetchAllApprovals({ status: 'pending' }),
+  })
+  const pendingApprovals = approvals.data?.length ?? 0
+  const approvalRisk = useMemo(() => {
+    const items = approvals.data ?? []
+    return {
+      critical: items.filter((i) => i.riskLevel === 'critical').length,
+      warning: items.filter((i) => i.riskLevel === 'high').length,
+      other: items.filter((i) => i.riskLevel !== 'critical' && i.riskLevel !== 'high').length,
+    }
+  }, [approvals.data])
+
+  return (
+    <PageAsyncSection
+      isLoading={approvals.isLoading}
+      isError={approvals.isError}
+      error={approvals.error}
+      skeleton={<CardGridSkeleton count={1} />}
+    >
+      <KpiTrendCard
+        to="/approvals"
+        ariaLabel={t('dashboard.kpi.pendingApprovalsAria', { count: pendingApprovals })}
+        title={t('dashboard.kpi.pendingApprovalsTipTitle')}
+        points={[]}
+        rows={[
+          { label: t('dashboard.alerts.critical'), value: String(approvalRisk.critical) },
+          { label: t('dashboard.alerts.warning'), value: String(approvalRisk.warning) },
+          { label: t('dashboard.alerts.info'), value: String(approvalRisk.other) },
+        ]}
+        noDataText={
+          pendingApprovals > 0
+            ? t('dashboard.kpi.pendingApprovalsTipHint')
+            : t('dashboard.kpi.pendingApprovalsClear')
+        }
+        color="var(--crit)"
+        hintText={t('dashboard.kpi.pendingApprovalsTipClick')}
+        pointHref={() => '/approvals'}
+      >
+        <KpiCard
+          label={t('dashboard.kpi.pendingApprovals')}
+          value={pendingApprovals}
+          icon={<ClipboardCheck className="size-4" />}
+          tone={pendingApprovals > 0 ? 'crit' : 'off'}
+          meta={
+            pendingApprovals > 0
+              ? t('dashboard.kpi.pendingApprovalsAction')
+              : t('dashboard.kpi.pendingApprovalsClear')
+          }
+        />
+      </KpiTrendCard>
+    </PageAsyncSection>
+  )
+}
+
 export default function KpiStrip() {
   const { t } = useTranslation()
   const scopeQuery = useObservationScopeQuery()
@@ -120,22 +181,7 @@ export default function KpiStrip() {
   })
   // 待审批数：首页原本完全没有这一项，而它恰恰是「管理员打开首页要知道的第一件事」——
   // 有待办却看不到入口，只能靠侧栏小红点或主动进审批页才发现。
-  const approvals = useQuery({
-    queryKey: ['dashboard', 'pending-approvals'],
-    // 拉齐全部待审批：总数与浮层的风险构成必须同口径。
-    queryFn: () => fetchAllApprovals({ status: 'pending' }),
-  })
   const data = query.data
-  const pendingApprovals = approvals.data?.length ?? 0
-  // 按风险等级拆分：用于待审批卡浮层的构成明细
-  const approvalRisk = useMemo(() => {
-    const items = approvals.data ?? []
-    return {
-      critical: items.filter((i) => i.riskLevel === 'critical').length,
-      warning: items.filter((i) => i.riskLevel === 'high').length,
-      other: items.filter((i) => i.riskLevel !== 'critical' && i.riskLevel !== 'high').length,
-    }
-  }, [approvals.data])
 
   // 趋势取数：先取服务器名单（health 列表自带 level，不必二次请求），再拉这些服的时序。
   const healthList = useQuery({
@@ -217,7 +263,6 @@ export default function KpiStrip() {
     <PageAsyncSection
       isLoading={
         query.isLoading ||
-        approvals.isLoading ||
         healthList.isLoading ||
         trendQuery.isLoading ||
         sched.isLoading ||
@@ -225,13 +270,12 @@ export default function KpiStrip() {
       }
       isError={
         query.isError ||
-        approvals.isError ||
         healthList.isError ||
         trendQuery.isError ||
         sched.isError ||
         alerts.isError
       }
-      error={query.error ?? approvals.error ?? healthList.error ?? trendQuery.error ?? sched.error ?? alerts.error}
+      error={query.error ?? healthList.error ?? trendQuery.error ?? sched.error ?? alerts.error}
       skeleton={<CardGridSkeleton count={5} />}
     >
       {data && (
@@ -258,37 +302,7 @@ export default function KpiStrip() {
           {/* 1. 待审批（管理员待办入口）：有积压时用 crit 色调抢注意力，归零时退回 off 弱化。
               走 KpiTrendCard 而非裸 Link，是为了和其它卡一样有悬浮浮层——
               浮层里给出「按风险等级拆分」的待办构成，点击进入审批中心处置。 */}
-          <KpiTrendCard
-            to="/approvals"
-            ariaLabel={t('dashboard.kpi.pendingApprovalsAria', { count: pendingApprovals })}
-            title={t('dashboard.kpi.pendingApprovalsTipTitle')}
-            points={[]}
-            rows={[
-              { label: t('dashboard.alerts.critical'), value: String(approvalRisk.critical) },
-              { label: t('dashboard.alerts.warning'), value: String(approvalRisk.warning) },
-              { label: t('dashboard.alerts.info'), value: String(approvalRisk.other) },
-            ]}
-            noDataText={
-              pendingApprovals > 0
-                ? t('dashboard.kpi.pendingApprovalsTipHint')
-                : t('dashboard.kpi.pendingApprovalsClear')
-            }
-            color="var(--crit)"
-            hintText={t('dashboard.kpi.pendingApprovalsTipClick')}
-            pointHref={() => '/approvals'}
-          >
-            <KpiCard
-              label={t('dashboard.kpi.pendingApprovals')}
-              value={pendingApprovals}
-              icon={<ClipboardCheck className="size-4" />}
-              tone={pendingApprovals > 0 ? 'crit' : 'off'}
-              meta={
-                pendingApprovals > 0
-                  ? t('dashboard.kpi.pendingApprovalsAction')
-                  : t('dashboard.kpi.pendingApprovalsClear')
-              }
-            />
-          </KpiTrendCard>
+          <PendingApprovalsCard />
 
           {/* 2. 不健康实例 → /servers?level=unhealthy（服务端按健康视图在分页前过滤） */}
           <KpiTrendCard
@@ -473,9 +487,12 @@ export default function KpiStrip() {
             title={t('dashboard.kpi.openAlertsTipTitle')}
             points={[]}
             rows={[
-              { label: t('dashboard.alerts.critical'), value: String(openAlerts.filter((a) => a.level === 'critical').length) },
-              { label: t('dashboard.alerts.warning'), value: String(openAlerts.filter((a) => a.level === 'warning').length) },
-              { label: t('dashboard.alerts.info'), value: String(openAlerts.filter((a) => a.level !== 'critical' && a.level !== 'warning').length) },
+              { label: t('dashboard.alerts.critical'), value: String(openAlerts.filter((a) => (a.severityOverride ?? a.level) === 'critical').length) },
+              { label: t('dashboard.alerts.warning'), value: String(openAlerts.filter((a) => (a.severityOverride ?? a.level) === 'warning').length) },
+              { label: t('dashboard.alerts.info'), value: String(openAlerts.filter((a) => {
+                const level = a.severityOverride ?? a.level
+                return level !== 'critical' && level !== 'warning'
+              }).length) },
             ]}
             noDataText={t('dashboard.kpi.openAlertsTipHint')}
             color="var(--warn)"
@@ -509,9 +526,9 @@ export default function KpiStrip() {
           >
             <KpiCard
               label={t('dashboard.kpi.schedSuccess')}
-              value={`${String(sched.data?.successRatePercent ?? 0)}%`}
+              value={sched.data && sched.data.total > 0 ? `${String(sched.data.successRatePercent)}%` : '—'}
               icon={<GitBranch className="size-4" />}
-              tone={(sched.data?.successRatePercent ?? 100) >= 90 ? 'ok' : (sched.data?.successRatePercent ?? 0) >= 70 ? 'warn' : 'crit'}
+              tone={!sched.data || sched.data.total === 0 ? 'off' : sched.data.successRatePercent >= 90 ? 'ok' : sched.data.successRatePercent >= 70 ? 'warn' : 'crit'}
               meta={t('dashboard.kpi.schedSuccessHint')}
             />
           </KpiTrendCard>

@@ -15,7 +15,7 @@ import {
   useServiceAnalysisSelected,
 } from '../state/service-analysis-selection'
 import PageTitle from '../shell/page-title'
-import { fetchHealthList } from '../api/metrics'
+import { fetchAllHealthList } from '../api/metrics'
 import { useObservationScopeQuery } from '../features/env/use-env-scope'
 import ComparePanel from './service-analysis/compare-panel'
 import DecisionsPanel from './service-analysis/decisions-panel'
@@ -43,7 +43,6 @@ export default function ServiceAnalysisPage() {
   const [searchParams] = useSearchParams()
   // 从持久化恢复上次选中；toggle/clear 同步写回 localStorage
   const persistedIds = useServiceAnalysisSelected()
-  const selected = useMemo(() => new Set(persistedIds), [persistedIds])
   const urlMetric = parseMetricKey(searchParams.get('metric'))
   const [metric, setMetric] = useState<MetricKey>(urlMetric ?? 'cpu')
   useEffect(() => {
@@ -51,41 +50,48 @@ export default function ServiceAnalysisPage() {
       setMetric(urlMetric)
     }
   }, [urlMetric])
-  // 深链可用 ?serverIds=a,b 预置左侧选服；深链存在时不做默认选服兜底，
-  // 避免两条初始化路径竞态互相覆盖。
+  // 深链 ?serverIds=a,b 是**本次导航的临时选服**（首页 KPI 下钻），绝不写入持久化存储——
+  // 否则点开一次集群趋势就会把用户平时保存的对比选服整组冲掉。
+  // 用户在此基础上手动增删时，toggle/clear 会把临时集合作物显式选择持久化（见下方注释）。
   const urlServerIds = searchParams.get('serverIds')
-  const bootstrappedRef = useRef(false)
-  useEffect(() => {
-    if (urlServerIds === null) return
-    const ids = urlServerIds.split(',').map((id) => id.trim()).filter((id) => id !== '')
-    bootstrappedRef.current = true
-    setServiceAnalysisSelected(ids)
+  const deepLinkIds = useMemo(() => {
+    if (urlServerIds === null) return null
+    return urlServerIds.split(',').map((id) => id.trim()).filter((id) => id !== '')
   }, [urlServerIds])
+  const bootstrappedRef = useRef(false)
 
-  // 首次进入且没有任何持久化选中时，默认选中第一台在线服务器；
+  // 首次进入且没有任何持久化选中时，默认选中第一台在线子服；
   // 只在本次挂载兜底一次，用户手动清空后不得立即回填。
+  // 必须拉全量健康列表再挑：列表按 namespace+serverId 排序分页，首批 50 台可能全是
+  // 失联服（lost 视图 score=0、不可调度但仍占位），此时线上子服排在后面也必须被选中。
   const scopeQuery = useObservationScopeQuery()
   const bootstrapServers = useQuery({
     queryKey: ['service-analysis', 'bootstrap-server', scopeQuery],
-    queryFn: () => fetchHealthList({ ...scopeQuery, pageSize: 50 }),
-    enabled: persistedIds.length === 0 && urlServerIds === null && !bootstrappedRef.current,
+    queryFn: () => fetchAllHealthList(scopeQuery),
+    enabled: persistedIds.length === 0 && deepLinkIds === null && !bootstrappedRef.current,
     staleTime: 60_000,
   })
   useEffect(() => {
-    if (bootstrappedRef.current || urlServerIds !== null) return
+    if (bootstrappedRef.current || deepLinkIds !== null) return
     if (persistedIds.length > 0) {
       bootstrappedRef.current = true
       return
     }
-    const items = bootstrapServers.data?.items ?? []
+    const items = bootstrapServers.data ?? []
     if (items.length === 0) return
+    // 与左侧选服器的「正常候选」同口径：在线子服优先（schedulable 隐含非失联），
+    // 其后依次放宽到非失莲子服、任意可调度、任意非 unhealthy；全失联时不选（首台占位没有分析价值）。
     const pick =
+      items.find((i) => i.kind === 'backend' && i.schedulable) ??
+      items.find((i) => i.kind === 'backend' && i.level === 'healthy') ??
+      items.find((i) => i.kind === 'backend' && i.level !== 'unhealthy') ??
       items.find((i) => i.schedulable) ??
-      items.find((i) => i.level !== 'unhealthy') ??
-      items[0]
+      items.find((i) => i.level !== 'unhealthy')
     bootstrappedRef.current = true
-    setServiceAnalysisSelected([pick.serverId])
-  }, [persistedIds, bootstrapServers.data, urlServerIds])
+    if (pick !== undefined) {
+      setServiceAnalysisSelected([pick.serverId])
+    }
+  }, [persistedIds, bootstrapServers.data, deepLinkIds])
   const [step, setStep] = useState(60)
   // 精确时间点（KPI 趋势点下钻）：有值时以该时刻为中心开窗，见 SeriesPanel.anchorMs
   const initialAnchorMs = (() => {
@@ -101,7 +107,12 @@ export default function ServiceAnalysisPage() {
     return isPanelTab(view) ? view : 'series'
   })
 
+  // 生效选服：深链临时集合优先；无深链时用持久化集合。
+  const effectivePersisted = deepLinkIds ?? persistedIds
+  const selected = useMemo(() => new Set(effectivePersisted), [effectivePersisted])
+
   // 选服集合由 ServerPicker 按服务端分页维护；这里不能拿首批页面剪掉后续已选项。
+  // 深链态下用户手动增删 = 显式选择行为，以当前生效集合为基底持久化（此后即使离开深链也保留）。
   const toggle = (serverId: string) => {
     const next = new Set(selected)
     if (next.has(serverId)) {
@@ -117,7 +128,7 @@ export default function ServiceAnalysisPage() {
   }
 
   // 选中项即业务集合；当前页未加载时仍必须继续驱动分析与对比。
-  const serverIds = persistedIds
+  const serverIds = effectivePersisted
 
   return (
     <section className="grid gap-4">

@@ -129,12 +129,12 @@ export default function ServerWall() {
                 健康分表头带刻度轴（横轴 0–100）。
                 行的分数条只有长度、没有参照，看不出「97 算好还是差」。
 
-                刻度与标签**同一行**：先前做成「标签在上、刻度在下」两行，
-                表头被撑到 36px，比数据行还显重。压回单行后与其余列表头等高，
-                刻度仍与条严格同起点（实测偏移 0）。
+                刻度必须放在列名**下方**独立行、且与行内分数条共用列内起点：
+                与列名同行时，列名与间距占据刻度左侧空间，刻度起点比条起点右移，
+                50 分的条终点会对到 0 刻度左边。两行布局用 pt-0.5 压低表头增量。
               */}
-              <TableHead className="h-7">
-                <span className="flex items-center gap-2">
+              <TableHead className="h-7 align-top">
+                <span className="grid gap-0.5">
                   <span>{t('dashboard.wall.score')}</span>
                   <span
                     className="flex justify-between text-[9px] leading-none font-normal text-ink-4"
@@ -158,11 +158,12 @@ export default function ServerWall() {
                   <TableCell>
                     {/* 服务器名即下钻入口：整行套 Link 会破坏表格语义（tr 内嵌 a 不可访问），
                         故把链接放在最左的名称上，键盘与右键新标签页都能正常工作。
-                        带上 keyword 让 /servers 落位即按该服收窄。 */}
+                        用 health+healthNamespaceId 复合键直开该服健康详情抽屉：
+                        keyword 是模糊搜索，会把 lobby-02 等无关服一并列出。 */}
                     <HoverCard.Root openDelay={160} closeDelay={60}>
                       <HoverCard.Trigger asChild>
                         <Link
-                          to={`/servers?keyword=${encodeURIComponent(item.serverId)}`}
+                          to={`/servers?health=${encodeURIComponent(item.serverId)}&healthNamespaceId=${String(item.namespaceId)}`}
                           className="group flex items-center gap-2 font-semibold text-ink-1 hover:text-brand-700"
                         >
                           <span
@@ -218,7 +219,7 @@ export default function ServerWall() {
                               </dd>
                             </div>
                             <div className="flex items-baseline justify-between gap-2">
-                              <dt className="text-ink-4">{t('dashboard.wall.tipSampledAt')}</dt>
+                              <dt className="text-ink-4">{t('dashboard.wall.tipComputedAt')}</dt>
                               <dd className="font-medium text-ink-2 tnum">
                                 {new Intl.DateTimeFormat('zh-CN', {
                                   hour: '2-digit',
@@ -227,6 +228,12 @@ export default function ServerWall() {
                                 }).format(new Date(item.sampledAtMs))}
                               </dd>
                             </div>
+                            {item.reasons.includes('lost') && (
+                              <div className="flex items-baseline justify-between gap-2">
+                                <dt className="text-ink-4">{t('dashboard.wall.tipLiveness')}</dt>
+                                <dd className="font-medium text-crit">{t('dashboard.wall.tipLost')}</dd>
+                              </div>
+                            )}
                           </dl>
                           {item.reasons.length > 0 && (
                             <div className="mt-2 border-t border-border pt-2">

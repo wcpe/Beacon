@@ -202,18 +202,28 @@ export default function FlowOverview() {
                 points={polyline(opensPts)}
               />
             </svg>
-                {/* 逐桶热区：每个时间桶一段透明列，悬停给出该时刻的在线/新建并可点击下钻。
-                    图表本身只是线条，读不出「哪个点是多少」——这里把数据摊平。 */}
-                <div className="absolute inset-0 flex">
-                  {buckets.map((b) => {
-                    const label = `${axisTime([b], 0)} · 在线 ${String(b.estimatedOpen)} · 新建 ${String(b.opens)}`
+                {/* 逐桶热区：悬停给出该时刻的在线/新建并可点击下钻。
+                    热区边界取相邻采样点的中点（与折线 x 坐标同源：首点 x=0、末点 x=VW），
+                    首尾延伸到图边——若按桶数均分图宽，靠近采样点点击时会错选相邻桶。
+                    下钻按桶自身边界[from,to)查询「该时段新建」的会话：明细接口按会话建立时间过滤，
+                    窗口前建立仍在线的会话不属于该口径，提示中如实标明「新建」。 */}
+                <div className="absolute inset-0">
+                  {buckets.map((b, i) => {
+                    const n = buckets.length
+                    const xOf = (index: number) => (n === 1 ? VW / 2 : (index * VW) / (n - 1))
+                    const left = n === 1 ? 0 : i === 0 ? 0 : ((xOf(i - 1) + xOf(i)) / 2 / VW) * 100
+                    const right = n === 1 ? 100 : i === n - 1 ? 100 : ((xOf(i) + xOf(i + 1)) / 2 / VW) * 100
+                    const startMs = Date.parse(b.startAt)
+                    const endMs = i + 1 < n ? Date.parse(buckets[i + 1].startAt) : startMs + 300_000
+                    const label = `${axisTime([b], 0)} · 在线 ${String(b.estimatedOpen)} · 新建 ${String(b.opens)} · ${t('dashboard.flow.bucketDrillHint')}`
                     return (
                       <Link
                         key={b.startAt}
-                        to={`/connections?window=1h&at=${String(Date.parse(b.startAt))}`}
+                        to={`/connections?from=${String(startMs)}&to=${String(endMs)}`}
                         title={label}
                         aria-label={label}
-                        className="block h-full flex-1 hover:bg-brand-50/40"
+                        className="absolute top-0 block h-full hover:bg-brand-50/40"
+                        style={{ left: `${String(left)}%`, width: `${String(right - left)}%` }}
                       />
                     )
                   })}
