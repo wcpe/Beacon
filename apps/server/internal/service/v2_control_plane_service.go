@@ -942,22 +942,36 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		serverArgs := make([]any, 0, len(columnExprs)*len(needles))
 		zoneArgs := make([]any, 0, len(zoneColumnExprs)*len(needles))
 		for _, needle := range needles {
+			mysqlPattern := ""
+			if q.Name() == "mysql" && needle.folded {
+				mysqlPattern = dbtext.MySQLFoldPattern(needle.value)
+			}
 			like := "%" + escapeSQLLikeKeyword(needle.value) + "%"
 			for _, column := range columnExprs {
 				expr := column.folded
-				if !needle.folded {
-					expr = column.raw
+				if mysqlPattern != "" {
+					serverConds = append(serverConds, column.raw+" REGEXP ?")
+					serverArgs = append(serverArgs, dbtext.MySQLFoldPattern(needle.value))
+				} else {
+					if !needle.folded {
+						expr = column.raw
+					}
+					serverConds = append(serverConds, expr+` LIKE ? ESCAPE '!'`)
+					serverArgs = append(serverArgs, like)
 				}
-				serverConds = append(serverConds, expr+` LIKE ? ESCAPE '!'`)
-				serverArgs = append(serverArgs, like)
 			}
 			for _, column := range zoneColumnExprs {
 				expr := column.folded
-				if !needle.folded {
-					expr = column.raw
+				if mysqlPattern != "" {
+					zoneConds = append(zoneConds, column.raw+" REGEXP ?")
+					zoneArgs = append(zoneArgs, dbtext.MySQLFoldPattern(needle.value))
+				} else {
+					if !needle.folded {
+						expr = column.raw
+					}
+					zoneConds = append(zoneConds, expr+` LIKE ? ESCAPE '!'`)
+					zoneArgs = append(zoneArgs, like)
 				}
-				zoneConds = append(zoneConds, expr+` LIKE ? ESCAPE '!'`)
-				zoneArgs = append(zoneArgs, like)
 			}
 		}
 		// SQL 先展开 server 字段再展开归属子查询；参数也必须分两段收集。

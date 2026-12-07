@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"strings"
 	"sync"
+	"unicode"
 
 	sqlite3 "github.com/glebarez/go-sqlite"
 )
@@ -51,4 +52,34 @@ func FoldColumnSQL(dialect, column string) string {
 		return "CONVERT(" + column + " USING utf8mb4) COLLATE utf8mb4_unicode_520_ci"
 	}
 	return "LOWER(" + column + ")"
+}
+
+// MySQLFoldPattern 把 Go Unicode 简单大小写折叠编译成 MySQL REGEXP 字符类序列。
+// MySQL 排序规则受版本与 UCA 版本限制，无法完整表达 Go 的 Unicode case fold；
+// 这里逐个 rune 展开 SimpleFold 等价集合，避免关键字与列值依赖服务器排序规则。
+func MySQLFoldPattern(value string) string {
+	if strings.ContainsAny(value, "\\[]^-") {
+		return ""
+	}
+	var out strings.Builder
+	for _, r := range value {
+		variants := []rune{r}
+		for folded := unicode.SimpleFold(r); folded != r; folded = unicode.SimpleFold(folded) {
+			variants = append(variants, folded)
+		}
+		out.WriteByte('[')
+		for _, variant := range variants {
+			writeMySQLRegexClassRune(&out, variant)
+		}
+		out.WriteByte(']')
+	}
+	return out.String()
+}
+
+func writeMySQLRegexClassRune(out *strings.Builder, r rune) {
+	switch r {
+	case '\\', '[', ']', '-', '^':
+		out.WriteByte('\\')
+	}
+	out.WriteRune(r)
 }
