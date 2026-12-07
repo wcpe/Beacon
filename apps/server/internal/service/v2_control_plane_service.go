@@ -951,7 +951,7 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 			if mysqlPattern != "" {
 				// 排序规则分支保留 MySQL 既有的重音不敏感语义；REGEXP 只补排序规则缺失的
 				// Unicode 大小写等价（如 Cherokee），不能取而代之。
-				condition = "(" + condition + " OR CAST(" + column.raw + " AS BINARY) REGEXP CAST(? AS BINARY))"
+				condition = "(" + condition + " OR CAST(CONVERT(" + column.raw + " USING utf8mb4) AS BINARY) REGEXP CAST(? AS BINARY))"
 				args = append(args, mysqlPattern)
 			}
 			return condition, args
