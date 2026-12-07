@@ -11,6 +11,7 @@ import { CardActionLink, CardGridSkeleton, SectionHeader } from '@beacon/ui'
 import PageAsyncSection from '../../features/shared/page-async-section'
 
 import { fetchConnStats } from '../../api/connections'
+import { useObservationScopeQuery } from '../../features/env/use-env-scope'
 import { ApiClientError } from '../../api/http'
 
 const WINDOW_MS = 3_600_000
@@ -41,10 +42,10 @@ function polyline(points: { x: number; y: number }[]): string {
 
 /** 横轴时刻标签：取第 i 个桶的起始时间，格式化为 HH:mm；越界返回空串。 */
 function axisTime(buckets: { startAt: string }[], index: number): string {
-  const b = buckets[index] as { startAt: string } | undefined
-  if (b === undefined) return ''
+  if (buckets.length === 0) return ''
+  const clamped = Math.max(0, Math.min(index, buckets.length - 1))
   return new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' }).format(
-    new Date(b.startAt),
+    new Date(buckets[clamped].startAt),
   )
 }
 
@@ -62,9 +63,10 @@ export default function FlowOverview() {
   const to = useMemo(() => new Date(baseMs).toISOString(), [baseMs])
   const from = useMemo(() => new Date(baseMs - WINDOW_MS).toISOString(), [baseMs])
 
+  const scopeQuery = useObservationScopeQuery()
   const query = useQuery({
-    queryKey: ['dashboard', 'conn-stats', from, to],
-    queryFn: () => fetchConnStats({ from, to, bucket: '5m' }),
+    queryKey: ['dashboard', 'conn-stats', from, to, scopeQuery],
+    queryFn: () => fetchConnStats({ from, to, bucket: '5m', ...scopeQuery }),
   })
   const buckets = useMemo(() => query.data?.buckets ?? [], [query.data])
   // 缺端点降级：端点未提供不算错误，改走中性占位分支
@@ -84,8 +86,8 @@ export default function FlowOverview() {
   // 存量在长时间无人进出时恒为 0，拿它判断会与「无活动」混为一谈。
   const lastActivityMs = useMemo(() => {
     for (let i = buckets.length - 1; i >= 0; i -= 1) {
-      const b = buckets[i] as { startAt: string; opens: number; closes: number } | undefined
-      if (b !== undefined && (b.opens > 0 || b.closes > 0)) return new Date(b.startAt).getTime()
+      const b = buckets[i]
+      if (b.opens > 0 || b.closes > 0) return new Date(b.startAt).getTime()
     }
     return null
   }, [buckets])

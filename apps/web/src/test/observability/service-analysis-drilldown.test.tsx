@@ -2,11 +2,13 @@
 // 四态齐备——常规（列表 / 详情 / 过滤 / 快照卡）、空态、错误态、超大量分页；另验 ?view= 板块定位。
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import ServiceAnalysisPage from '../../pages/service-analysis'
+import { setObservationScope } from '../../features/env/observation-scope'
 import { createTestServer, renderPage, useScenario } from './harness'
 
 const server = createTestServer()
@@ -16,6 +18,7 @@ beforeAll(() => {
 })
 afterEach(() => {
   server.resetHandlers()
+  setObservationScope({ kind: 'all' })
 })
 afterAll(() => {
   server.close()
@@ -140,6 +143,37 @@ describe('/service-analysis 调度决策下钻板块', () => {
 
     expect(await screen.findByRole('tab', { name: '调度决策' })).toHaveAttribute('aria-selected', 'true')
     expect((await screen.findAllByText(/共 48 条/)).length).toBeGreaterThan(0)
+  })
+
+  it('?view=decisions&result=failed 直达并预选失败筛选（调度失败下钻）', async () => {
+    useScenario('normal')
+    renderAt('/service-analysis?view=decisions&result=failed')
+
+    expect(await screen.findByRole('tab', { name: '调度决策' })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => {
+      expect(screen.queryAllByText(/共 48 条/)).toHaveLength(0)
+    })
+    expect(screen.queryByText('成功')).not.toBeInTheDocument()
+    expect(screen.getAllByText('失败').length).toBeGreaterThan(0)
+  })
+
+  it('选择环境后调度决策请求直接携带观测范围（不多 namespace 客户端合并）', async () => {
+    useScenario('normal')
+    const seen: string[] = []
+    server.use(
+      http.get('/admin/v2/sched-decisions', ({ request }) => {
+        seen.push(request.url)
+        return HttpResponse.json({ items: [], total: 0 })
+      }),
+    )
+    setObservationScope({ kind: 'env', envId: 1 })
+    renderAt('/service-analysis?view=decisions')
+
+    await screen.findByText('当前时间窗与筛选条件下无调度决策')
+    await waitFor(() => {
+      expect(seen.some((url) => new URL(url).searchParams.get('envId') === '1')).toBe(true)
+    })
+    expect(seen.some((url) => new URL(url).searchParams.get('envId') === null)).toBe(false)
   })
 
   it('勾选「包含归档」切冷查询：游标翻页取代页码、总数隐藏，取消勾选回热分页', async () => {

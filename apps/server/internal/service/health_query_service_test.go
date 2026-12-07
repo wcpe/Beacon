@@ -141,6 +141,13 @@ func TestHealthDetailLookup(t *testing.T) {
 	if detail.NamespaceID != 1 || detail.WeightsRev != 7 || len(detail.Factors) != 1 {
 		t.Fatalf("应取 namespaceId 最小者并带因子分解，实际 %+v", detail)
 	}
+	scoped, err := svc.HealthDetailInScope("dup", ObservationScope{NamespaceIDs: []uint{3}})
+	if err != nil {
+		t.Fatalf("范围内详情失败: %v", err)
+	}
+	if scoped.NamespaceID != 3 {
+		t.Fatalf("范围内详情不得被范围外低 namespace 同名服遮蔽，实际 %+v", scoped)
+	}
 	if _, err := svc.HealthDetail("ghost"); !errors.Is(err, apperr.ErrInstanceNotFound) {
 		t.Fatalf("不存在应 404，实际 %v", err)
 	}

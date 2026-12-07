@@ -160,4 +160,16 @@ describe('/service-analysis 服务分析页', () => {
     expect(within(comparisonTable).getByRole('columnheader', { name: 'game-0201' })).toBeInTheDocument()
     expect(within(comparisonTable).getByRole('columnheader', { name: '对比维度' })).toBeInTheDocument()
   }, 20_000)
+
+  it('?metric=tps&serverIds= 深链预选指标与服务器（首页 KPI 下钻）', async () => {
+    useScenario('normal')
+    renderPage(<ServiceAnalysisPage />, ['/service-analysis?metric=tps&serverIds=lobby-1,game-1'])
+
+    expect((await screen.findAllByText('已选 2 台')).length).toBeGreaterThan(0)
+    await waitFor(() => {
+      expect(screen.getByLabelText('指标')).toHaveTextContent('TPS')
+    })
+    expect(screen.getByRole('tab', { name: '指标时序' })).toHaveAttribute('aria-selected', 'true')
+  })
+
 })

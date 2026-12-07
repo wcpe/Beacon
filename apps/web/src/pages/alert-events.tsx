@@ -2,9 +2,10 @@
 // 详情面板内完成标记已读 / 标记处理写闭环，状态即时更新；与 /audits、/servers 互跳（FR-157）。
 // 列表支持多选 open 行，工具栏批量标记已读 / 批量标记处理（顺序 POST 单条 handle API）；
 // 工具条另提供跨页「一键已读」「一键处理」两个并列主操作（FR-229）。
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router-dom'
 import { Check, CheckCheck, TriangleAlert } from 'lucide-react'
 
 import {
@@ -28,7 +29,7 @@ import type { AlertEventItem } from '@beacon/contracts'
 import { ApiClientError } from '../api/http'
 import { fetchAlertEvents, handleAlertEvent, handleAlertEventsBatch, overrideAlertLevel } from '../api/observability'
 import { notifySuccess } from '../lib/notify'
-import { fetchPagedItemsByEnvScope, useEnvNamespaceCodes, useObservationScopeQuery, useEnvScopePending } from '../features/env/use-env-scope'
+import { useObservationScopeQuery, useEnvScopePending } from '../features/env/use-env-scope'
 import {
   alertSubtitle,
   healthStatusLabel,
@@ -75,15 +76,27 @@ export default function AlertEventsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   // 列表与批量写共用页眉「观测范围」选择器（observation-scope 真源），保证所见即所改（FR-229 guard）。
-  const envCodes = useEnvNamespaceCodes()
   // 观测范围仍在解析（env 选项未就绪）时显示骨架，不把「范围待解析」误报成空态。
   const envPending = useEnvScopePending()
   const scopeQuery = useObservationScopeQuery()
 
+  const [searchParams, setSearchParams] = useSearchParams()
   const [level, setLevel] = useState('all')
   const [type, setType] = useState('all')
-  const [status, setStatus] = useState('all')
+  const urlStatusRaw = searchParams.get('status')
+  const urlStatus = STATUSES.includes(urlStatusRaw as (typeof STATUSES)[number]) ? urlStatusRaw : null
+  const [status, setStatus] = useState(urlStatus ?? 'all')
+  useEffect(() => {
+    if (urlStatus !== null) {
+      setStatus(urlStatus)
+    }
+  }, [urlStatus])
+  const serverId = searchParams.get('serverId') ?? ''
+  const namespace = searchParams.get('namespace') ?? ''
   const [page, setPage] = useState(1)
+  useEffect(() => {
+    setPage(1)
+  }, [serverId, namespace])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   // 批量勾选：仅 open 行 id
   const [checkedIds, setCheckedIds] = useState<Set<number>>(new Set())
@@ -102,30 +115,24 @@ export default function AlertEventsPage() {
   const [filterBatchResult, setFilterBatchResult] = useState<string | null>(null)
 
   const query = useQuery({
-    queryKey: ['alert-events', level, type, status, page, envCodes],
+    queryKey: ['alert-events', level, type, status, serverId, namespace, page, scopeQuery],
     queryFn: () =>
-      fetchPagedItemsByEnvScope(
-        envCodes,
-        (namespace, pageRequest) =>
-          fetchAlertEvents({
-            level: level === 'all' ? undefined : level,
-            type: type === 'all' ? undefined : type,
-            namespace,
-            page: pageRequest?.page ?? page,
-            size: pageRequest?.pageSize ?? PAGE_SIZE,
-          }),
-        { page, pageSize: PAGE_SIZE, compare: (left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) },
-      ),
+      fetchAlertEvents({
+        level: level === 'all' ? undefined : level,
+        type: type === 'all' ? undefined : type,
+        status: status === 'all' ? undefined : status,
+        serverId: serverId === '' ? undefined : serverId,
+        namespace: namespace === '' ? undefined : namespace,
+        ...scopeQuery,
+        page,
+        size: PAGE_SIZE,
+      }),
     placeholderData: keepPreviousData,
     // 观测范围未就绪时不发请求，交回 react-query 原生 pending 态（骨架由此承接）
     enabled: !envPending,
   })
 
-  // 处理状态无独立后端参数，仅保留该维度的页内过滤。
-  const rows = useMemo(() => {
-    const items = query.data?.items ?? []
-    return status === 'all' ? items : items.filter((row) => row.status === status)
-  }, [query.data, status])
+  const rows = useMemo(() => query.data?.items ?? [], [query.data])
 
   // 选中行从最新数据派生，写操作后状态即时反映到详情面板
   const selected = useMemo(
@@ -257,6 +264,8 @@ export default function AlertEventsPage() {
         filter: {
           level: level === 'all' ? undefined : level,
           type: type === 'all' ? undefined : type,
+          serverId: serverId === '' ? undefined : serverId,
+          namespace: namespace === '' ? undefined : namespace,
         },
         status: intent,
         note: note === '' ? undefined : note,
@@ -445,6 +454,27 @@ export default function AlertEventsPage() {
             clearSelection()
           }}
         />
+        {serverId !== '' && (
+          <Badge variant="secondary" className="gap-1">
+            {t('observability.alertEvents.columns.serverId')}: <span className="font-mono">{serverId}</span>
+            {namespace !== '' && <span className="text-ink-4">@ {namespace}</span>}
+            <button
+              type="button"
+              className="ml-1 rounded-sm text-ink-3 hover:text-ink-1"
+              aria-label={t('observability.common.filterReset')}
+              onClick={() => {
+                const next = new URLSearchParams(searchParams)
+                next.delete('serverId')
+                next.delete('namespace')
+                setSearchParams(next)
+                setPage(1)
+                clearSelection()
+              }}
+            >
+              ×
+            </button>
+          </Badge>
+        )}
       </div>
       {/* FR-229：跨页一键操作条——「一键已读」「一键处理」并列显眼主操作，
           作用集＝当前筛选命中的全部 open 条目（跨页），由后端 HandleBatch 保证只影响 open 行 */}

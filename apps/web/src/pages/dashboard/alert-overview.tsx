@@ -12,9 +12,9 @@ import { Badge, CardActionLink, CardGridSkeleton, SectionHeader, cn } from '@bea
 import PageAsyncSection from '../../features/shared/page-async-section'
 import type { AlertEventItem } from '@beacon/contracts'
 
-import { fetchAlertEvents } from '../../api/observability'
+import { fetchAllAlertEvents } from '../../api/observability'
 import DistBars from './dist-bars'
-import { fetchPagedItemsByEnvScope, useEnvNamespaceCodes, useEnvScopePending } from '../../features/env/use-env-scope'
+import { useObservationScopeQuery } from '../../features/env/use-env-scope'
 import { alertSubtitle } from '../../features/observability/alert-transition'
 
 // 告警等级 → 图标框样式 + 图标。
@@ -33,24 +33,17 @@ function sevMeta(level: string) {
 
 export default function AlertOverview() {
   const { t } = useTranslation()
-  // FR-178：告警概览按每个 env 的命名空间受限请求。
-  const envCodes = useEnvNamespaceCodes()
-  // 观测范围仍在解析（env 选项未就绪）时显示骨架，不把「范围待解析」误报成空态。
-  const envPending = useEnvScopePending()
+  // 观测范围由服务端解析：总数与类型分布都基于筛选命中的全部 open 告警，
+  // 不再用首页样本或页内过滤冒充全量。
+  const scopeQuery = useObservationScopeQuery()
   const query = useQuery({
-    queryKey: ['dashboard', 'alerts', envCodes],
-    queryFn: () =>
-      fetchPagedItemsByEnvScope(
-        envCodes,
-        (namespace, pageRequest) => fetchAlertEvents({ page: 1, size: pageRequest?.pageSize ?? 100, namespace }),
-        { page: 1, pageSize: 100, compare: (left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) },
-      ),
-    // 观测范围未就绪时不发请求，交回 react-query 原生 pending 态（骨架由此承接）
-    enabled: !envPending,
+    queryKey: ['dashboard', 'alerts', scopeQuery],
+    queryFn: () => fetchAllAlertEvents({ ...scopeQuery, status: 'open' }),
   })
-  const items = useMemo(() => query.data?.items ?? [], [query.data])
-
-  const openItems = items.filter((i) => i.status === 'open')
+  const openItems = useMemo(
+    () => [...(query.data ?? [])].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)),
+    [query.data],
+  )
   const criticalOpen = openItems.filter((i) => i.level === 'critical').length
   const warningOpen = openItems.filter((i) => i.level === 'warning').length
   const infoOpen = openItems.filter((i) => i.level !== 'critical' && i.level !== 'warning').length
@@ -136,7 +129,7 @@ export default function AlertOverview() {
                 // 故这里必须先渲染出 <Link>，而不是把 Link 放在组件外边包一层。
                 const row = (
                   <Link
-                    to={`/alert-events?serverId=${encodeURIComponent(item.serverId)}`}
+                    to={item.serverId === '' ? '/alert-events?status=open' : `/alert-events?serverId=${encodeURIComponent(item.serverId)}&namespace=${encodeURIComponent(item.namespace)}&status=open`}
                     className="flex min-w-0 items-center gap-3 rounded-md py-2 hover:bg-surface-2"
                   >
                     <span className={cn('grid size-[26px] shrink-0 place-items-center rounded-lg', meta.box)}>

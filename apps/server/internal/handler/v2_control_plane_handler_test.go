@@ -21,6 +21,7 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/render"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
+	"github.com/wcpe/Beacon/apps/server/internal/runtime/healthview"
 	"github.com/wcpe/Beacon/apps/server/internal/service"
 )
 
@@ -539,6 +540,57 @@ func TestV2NamespaceCreateHTTPReturnsOneTimeToken(t *testing.T) {
 	}
 	if ns.AccessTokenHash == "" || ns.AccessTokenHash == token {
 		t.Fatalf("库中应只保存 token 哈希，实际 hash=%q token=%q", ns.AccessTokenHash, token)
+	}
+}
+
+// TestListServersHealthLevelFiltersCompositeKeysBeforePagination 锁定健康等级筛选：
+// 必须由服务端在分页前下推，且跨 namespace 同 serverId 不得串命中。
+func TestListServersHealthLevelFiltersCompositeKeysBeforePagination(t *testing.T) {
+	db, svc, h := newV2HandlerTestService(t)
+	ns1, _, err := svc.CreateV2Namespace(service.CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	ns2, _, err := svc.CreateV2Namespace(service.CreateV2NamespaceParams{Name: "beta", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	for _, row := range []model.Server{
+		{NamespaceID: ns1.ID, ServerID: "same-id", Kind: model.ServerKindBackend},
+		{NamespaceID: ns2.ID, ServerID: "same-id", Kind: model.ServerKindBackend},
+		{NamespaceID: ns2.ID, ServerID: "proxy-only", Kind: model.ServerKindProxy},
+	} {
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatalf("创建服务器失败: %v", err)
+		}
+	}
+	store := healthview.NewStore()
+	store.ReplaceAll([]healthview.View{
+		{NamespaceID: ns1.ID, ServerID: "same-id", Kind: model.ServerKindBackend, Level: healthview.LevelUnhealthy},
+		{NamespaceID: ns2.ID, ServerID: "same-id", Kind: model.ServerKindBackend, Level: healthview.LevelHealthy},
+		{NamespaceID: ns2.ID, ServerID: "proxy-only", Kind: model.ServerKindProxy, Level: healthview.LevelUnhealthy},
+	})
+	h.SetHealthQuery(service.NewHealthQueryService(store, nil, nil, nil))
+
+	code, response := invokeJSON(h.ListServers, http.MethodGet, "/admin/v2/servers?healthLevel=unhealthy&kind=backend&page=1&pageSize=1", "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("健康等级筛选应成功，实际 code=%d response=%v", code, response)
+	}
+	if response["total"] != float64(1) {
+		t.Fatalf("跨 namespace 同 serverId 不得串命中，实际 total=%v", response["total"])
+	}
+	items, ok := response["items"].([]any)
+	if !ok || len(items) != 1 {
+		t.Fatalf("分页前应只命中一台 unhealthy 服务器，实际 items=%v", response["items"])
+	}
+	first, ok := items[0].(map[string]any)
+	if !ok || first["namespaceId"] != float64(ns1.ID) {
+		t.Fatalf("命中项应属于 unhealthy 所在 namespace，实际 item=%v", items[0])
+	}
+
+	code, response = invokeJSON(h.ListServers, http.MethodGet, "/admin/v2/servers?healthLevel=degraded", "", nil)
+	if code != http.StatusOK || response["total"] != float64(0) {
+		t.Fatalf("健康命中空集应返回空页而非未过滤列表，实际 code=%d response=%v", code, response)
 	}
 }
 

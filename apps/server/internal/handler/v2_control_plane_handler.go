@@ -24,7 +24,8 @@ const beaconIdentityHeader = "X-Beacon-Identity"
 
 // V2ControlPlaneHandler 处理第二版身份、namespace 隔离与区服权威端点。
 type V2ControlPlaneHandler struct {
-	svc *service.V2ControlPlaneService
+	svc         *service.V2ControlPlaneService
+	healthQuery *service.HealthQueryService
 }
 
 type v2LifecycleApprovalRequest struct {
@@ -109,6 +110,37 @@ func (h *V2ControlPlaneHandler) ServerDirectoryResync(w http.ResponseWriter, r *
 // NewV2ControlPlaneHandler 构造第二版控制面处理器。
 func NewV2ControlPlaneHandler(svc *service.V2ControlPlaneService) *V2ControlPlaneHandler {
 	return &V2ControlPlaneHandler{svc: svc}
+}
+
+// SetHealthQuery 装配健康查询服务，供服务器资产的健康等级筛选在分页前下推。
+func (h *V2ControlPlaneHandler) SetHealthQuery(query *service.HealthQueryService) {
+	h.healthQuery = query
+}
+
+// healthServerKeys 从健康内存视图收集某等级命中的全部复合服务器键；
+// 必须拿全量再下推资产查询，否则仍会把样本误当全量。
+func (h *V2ControlPlaneHandler) healthServerKeys(namespaceID uint, level string) ([]service.ServerKey, error) {
+	if h.healthQuery == nil {
+		return nil, apperr.ErrInternal
+	}
+	items := h.healthQuery.ListHealthAll(service.ListHealthParams{
+		NamespaceID: namespaceID,
+		Level:       level,
+	})
+	keys := make([]service.ServerKey, 0, len(items))
+	for _, item := range items {
+		keys = append(keys, service.ServerKey{NamespaceID: item.NamespaceID, ServerID: item.ServerID})
+	}
+	return keys, nil
+}
+
+func validServerHealthLevel(level string) bool {
+	switch level {
+	case "healthy", "degraded", "unhealthy":
+		return true
+	default:
+		return false
+	}
 }
 
 // AuthenticateAgentV2 供 legacy v1 数据面中间件兼容已确认 v2 身份。
@@ -1267,9 +1299,43 @@ func (h *V2ControlPlaneHandler) ListServers(w http.ResponseWriter, r *http.Reque
 		render.WriteError(w, r, err)
 		return
 	}
+	serverIDs := splitCSVQuery(q.Get("serverIds"))
+	var serverKeys []service.ServerKey
+	healthLevel := strings.TrimSpace(q.Get("healthLevel"))
+	if healthLevel != "" {
+		if !validServerHealthLevel(healthLevel) {
+			render.WriteError(w, r, apperr.ErrInvalidParam)
+			return
+		}
+		keys, err := h.healthServerKeys(namespaceID, healthLevel)
+		if err != nil {
+			render.WriteError(w, r, err)
+			return
+		}
+		if len(serverIDs) > 0 {
+			requested := make(map[string]struct{}, len(serverIDs))
+			for _, serverID := range serverIDs {
+				requested[serverID] = struct{}{}
+			}
+			filtered := make([]service.ServerKey, 0, len(keys))
+			for _, key := range keys {
+				if _, ok := requested[key.ServerID]; ok {
+					filtered = append(filtered, key)
+				}
+			}
+			keys = filtered
+		}
+		// 显式过滤命中空集时必须短路；空切片在服务层语义是“不加过滤”。
+		if len(keys) == 0 {
+			render.WriteJSON(w, http.StatusOK, map[string]any{"items": []any{}, "total": 0})
+			return
+		}
+		serverKeys = keys
+		serverIDs = nil
+	}
 	items, total, err := h.svc.ListServers(service.ListServersParams{
 		NamespaceID: namespaceID, Kind: q.Get("kind"), Assigned: assigned, ZoneAssigned: zoneAssigned,
-		ZoneID: zoneID, BCClusterID: bcClusterID, Keyword: q.Get("keyword"),
+		ZoneID: zoneID, BCClusterID: bcClusterID, Keyword: q.Get("keyword"), ServerIDs: serverIDs, ServerKeys: serverKeys,
 		LifecycleStatus: q.Get("lifecycleStatus"), Lifecycle: q.Get("lifecycle"),
 		Tags: parseServerTagQuery(q["tag"]),
 		Page: intQuery(q.Get("page")), PageSize: intQuery(q.Get("pageSize")),

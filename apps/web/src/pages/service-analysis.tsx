@@ -16,6 +16,7 @@ import {
 } from '../state/service-analysis-selection'
 import PageTitle from '../shell/page-title'
 import { fetchHealthList } from '../api/metrics'
+import { useObservationScopeQuery } from '../features/env/use-env-scope'
 import ComparePanel from './service-analysis/compare-panel'
 import DecisionsPanel from './service-analysis/decisions-panel'
 import ServerPicker from './service-analysis/server-picker'
@@ -23,6 +24,11 @@ import SeriesPanel from './service-analysis/series-panel'
 import SnapshotsPanel from './service-analysis/snapshots-panel'
 
 type MetricKey = 'cpu' | 'tps' | 'mem' | 'online'
+const METRIC_KEYS: readonly MetricKey[] = ['cpu', 'tps', 'mem', 'online']
+
+function parseMetricKey(value: string | null): MetricKey | null {
+  return METRIC_KEYS.includes(value as MetricKey) ? (value as MetricKey) : null
+}
 // 右侧区板块：指标时序 / 数据对比 / 调度决策 / 健康快照
 const PANEL_TABS = ['series', 'compare', 'decisions', 'snapshots'] as const
 type PanelTab = (typeof PANEL_TABS)[number]
@@ -38,45 +44,48 @@ export default function ServiceAnalysisPage() {
   // 从持久化恢复上次选中；toggle/clear 同步写回 localStorage
   const persistedIds = useServiceAnalysisSelected()
   const selected = useMemo(() => new Set(persistedIds), [persistedIds])
-  // 首次进入且没有任何持久化选中时，默认选中第一台在线服务器。
-  //
-  // 为什么要有这个默认：本页四大板块都依赖「选了服才有内容」，未选时整片都是
-  // 「请选择服务器」的提示——用户进来只看到空壳，还得自己去找选择器。
-  // 默认落一台最常用的（在线、可调度优先），让页面一进来就有真实数据，
-  // 又不至于把用户的上次选择覆盖掉（仅在持久化为空时生效）。
-  //
-  // ## 只在首次挂载兜底一次
-  //
-  // 若把「持久化为空就填充」写成持续生效的副作用，用户点「清空选择」后会立刻
-  // 被重新填上一台——清空这个动作等于失效。所以用 ref 记住「本次挂载是否已经
-  // 兜过底」，只做一次。
+  const urlMetric = parseMetricKey(searchParams.get('metric'))
+  const [metric, setMetric] = useState<MetricKey>(urlMetric ?? 'cpu')
+  useEffect(() => {
+    if (urlMetric !== null) {
+      setMetric(urlMetric)
+    }
+  }, [urlMetric])
+  // 深链可用 ?serverIds=a,b 预置左侧选服；深链存在时不做默认选服兜底，
+  // 避免两条初始化路径竞态互相覆盖。
+  const urlServerIds = searchParams.get('serverIds')
   const bootstrappedRef = useRef(false)
+  useEffect(() => {
+    if (urlServerIds === null) return
+    const ids = urlServerIds.split(',').map((id) => id.trim()).filter((id) => id !== '')
+    bootstrappedRef.current = true
+    setServiceAnalysisSelected(ids)
+  }, [urlServerIds])
+
+  // 首次进入且没有任何持久化选中时，默认选中第一台在线服务器；
+  // 只在本次挂载兜底一次，用户手动清空后不得立即回填。
+  const scopeQuery = useObservationScopeQuery()
   const bootstrapServers = useQuery({
-    queryKey: ['service-analysis', 'bootstrap-server'],
-    queryFn: () => fetchHealthList({ pageSize: 50 }),
-    // 已有持久化选中就不必再拉
-    enabled: persistedIds.length === 0 && !bootstrappedRef.current,
+    queryKey: ['service-analysis', 'bootstrap-server', scopeQuery],
+    queryFn: () => fetchHealthList({ ...scopeQuery, pageSize: 50 }),
+    enabled: persistedIds.length === 0 && urlServerIds === null && !bootstrappedRef.current,
     staleTime: 60_000,
   })
   useEffect(() => {
-    if (bootstrappedRef.current) return
+    if (bootstrappedRef.current || urlServerIds !== null) return
     if (persistedIds.length > 0) {
       bootstrappedRef.current = true
       return
     }
     const items = bootstrapServers.data?.items ?? []
     if (items.length === 0) return
-    // 优先在线且可调度的，次选任意一台：默认值要「大概率有意义」，但仍保证必定落一个
-    // items 已判非空，故 pick 必有一个值：三段回退最终落在 items[0]
     const pick =
       items.find((i) => i.schedulable) ??
       items.find((i) => i.level !== 'unhealthy') ??
       items[0]
     bootstrappedRef.current = true
     setServiceAnalysisSelected([pick.serverId])
-  }, [persistedIds, bootstrapServers.data])
-
-  const [metric, setMetric] = useState<MetricKey>('cpu')
+  }, [persistedIds, bootstrapServers.data, urlServerIds])
   const [step, setStep] = useState(60)
   // 精确时间点（KPI 趋势点下钻）：有值时以该时刻为中心开窗，见 SeriesPanel.anchorMs
   const initialAnchorMs = (() => {

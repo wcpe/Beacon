@@ -15,14 +15,20 @@ import type {
   SchedDecisionSummary,
 } from '@beacon/contracts'
 
-import { buildQuery, request, type ColdListResult } from './http'
+import { buildQuery, fetchAllPagedItems, request, type ColdListResult } from './http'
+
+export interface ObservationScopeQuery {
+  envId?: number
+  namespaceId?: number
+}
 
 /** 集群聚合概览（dashboard 健康 / 调度总览） */
-export function fetchMetricsSummary(): Promise<MetricsSummary> {
-  return request('GET', '/admin/v2/metrics/summary')
+export function fetchMetricsSummary(scope: ObservationScopeQuery = {}): Promise<MetricsSummary> {
+  return request('GET', `/admin/v2/metrics/summary${buildQuery({ ...scope })}`)
 }
 
 export interface HealthListQuery {
+  envId?: number
   namespaceId?: number
   zone?: string
   level?: string
@@ -37,9 +43,17 @@ export function fetchHealthList(query: HealthListQuery = {}): Promise<Paged<Heal
   return request('GET', `/admin/v2/health${buildQuery({ ...query })}`)
 }
 
+/** 拉齐当前筛选下的全部健康行；仅用于小规模聚合统计，调用方不得再拿首页样本冒充全量。 */
+export function fetchAllHealthList(query: HealthListQuery = {}): Promise<HealthItem[]> {
+  return fetchAllPagedItems(200, (page, pageSize) => fetchHealthList({ ...query, page, pageSize }))
+}
+
 export interface MetricsSeriesQuery {
   // 逗号分隔的 serverId（必填，禁止全量扫描）
   serverId: string
+  // 观测范围（FR-213）：服务端先校验 serverId 是否落在范围内；跨 namespace 同名隔离仍受裸 serverId 契约限制
+  envId?: number
+  namespaceId?: number
   // 聚合步长（秒）
   step?: number
   // 时间窗（RFC3339），缺省服务端按最近 1h；冷查询强制必填且跨度 ≤ 冷查询上限
@@ -54,14 +68,36 @@ export function fetchMetricsSeries(query: MetricsSeriesQuery): Promise<MetricsSe
   return request('GET', `/admin/v2/metrics/series${buildQuery({ ...query })}`)
 }
 
-/** 单服健康详情（因子分解 + 权重版本） */
-export function fetchHealthDetail(serverId: string): Promise<HealthDetail> {
-  return request('GET', `/admin/v2/health/${serverId}`)
+/** 大批量服务器分片拉时序，避免把上千个 serverId 拼进单个 URL 超过代理 / 服务限制。 */
+export async function fetchMetricsSeriesForServers(
+  serverIds: readonly string[],
+  query: Omit<MetricsSeriesQuery, 'serverId'>,
+): Promise<MetricsSeriesResponse> {
+  if (serverIds.length === 0) {
+    return { stepSec: query.step ?? 60, series: [] }
+  }
+  const chunkSize = 50
+  const chunks: string[][] = []
+  for (let index = 0; index < serverIds.length; index += chunkSize) {
+    chunks.push(serverIds.slice(index, index + chunkSize))
+  }
+  const responses = await Promise.all(
+    chunks.map((chunk) => fetchMetricsSeries({ ...query, serverId: chunk.join(',') })),
+  )
+  return {
+    stepSec: responses[0].stepSec,
+    series: responses.flatMap((response) => response.series),
+  }
+}
+
+/** 单服健康详情（因子分解 + 权重版本）；跨 namespace 同名 serverId 时必须携带观测范围。 */
+export function fetchHealthDetail(serverId: string, scope: ObservationScopeQuery = {}): Promise<HealthDetail> {
+  return request('GET', `/admin/v2/health/${encodeURIComponent(serverId)}${buildQuery({ ...scope })}`)
 }
 
 /** 调度决策概览（成功率 / 失败原因 Top / 降级占比） */
-export function fetchSchedSummary(window: string): Promise<SchedDecisionSummary> {
-  return request('GET', `/admin/v2/sched-decisions/summary${buildQuery({ window })}`)
+export function fetchSchedSummary(window: string, scope: ObservationScopeQuery = {}): Promise<SchedDecisionSummary> {
+  return request('GET', `/admin/v2/sched-decisions/summary${buildQuery({ window, ...scope })}`)
 }
 
 export interface SchedDecisionsQuery {
@@ -69,6 +105,7 @@ export interface SchedDecisionsQuery {
   from: number
   to: number
   namespaceId?: number
+  envId?: number
   zone?: string
   // 匹配发起方或选中目标 serverId
   serverId?: string
@@ -87,17 +124,17 @@ export interface SchedDecisionsQuery {
  * includeArchived=true 时走冷查询 keyset 游标并表，两种形状归一为 ColdListResult。
  */
 export async function fetchSchedDecisions(query: SchedDecisionsQuery): Promise<ColdListResult<SchedDecisionItem>> {
-  const { from, to, namespaceId, zone, serverId, result, page, pageSize, includeArchived, cursor } = query
+  const { from, to, namespaceId, envId, zone, serverId, result, page, pageSize, includeArchived, cursor } = query
   if (includeArchived === true) {
     const cold = await request<CursorPage<SchedDecisionItem>>(
       'GET',
-      `/admin/v2/sched-decisions${buildQuery({ from, to, namespaceId, zone, serverId, result, pageSize, cursor, includeArchived: true })}`,
+      `/admin/v2/sched-decisions${buildQuery({ from, to, namespaceId, envId, zone, serverId, result, pageSize, cursor, includeArchived: true })}`,
     )
     return { items: cold.items, total: null, nextCursor: cold.nextCursor }
   }
   const hot = await request<Paged<SchedDecisionItem>>(
     'GET',
-    `/admin/v2/sched-decisions${buildQuery({ from, to, namespaceId, zone, serverId, result, page, pageSize })}`,
+    `/admin/v2/sched-decisions${buildQuery({ from, to, namespaceId, envId, zone, serverId, result, page, pageSize })}`,
   )
   return { items: hot.items, total: hot.total, nextCursor: null }
 }

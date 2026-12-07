@@ -35,6 +35,9 @@ export interface ConnStatsQuery {
   bucket?: '1m' | '5m'
   // 限定代理服务器
   serverId?: string
+  // 观测范围（FR-213）：与后端统一 scope 解析对齐
+  envId?: number
+  namespaceId?: number
 }
 
 /** 连接 / 玩家流时间桶聚合（dashboard 玩家流卡片） */

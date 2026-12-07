@@ -44,6 +44,7 @@ import {
   Button,
   buttonVariants,
   Card,
+  CardActionLink,
   CardContent,
   CardDescription,
   CardFooter,
@@ -73,7 +74,6 @@ import {
   type HealthSegment,
   IconStat,
   Input,
-  CardActionLink,
   JumpValue,
   KpiCard,
   KpiTrendCard,
@@ -563,6 +563,7 @@ function FeedbackPreview() {
 function DashboardPreview() {
   return (
     <ComponentShell>
+      <MemoryRouter>
       {/* B 版 KPI 卡：图标角标 + 26px 大数值 + 趋势 + 底部可视化槽 */}
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <KpiCard
@@ -629,7 +630,6 @@ function DashboardPreview() {
       {/* 卡片下钻入口：胶囊按钮，静止态就有边界，hover 箭头位移。
           这些组件内部用 react-router 的 Link，必须处于 Router 上下文内，
           否则 useContext 拿到 null 会直接抛错——博物馆本身没有路由。 */}
-      <MemoryRouter>
       <div className="mt-4 flex flex-wrap items-center gap-3 rounded-md border p-4">
         <CardActionLink to="/servers">查看全部</CardActionLink>
         <CardActionLink to="/alert-events">告警事件</CardActionLink>
@@ -862,6 +862,8 @@ const items: MuseumItem[] = [
       'CardTitle',
       'CardDescription',
       'CardAction',
+      'CardActionLink',
+      'CardActionLinkProps',
       'Tabs',
       'TabsList',
       'TabsTrigger',
@@ -899,6 +901,10 @@ const items: MuseumItem[] = [
       'KpiCard',
       'KpiTone',
       'KpiTrend',
+      'KpiTrendCard',
+      'KpiTrendPoint',
+      'KpiTrendProps',
+      'KpiTrendSummaryRow',
       'MiniSparkline',
       'HealthLevel',
       'levelSolid',

@@ -16,6 +16,7 @@ beforeAll(() => {
 })
 afterEach(() => {
   server.resetHandlers()
+  setObservationScope({ kind: 'all' })
 })
 afterAll(() => {
   server.close()
@@ -198,6 +199,60 @@ describe('/alert-events 跨页一键操作', () => {
   })
 })
 
+describe('/alert-events 服务器精确下钻', () => {
+  it('?serverId= 下钻会服务端过滤、显示可移除条件，并把批量限制在同一服务器', async () => {
+    useScenario('normal')
+    const listUrls: string[] = []
+    const batchBodies: { filter?: { serverId?: string; namespace?: string } }[] = []
+    server.use(
+      http.get('*/admin/v1/alert-events', ({ request }) => {
+        listUrls.push(request.url)
+        return HttpResponse.json({
+          items: [
+            {
+              id: 1,
+              type: 'health-transition',
+              level: 'warning',
+              serverId: 'game-1',
+              namespace: 'prod',
+              message: 'game-1 在线 → 亚健康',
+              detail: '',
+              createdAt: new Date().toISOString(),
+              status: 'open',
+              handledBy: null,
+              handledAt: null,
+              handleNote: null,
+            },
+          ],
+          total: 1,
+        })
+      }),
+      http.post('*/admin/v1/alert-events/handle', async ({ request }) => {
+        batchBodies.push((await request.json()) as { filter?: { serverId?: string; namespace?: string } })
+        return HttpResponse.json({ affected: 0 })
+      }),
+    )
+    const user = userEvent.setup()
+    renderPage(<AlertEventsPage />, ['/alert-events?serverId=game-1&namespace=prod&status=open'])
+
+    await screen.findByText('告警总数')
+    await waitFor(() => {
+      expect(listUrls.some((url) => {
+        const params = new URL(url).searchParams
+        return params.get('serverId') === 'game-1' && params.get('namespace') === 'prod' && params.get('status') === 'open'
+      })).toBe(true)
+    })
+    expect(screen.getAllByText('game-1').length).toBeGreaterThan(1)
+
+    await user.click(screen.getByRole('button', { name: '一键已读' }))
+    await waitFor(() => {
+      expect(batchBodies.length).toBeGreaterThan(0)
+    })
+    expect(batchBodies[0]?.filter?.serverId).toBe('game-1')
+    expect(batchBodies[0]?.filter?.namespace).toBe('prod')
+  })
+})
+
 // FR-229 guard：按筛选批量必须携带页眉观测范围（envId），不得越出当前范围写。
 describe('/alert-events 批量按筛选的观测范围 guard', () => {
   it('选择环境后批量携带 envId（不越界）', async () => {
@@ -241,7 +296,7 @@ describe('/alert-events 批量按筛选的观测范围 guard', () => {
     expect(seen[0]).not.toContain('envId=')
   })
 
-  it('选择环境后列表请求按该 env 的 namespace 收窄（FR-178 回归：此前静默不收窄）', async () => {
+  it('选择环境后列表请求携带该 env 的观测范围（FR-213 回归：此前客户端合并分页失真）', async () => {
     useScenario('normal')
     const seen: string[] = []
     server.use(
@@ -254,10 +309,10 @@ describe('/alert-events 批量按筛选的观测范围 guard', () => {
     renderPage(<AlertEventsPage />)
     await screen.findByText('告警总数')
     await waitFor(() => {
-      expect(seen.some((u) => u.includes('namespace=prod'))).toBe(true)
+      expect(seen.some((u) => u.includes('envId=1'))).toBe(true)
     })
     // 不得出现无 scope 的全量请求被当作收窄后的结果
-    expect(seen.some((u) => !u.includes('namespace='))).toBe(false)
+    expect(seen.some((u) => !u.includes('envId='))).toBe(false)
     setObservationScope({ kind: 'all' })
   })
 

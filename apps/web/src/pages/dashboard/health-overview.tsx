@@ -11,13 +11,16 @@ import { CardGridSkeleton } from '@beacon/ui'
 
 import { fetchMetricsSummary } from '../../api/metrics'
 import PageSkeleton from '../../features/shared/page-skeleton'
+import PageAsyncSection from '../../features/shared/page-async-section'
+import { useObservationScopeQuery } from '../../features/env/use-env-scope'
 import KpiStrip from './kpi-strip'
 
 export default function HealthOverview() {
   const { t } = useTranslation()
+  const scopeQuery = useObservationScopeQuery()
   const query = useQuery({
-    queryKey: ['dashboard', 'metrics-summary'],
-    queryFn: fetchMetricsSummary,
+    queryKey: ['dashboard', 'metrics-summary', scopeQuery],
+    queryFn: () => fetchMetricsSummary(scopeQuery),
   })
   const data = query.data
 
@@ -35,6 +38,16 @@ export default function HealthOverview() {
 
   // 无任何服务器视为空态（接入引导）。data 在加载完成后才读取，此处置空防御。
   const isEmpty = (data?.byKind.proxy.total ?? 0) === 0 && (data?.byKind.backend.total ?? 0) === 0
+
+  if (query.isError) {
+    return (
+      <section className="grid gap-2">
+        <PageAsyncSection isLoading={false} isError error={query.error}>
+          <span />
+        </PageAsyncSection>
+      </section>
+    )
+  }
 
   return (
     <section className="grid gap-2">

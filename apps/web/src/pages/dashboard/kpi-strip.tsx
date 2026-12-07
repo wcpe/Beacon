@@ -13,8 +13,7 @@
 //
 // ## 网格布局
 //
-// 八张卡（7 个 KPI + 1 个健康分布环）刚好八格，因此用 8 列网格时每张各占 1 列
-// 即可完美填满，不需要任何 col-span。断点 1 / 2 / 4 / 8 列都能整除 8，不留空格。
+// 十二张卡按统一最小宽度自适应换行；卡片共用同一高度体系，避免不同卡高撑出空隙。
 //
 // 旧写法 `repeat(7,1fr)_1.4fr` 把分布环固定在 1.4fr：七张卡各约 159px、分布环
 // 223px，同一行出现两种宽度节奏，右端显空；且分布环自身 p-4 + 86px 环把整行
@@ -38,16 +37,15 @@ import {
 } from '@beacon/ui'
 import PageAsyncSection from '../../features/shared/page-async-section'
 
-import { fetchApprovals } from '../../api/approvals'
+import { fetchAllApprovals } from '../../api/approvals'
 import HealthPanel from './health-panel'
-import { fetchHealthList, fetchMetricsSeries, fetchMetricsSummary, fetchSchedSummary } from '../../api/metrics'
-import { fetchAlertEvents } from '../../api/observability'
+import { fetchAllHealthList, fetchMetricsSeriesForServers, fetchMetricsSummary, fetchSchedSummary } from '../../api/metrics'
+import { fetchAllAlertEvents } from '../../api/observability'
+import { useObservationScopeQuery } from '../../features/env/use-env-scope'
 
 // 趋势时间窗与步长：1 小时 / 5 分钟 → 12 个点，够看出形状又不至于挤成噪点
 const TREND_WINDOW_MS = 3_600_000
 const TREND_STEP_SEC = 300
-// 参与聚合的服务器上限：KPI 只需整体形状，抽样足够；上限避免 URL 过长
-const TREND_MAX_SERVERS = 12
 
 /** 多服时序按时间点聚合为单条曲线；缺采样的点跳过而不补 0（补 0 会画出假的跌落）。 */
 function aggregateTrend(
@@ -115,22 +113,23 @@ function MiniBar({ pct, level }: { pct: number; level: HealthLevel }) {
 
 export default function KpiStrip() {
   const { t } = useTranslation()
-  const query = useQuery({ queryKey: ['dashboard', 'metrics-summary'], queryFn: fetchMetricsSummary })
+  const scopeQuery = useObservationScopeQuery()
+  const query = useQuery({
+    queryKey: ['dashboard', 'metrics-summary', scopeQuery],
+    queryFn: () => fetchMetricsSummary(scopeQuery),
+  })
   // 待审批数：首页原本完全没有这一项，而它恰恰是「管理员打开首页要知道的第一件事」——
   // 有待办却看不到入口，只能靠侧栏小红点或主动进审批页才发现。
-  // pageSize=1 只取 total，不拉列表体。
   const approvals = useQuery({
     queryKey: ['dashboard', 'pending-approvals'],
-    // 拉一页（50 条）而不是只取 total：浮层要按风险等级拆分待办构成，
-    // 只有总数答不了「这 9 条里几条是高风险」。50 条足够覆盖运维日常积压，
-    // 超出时以 total 为准、拆分标注「至少」口径。
-    queryFn: () => fetchApprovals({ status: 'pending', pageSize: 50 }),
+    // 拉齐全部待审批：总数与浮层的风险构成必须同口径。
+    queryFn: () => fetchAllApprovals({ status: 'pending' }),
   })
   const data = query.data
-  const pendingApprovals = approvals.data?.total ?? 0
+  const pendingApprovals = approvals.data?.length ?? 0
   // 按风险等级拆分：用于待审批卡浮层的构成明细
   const approvalRisk = useMemo(() => {
-    const items = approvals.data?.items ?? []
+    const items = approvals.data ?? []
     return {
       critical: items.filter((i) => i.riskLevel === 'critical').length,
       warning: items.filter((i) => i.riskLevel === 'high').length,
@@ -140,59 +139,71 @@ export default function KpiStrip() {
 
   // 趋势取数：先取服务器名单（health 列表自带 level，不必二次请求），再拉这些服的时序。
   const healthList = useQuery({
-    queryKey: ['dashboard', 'kpi-server-ids'],
-    queryFn: () => fetchHealthList({ pageSize: TREND_MAX_SERVERS }),
+    queryKey: ['dashboard', 'kpi-health-all', scopeQuery],
+    queryFn: () => fetchAllHealthList(scopeQuery),
     staleTime: 60_000,
   })
+  const healthItems = useMemo(() => healthList.data ?? [], [healthList.data])
+  // metrics/series 目前只收裸 serverId（契约未带 namespaceId）；去重避免跨 namespace
+  // 同名服把同一组返回序列重复计入平均。同名隔离需要后续契约升级，不在首页前端伪造精度。
   const serverIds = useMemo(
-    () => (healthList.data?.items ?? []).slice(0, TREND_MAX_SERVERS).map((s) => s.serverId).filter(Boolean),
-    [healthList.data],
+    () => [...new Set(healthItems.map((s) => s.serverId).filter(Boolean))],
+    [healthItems],
   )
+  const backendServerIds = useMemo(
+    () => [...new Set(healthItems.filter((s) => s.kind === 'backend').map((s) => s.serverId).filter(Boolean))],
+    [healthItems],
+  )
+  const backendIds = useMemo(() => new Set(backendServerIds), [backendServerIds])
+  const serviceAnalysisHref = (metric: 'cpu' | 'tps' | 'mem', ids: string[], atMs?: number): string => {
+    const params = new URLSearchParams({ metric, serverIds: ids.join(',') })
+    if (atMs !== undefined) params.set('at', String(atMs))
+    return `/service-analysis?${params.toString()}`
+  }
 
   const trendQuery = useQuery({
-    queryKey: ['dashboard', 'kpi-trend', serverIds],
+    queryKey: ['dashboard', 'kpi-trend', serverIds, scopeQuery],
     queryFn: () => {
       const to = new Date()
       const from = new Date(to.getTime() - TREND_WINDOW_MS)
-      return fetchMetricsSeries({
-        serverId: serverIds.join(','),
+      return fetchMetricsSeriesForServers(serverIds, {
         step: TREND_STEP_SEC,
         from: from.toISOString(),
         to: to.toISOString(),
+        ...scopeQuery,
       })
     },
     enabled: serverIds.length > 0,
     staleTime: 60_000,
   })
 
-  // 三条曲线：TPS / CPU 取多服平均，在线人数取多服求和，内存取多服平均
+  // TPS 与在线玩家只聚合后端服：代理没有 TPS，代理侧连接数也不能与后端玩家数相加。
+  // CPU / 内存是机器资源指标，代理与后端都参与平均。
   const trend = useMemo(() => {
     const series = trendQuery.data?.series ?? []
+    const backendSeries = series.filter((entry) => backendIds.has(entry.serverId))
     return {
-      tps: aggregateTrend(series, (p) => p.tpsAvg, 'avg'),
+      tps: aggregateTrend(backendSeries, (p) => p.tpsAvg, 'avg'),
       cpu: aggregateTrend(series, (p) => p.cpuPctAvg, 'avg'),
-      online: aggregateTrend(series, (p) => p.onlineAvg, 'sum'),
+      online: aggregateTrend(backendSeries, (p) => p.onlineAvg, 'sum'),
       mem: aggregateTrend(series, (p) => p.memUsedMbAvg, 'avg'),
     }
-  }, [trendQuery.data])
+  }, [trendQuery.data, backendIds])
 
   // 调度摘要（近 1h）：成功率与决策总数。与 sched-overview 同 queryKey，React Query 去重。
   const sched = useQuery({
-    queryKey: ['dashboard', 'sched-summary', '1h'],
-    queryFn: () => fetchSchedSummary('1h'),
+    queryKey: ['dashboard', 'sched-summary', '1h', scopeQuery],
+    queryFn: () => fetchSchedSummary('1h', scopeQuery),
     staleTime: 60_000,
   })
 
-  // 未处理告警数：与告警概览同源口径（只在 open 状态里数）。
+  // 未处理告警：与告警概览共用同一查询，服务端状态过滤并拉齐全部命中。
   const alerts = useQuery({
-    queryKey: ['dashboard', 'alerts-count'],
-    queryFn: () => fetchAlertEvents({ page: 1, size: 200 }),
+    queryKey: ['dashboard', 'alerts', scopeQuery],
+    queryFn: () => fetchAllAlertEvents({ ...scopeQuery, status: 'open' }),
     staleTime: 60_000,
   })
-  const openAlerts = useMemo(
-    () => (alerts.data?.items ?? []).filter((a) => a.status === 'open'),
-    [alerts.data],
-  )
+  const openAlerts = useMemo(() => alerts.data ?? [], [alerts.data])
 
   // 平均内存的当前值：取内存趋势的最后一个点；无采样时回落 0
   const avgMemMb = useMemo(() => {
@@ -204,9 +215,23 @@ export default function KpiStrip() {
 
   return (
     <PageAsyncSection
-      isLoading={query.isLoading}
-      isError={query.isError}
-      error={query.error}
+      isLoading={
+        query.isLoading ||
+        approvals.isLoading ||
+        healthList.isLoading ||
+        trendQuery.isLoading ||
+        sched.isLoading ||
+        alerts.isLoading
+      }
+      isError={
+        query.isError ||
+        approvals.isError ||
+        healthList.isError ||
+        trendQuery.isError ||
+        sched.isError ||
+        alerts.isError
+      }
+      error={query.error ?? approvals.error ?? healthList.error ?? trendQuery.error ?? sched.error ?? alerts.error}
       skeleton={<CardGridSkeleton count={5} />}
     >
       {data && (
@@ -265,7 +290,7 @@ export default function KpiStrip() {
             />
           </KpiTrendCard>
 
-          {/* 2. 不健康实例 → /servers（该页暂无按等级筛选，故只跳列表） */}
+          {/* 2. 不健康实例 → /servers?level=unhealthy（服务端按健康视图在分页前过滤） */}
           <KpiTrendCard
             to="/servers?level=unhealthy"
             ariaLabel={t('dashboard.kpi.unhealthy')}
@@ -318,13 +343,14 @@ export default function KpiStrip() {
           <KpiTrendCard
             to="/servers"
             ariaLabel={t('dashboard.kpi.online')}
-            title={t('dashboard.kpi.trendOnlineTitle')}
-            points={trend.online}
-            rows={trendRows(t, trend.online, t('dashboard.kpi.units'))}
-            noDataText={noTrend}
+            title={t('dashboard.kpi.online')}
+            points={[]}
+            rows={[
+              { label: t('dashboard.kpi.proxy'), value: `${String(data.byKind.proxy.online)}/${String(data.byKind.proxy.total)}` },
+              { label: t('dashboard.kpi.backend'), value: `${String(data.byKind.backend.online)}/${String(data.byKind.backend.total)}` },
+            ]}
+            noDataText={t('dashboard.kpi.noServerOnlineSeries')}
             color="var(--ok)"
-            formatValue={(v) => v.toFixed(0)}
-            unit={t('dashboard.kpi.units')}
           >
             <KpiCard
               label={t('dashboard.kpi.online')}
@@ -354,7 +380,7 @@ export default function KpiStrip() {
 
           {/* 5. 平均 TPS → /service-analysis */}
           <KpiTrendCard
-            to="/service-analysis"
+            to={serviceAnalysisHref('tps', backendServerIds)}
             ariaLabel={t('dashboard.kpi.avgTps')}
             title={t('dashboard.kpi.trendTpsTitle')}
             points={trend.tps}
@@ -363,7 +389,7 @@ export default function KpiStrip() {
             color="var(--brand)"
             formatValue={(v) => v.toFixed(1)}
             unit="TPS"
-            pointHref={(p) => `/service-analysis?at=${String(p.tsMs)}`}
+            pointHref={(p) => serviceAnalysisHref('tps', backendServerIds, p.tsMs)}
           >
             <KpiCard
               label={t('dashboard.kpi.avgTps')}
@@ -382,7 +408,7 @@ export default function KpiStrip() {
 
           {/* 6. 平均 CPU → /service-analysis */}
           <KpiTrendCard
-            to="/service-analysis"
+            to={serviceAnalysisHref('cpu', serverIds)}
             ariaLabel={t('dashboard.kpi.avgCpu')}
             title={t('dashboard.kpi.trendCpuTitle')}
             points={trend.cpu}
@@ -391,7 +417,7 @@ export default function KpiStrip() {
             color="var(--warn)"
             formatValue={(v) => v.toFixed(1)}
             unit="%"
-            pointHref={(p) => `/service-analysis?at=${String(p.tsMs)}`}
+            pointHref={(p) => serviceAnalysisHref('cpu', serverIds, p.tsMs)}
           >
             <KpiCard
               label={t('dashboard.kpi.avgCpu')}
@@ -411,13 +437,14 @@ export default function KpiStrip() {
           <KpiTrendCard
             to="/servers"
             ariaLabel={t('dashboard.kpi.schedulable')}
-            title={t('dashboard.kpi.trendTpsTitle')}
-            points={trend.tps}
-            rows={trendRows(t, trend.tps, '')}
-            noDataText={noTrend}
+            title={t('dashboard.kpi.schedulable')}
+            points={[]}
+            rows={[
+              { label: t('dashboard.kpi.schedulable'), value: String(data.schedulable.yes) },
+              { label: t('dashboard.kpi.unschedulable'), value: String(data.schedulable.no) },
+            ]}
+            noDataText={t('dashboard.kpi.noSchedulableSeries')}
             color="var(--brand)"
-            formatValue={(v) => v.toFixed(1)}
-            unit="TPS"
           >
             <KpiCard
               label={t('dashboard.kpi.schedulable')}
@@ -441,7 +468,7 @@ export default function KpiStrip() {
 
           {/* 8. 待处理告警 → /alert-events */}
           <KpiTrendCard
-            to="/alert-events"
+            to="/alert-events?status=open"
             ariaLabel={t('dashboard.kpi.openAlerts')}
             title={t('dashboard.kpi.openAlertsTipTitle')}
             points={[]}
@@ -453,7 +480,7 @@ export default function KpiStrip() {
             noDataText={t('dashboard.kpi.openAlertsTipHint')}
             color="var(--warn)"
             hintText={t('dashboard.kpi.openAlertsTipClick')}
-            pointHref={() => '/alert-events'}
+            pointHref={() => '/alert-events?status=open'}
           >
             <KpiCard
               label={t('dashboard.kpi.openAlerts')}
@@ -515,7 +542,7 @@ export default function KpiStrip() {
 
           {/* 11. 平均内存 → /service-analysis */}
           <KpiTrendCard
-            to="/service-analysis"
+            to={serviceAnalysisHref('mem', serverIds)}
             ariaLabel={t('dashboard.kpi.avgMem')}
             title={t('dashboard.kpi.trendMemTitle')}
             points={trend.mem}
@@ -524,21 +551,21 @@ export default function KpiStrip() {
             color="var(--brand)"
             formatValue={(v) => v.toFixed(0)}
             unit="MB"
-            pointHref={(p) => `/service-analysis?at=${String(p.tsMs)}`}
+            pointHref={(p) => serviceAnalysisHref('mem', serverIds, p.tsMs)}
           >
             <KpiCard
               label={t('dashboard.kpi.avgMem')}
-              value={avgMemMb.toFixed(0)}
-              unit=" MB"
+              value={trend.mem.length === 0 ? '—' : avgMemMb.toFixed(0)}
+              unit={trend.mem.length === 0 ? undefined : ' MB'}
               icon={<MemoryStick className="size-4" />}
               tone="brand"
               meta={t('dashboard.kpi.avgMemHint')}
             />
           </KpiTrendCard>
 
-          {/* 12. 命名空间数 → /system/lifecycle */}
+          {/* 12. 纳管实例 → /servers */}
           <KpiTrendCard
-            to="/system/lifecycle"
+            to="/servers"
             ariaLabel={t('dashboard.kpi.namespaces')}
             title={t('dashboard.kpi.namespacesTipTitle')}
             points={[]}
@@ -548,7 +575,7 @@ export default function KpiStrip() {
             noDataText={t('dashboard.kpi.namespacesTipHint')}
             color="var(--brand)"
             hintText={t('dashboard.kpi.namespacesTipClick')}
-            pointHref={() => '/system/lifecycle'}
+            pointHref={() => '/servers'}
           >
             <KpiCard
               label={t('dashboard.kpi.namespaces')}

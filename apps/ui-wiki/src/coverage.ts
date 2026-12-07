@@ -57,6 +57,8 @@ export const UI_WIKI_COVERED_EXPORTS = [
   'buttonVariants',
   'Card',
   'CardAction',
+  'CardActionLink',
+  'CardActionLinkProps',
   'CardContent',
   'CardDescription',
   'CardFooter',

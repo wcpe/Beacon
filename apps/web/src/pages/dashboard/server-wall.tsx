@@ -27,9 +27,9 @@ import {
 import PageAsyncSection from '../../features/shared/page-async-section'
 import type { HealthItem } from '@beacon/contracts'
 
-import { fetchHealthList } from '../../api/metrics'
+import { fetchAllHealthList } from '../../api/metrics'
 import DistBars from './dist-bars'
-import { fetchPagedItemsByEnvScope, useEnvNamespaceScope, useEnvScopePending } from '../../features/env/use-env-scope'
+import { useObservationScopeQuery } from '../../features/env/use-env-scope'
 
 // 展示上限：状态墙只列前若干台，全量在 /servers。
 // 多命名空间分别受限请求后合并，保证不依赖客户端后过滤。
@@ -50,33 +50,21 @@ const LEVEL_META: Record<
 
 export default function ServerWall() {
   const { t } = useTranslation()
-  // FR-178：状态墙跟随顶栏 env
-  const envScope = useEnvNamespaceScope()
-  // 观测范围仍在解析（env 选项未就绪）时显示骨架，不把「范围待解析」误报成空态。
-  const envPending = useEnvScopePending()
+  // 状态墙只展示前若干台，但表头计数与等级分布必须覆盖当前观测范围全量。
+  // 与 KPI 趋势/健康面板共用同一查询缓存，避免三处各自拉一遍。
+  const scopeQuery = useObservationScopeQuery()
   const query = useQuery({
-    queryKey: ['dashboard', 'health-list', envScope],
-    queryFn: () =>
-      fetchPagedItemsByEnvScope(
-        envScope,
-        (namespaceId, pageRequest) => fetchHealthList({ namespaceId, pageSize: pageRequest?.pageSize ?? WALL_LIMIT }),
-        {
-          page: 1,
-          pageSize: WALL_LIMIT,
-          compare: (left, right) =>
-            left.namespaceId - right.namespaceId || left.serverId.localeCompare(right.serverId),
-        },
-      ),
-    // 观测范围未就绪时不发请求，交回 react-query 原生 pending 态（骨架由此承接）
-    enabled: !envPending,
+    queryKey: ['dashboard', 'kpi-health-all', scopeQuery],
+    queryFn: () => fetchAllHealthList(scopeQuery),
   })
-  const items = useMemo(() => (query.data?.items ?? []).slice(0, WALL_LIMIT), [query.data])
+  const allItems = useMemo(() => query.data ?? [], [query.data])
+  const items = useMemo(() => allItems.slice(0, WALL_LIMIT), [allItems])
   // 可调度台数用于表头提示。
   //
   // 用 schedulable 而不是 online：HealthItem 契约里没有 online 字段
   // （只有 serverId/kind/zoneName/score/level/schedulable/reasons/sampledAtMs），
   // 而「几台可调度」正是这张墙要回答的问题，也与状态列的分级口径一致。
-  const schedulableCount = useMemo(() => items.filter((i) => i.schedulable).length, [items])
+  const schedulableCount = useMemo(() => allItems.filter((i) => i.schedulable).length, [allItems])
   // 按健康等级聚合：整体几台健康/降级/危急，逐行数字看不出来
   const levelDist = useMemo(() => {
     // 按**业务等级**遍历（healthy/degraded/unhealthy），不是视觉色阶：
@@ -86,9 +74,9 @@ export default function ServerWall() {
     return order.map((lv) => ({
       level: LEVEL_META[lv].level,
       labelKey: LEVEL_META[lv].labelKey,
-      count: items.filter((i) => i.level === lv).length,
+      count: allItems.filter((i) => i.level === lv).length,
     }))
-  }, [items])
+  }, [allItems])
 
   // 列表主体
   const body = (
@@ -124,7 +112,7 @@ export default function ServerWall() {
                       把「共几台 / 在线几台」放进最后一列的位置感更自然，
                       也让「服务器」这个最宽的列不再空荡。 */}
                   <span className="text-[11px] font-normal text-ink-4">
-                    {t('dashboard.wall.headCount', { total: items.length })}
+                    {t('dashboard.wall.headCount', { total: allItems.length })}
                   </span>
                 </span>
               </TableHead>
@@ -133,7 +121,7 @@ export default function ServerWall() {
                 <span className="flex items-baseline gap-2">
                   {t('dashboard.wall.status')}
                   <span className="text-[11px] font-normal text-ink-4">
-                    {t('dashboard.wall.headSchedulable', { schedulable: schedulableCount, total: items.length })}
+                    {t('dashboard.wall.headSchedulable', { schedulable: schedulableCount, total: allItems.length })}
                   </span>
                 </span>
               </TableHead>
@@ -166,7 +154,7 @@ export default function ServerWall() {
               const meta = LEVEL_META[item.level]
               const isProxy = item.kind === 'proxy'
               return (
-                <TableRow key={item.serverId}>
+                <TableRow key={`${String(item.namespaceId)}:${item.serverId}`}>
                   <TableCell>
                     {/* 服务器名即下钻入口：整行套 Link 会破坏表格语义（tr 内嵌 a 不可访问），
                         故把链接放在最左的名称上，键盘与右键新标签页都能正常工作。

@@ -10,7 +10,7 @@
 
 - **告警已落库**：`alert_event` 表（FR-89 / **ADR-0041**，`apps/server/internal/model/alert_event.go`），ADR-0041 已取代 ADR-0019「告警不落库」那一条。
 - **已有处理工作流**：`status`(`open`/`acknowledged`/`resolved`) + `handled_by` / `handled_at` / `handle_note`（FR-157 / **ADR-0064**）。
-- **已有端点**：`GET /admin/v1/alert-events`（筛选 `type` / `level` / `from` / `to` / `page` / `size`）、`POST /admin/v1/alert-events/{id}/handle`（`status=acknowledged|resolved` 或 `action=acknowledge|resolve` + `note`）。
+- **已有端点**：`GET /admin/v1/alert-events`（筛选 `type` / `level` / `status` / `serverId` / `from` / `to` / `page` / `size`）、`POST /admin/v1/alert-events/{id}/handle`（`status=acknowledged|resolved` 或 `action=acknowledge|resolve` + `note`）。
 - **已有前端**：`apps/web/src/pages/alert-events.tsx` 已实现级别 / 类型 / 状态筛选、勾选 `open` 行、批量标记已读 + 批量标记处理、详情面板处置。
 
 因此本 FR **不新造状态机、不新落库**，只补三处缺口。
@@ -27,7 +27,7 @@
 ## 3. 设计（怎么做）
 
 - **复用既有模型 / 端点**，仅**新增批量端点**（现状无批量）：
-  - `POST /admin/v1/alert-events/handle`，body：`{ filter: {type?, level?, status?, from?, to?}, status: acknowledged|resolved, note? }`（或对既有端点加 `?all=true` + 筛选参数，**待实现时定**）。
+  - `POST /admin/v1/alert-events/handle`，body：`{ filter: {type?, level?, status?, serverId?, from?, to?}, status: acknowledged|resolved, note? }`（或对既有端点加 `?all=true` + 筛选参数，**待实现时定**）。
   - 返回 `{ affected: <命中条数> }`。
 - **服务层**：`AlertEventService.HandleBatch(filter, status, note, operator)`——一条 `UPDATE ... WHERE <filter> AND status='open'` 语义，写 `handled_by/handled_at/handle_note`。
 - **guard**：复用 FR-213 观测范围契约（筛选结果不越出当前观测范围）。

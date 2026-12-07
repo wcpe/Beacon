@@ -10,13 +10,15 @@ import { CardActionLink, CardGridSkeleton, SectionHeader } from '@beacon/ui'
 import PageAsyncSection from '../../features/shared/page-async-section'
 
 import { fetchSchedSummary } from '../../api/metrics'
+import { useObservationScopeQuery } from '../../features/env/use-env-scope'
 import DistBars from './dist-bars'
 
 export default function SchedOverview() {
   const { t } = useTranslation()
+  const scopeQuery = useObservationScopeQuery()
   const query = useQuery({
-    queryKey: ['dashboard', 'sched-summary'],
-    queryFn: () => fetchSchedSummary('1h'),
+    queryKey: ['dashboard', 'sched-summary', '1h', scopeQuery],
+    queryFn: () => fetchSchedSummary('1h', scopeQuery),
   })
   const data = query.data
 
@@ -30,7 +32,7 @@ export default function SchedOverview() {
     <CardActionLink to="/service-analysis">{t('dashboard.sched.viewAnalysis')}</CardActionLink>
   )
   const alertsLink = (
-    <CardActionLink to="/alert-events">{t('dashboard.sched.viewAlerts')}</CardActionLink>
+    <CardActionLink to="/alert-events?status=open">{t('dashboard.sched.viewAlerts')}</CardActionLink>
   )
 
   // 标题行：复用 @beacon/ui SectionHeader，时间窗进 count 槽、两个下钻链接进 actions 槽

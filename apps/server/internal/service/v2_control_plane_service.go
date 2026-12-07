@@ -806,6 +806,12 @@ func (s *V2ControlPlaneService) ListAgentIdentityReadViews(p ListAgentIdentities
 	return views, total, nil
 }
 
+// ServerKey 用 namespaceId + serverId 复合键精确定位服务器；serverId 仅 namespace 内唯一。
+type ServerKey struct {
+	NamespaceID uint
+	ServerID    string
+}
+
 type ListServersParams struct {
 	NamespaceID uint
 	Kind        string
@@ -813,9 +819,15 @@ type ListServersParams struct {
 	// ZoneAssigned 专筛是否归属小区；交付向导需要 zone 成员，不能用“任一归属”代替。
 	ZoneAssigned *bool
 	// ZoneID / BCClusterID 是树成员抽屉与 spec 已承诺的精确归属筛选。
-	ZoneID          uint
-	BCClusterID     uint
-	Keyword         string
+	ZoneID      uint
+	BCClusterID uint
+	Keyword     string
+	// ServerIDs 按业务 serverId 精确限定集合；serverId 仅 namespace 内唯一，
+	// 跨 namespace 精确筛选应改用 ServerKeys，避免同名串命中。
+	ServerIDs []string
+	// ServerKeys 按 namespaceId + serverId 精确限定集合；跨 namespace 的健康筛选必须使用它，
+	// 避免同 serverId 在不同 namespace 间串命中。
+	ServerKeys      []ServerKey
 	LifecycleStatus string
 	Lifecycle       string
 	// Tags 按 server 标签交集筛选（FR-227，键值全等命中）；空表示不过滤。
@@ -912,6 +924,18 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 	}
 	if p.BCClusterID != 0 {
 		q = q.Where("bc_cluster_id = ?", p.BCClusterID)
+	}
+	if len(p.ServerIDs) > 0 {
+		q = q.Where("server_id IN ?", p.ServerIDs)
+	}
+	if len(p.ServerKeys) > 0 {
+		conds := make([]string, 0, len(p.ServerKeys))
+		args := make([]any, 0, len(p.ServerKeys)*2)
+		for _, key := range p.ServerKeys {
+			conds = append(conds, "(namespace_id = ? AND server_id = ?)")
+			args = append(args, key.NamespaceID, key.ServerID)
+		}
+		q = q.Where("("+strings.Join(conds, " OR ")+")", args...)
 	}
 	if p.Keyword != "" {
 		type keywordNeedle struct {

@@ -100,6 +100,7 @@ func (h *AlertEventHandler) List(w http.ResponseWriter, r *http.Request) {
 		Level:          q.Get("level"),
 		Status:         q.Get("status"),
 		Namespace:      q.Get("namespace"),
+		ServerID:       q.Get("serverId"),
 		NamespaceCodes: scope.NamespaceCodes, Scoped: !scope.All,
 		From: parseRFC3339(q.Get("from")),
 		To:   parseRFC3339(q.Get("to")),
@@ -171,10 +172,12 @@ type handleAlertBatchRequest struct {
 	Action string `json:"action"`
 	Note   string `json:"note"`
 	Filter struct {
-		Type  string `json:"type"`
-		Level string `json:"level"`
-		From  string `json:"from"`
-		To    string `json:"to"`
+		Type      string `json:"type"`
+		Level     string `json:"level"`
+		Namespace string `json:"namespace"`
+		ServerID  string `json:"serverId"`
+		From      string `json:"from"`
+		To        string `json:"to"`
 	} `json:"filter"`
 }
 
@@ -198,6 +201,8 @@ func (h *AlertEventHandler) HandleBatch(w http.ResponseWriter, r *http.Request) 
 	affected, err := h.svc.HandleBatch(repository.AlertEventFilter{
 		Type:           req.Filter.Type,
 		Level:          req.Filter.Level,
+		Namespace:      req.Filter.Namespace,
+		ServerID:       req.Filter.ServerID,
 		NamespaceCodes: scope.NamespaceCodes, Scoped: !scope.All,
 		From: parseRFC3339(req.Filter.From),
 		To:   parseRFC3339(req.Filter.To),

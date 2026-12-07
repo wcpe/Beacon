@@ -25,7 +25,8 @@ import { HoverCard } from 'radix-ui'
 
 import { cn, levelSolid } from '@beacon/ui'
 
-import { fetchHealthList } from '../../api/metrics'
+import { fetchAllHealthList } from '../../api/metrics'
+import { useObservationScopeQuery } from '../../features/env/use-env-scope'
 import type { HealthItem } from '@beacon/contracts'
 
 /**
@@ -162,7 +163,7 @@ function ServerRow({ item, worst }: { item: HealthItem; worst: number }) {
 
   const row = (
     <Link
-      to={`/servers?keyword=${encodeURIComponent(item.serverId)}`}
+      to={`/servers?health=${encodeURIComponent(item.serverId)}&healthNamespaceId=${String(item.namespaceId)}`}
       className="group flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-surface-2"
       aria-label={`${item.serverId} ${String(item.score)}`}
     >
@@ -252,16 +253,17 @@ export default function HealthPanel({
   const { t } = useTranslation()
   const total = healthy + degraded + unhealthy
 
-  // 拉一批健康数据后在前端按分数升序取最差的若干台。
-  // 服务端目前不支持按 score 排序，且集群规模有限（一页足够），故不做分页拼接。
+  // 拉齐当前观测范围的全部健康数据后按分数升序取最差若干台；
+  // 与 KPI 趋势共用同一查询缓存，不额外放大请求量。
+  const scopeQuery = useObservationScopeQuery()
   const query = useQuery({
-    queryKey: ['dashboard', 'health-panel'],
-    queryFn: () => fetchHealthList({ pageSize: 50 }),
+    queryKey: ['dashboard', 'kpi-health-all', scopeQuery],
+    queryFn: () => fetchAllHealthList(scopeQuery),
     staleTime: 30_000,
   })
 
   const worst = useMemo(() => {
-    const items = query.data?.items ?? []
+    const items = query.data ?? []
     return [...items].sort((a, b) => a.score - b.score).slice(0, MAX_ROWS)
   }, [query.data])
 
@@ -303,6 +305,8 @@ export default function HealthPanel({
         </div>
         {query.isPending ? (
           <p className="px-1.5 py-2 text-[11px] text-ink-4">{t('dashboard.healthPanel.loading')}</p>
+        ) : query.isError ? (
+          <p className="px-1.5 py-2 text-[11px] text-crit">{t('dashboard.healthPanel.loadFailed')}</p>
         ) : worst.length === 0 ? (
           <p className="px-1.5 py-2 text-[11px] text-ink-4">{t('dashboard.healthPanel.empty')}</p>
         ) : (
@@ -312,7 +316,7 @@ export default function HealthPanel({
             style={{ maxHeight: `${String(VISIBLE_ROWS * 26)}px` }}
           >
             {worst.map((item) => (
-              <ServerRow key={item.serverId} item={item} worst={worstScore} />
+              <ServerRow key={`${String(item.namespaceId)}:${item.serverId}`} item={item} worst={worstScore} />
             ))}
           </div>
         )}

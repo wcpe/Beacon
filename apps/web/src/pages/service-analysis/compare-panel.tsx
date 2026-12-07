@@ -13,7 +13,7 @@ import type { HealthDetail, HealthItem, HealthLevel, ServerItem } from '@beacon/
 
 import { fetchServers } from '../../api/cluster'
 import { fetchHealthDetail, fetchHealthList } from '../../api/metrics'
-import { fetchPagedItemsByEnvScope, useEnvNamespaceScope, useEnvScopePending } from '../../features/env/use-env-scope'
+import { fetchPagedItemsByEnvScope, useEnvNamespaceScope, useEnvScopePending, useObservationScopeQuery } from '../../features/env/use-env-scope'
 
 interface ComparePanelProps {
   // 已选 serverId（顺序稳定）
@@ -39,6 +39,7 @@ interface CompareRow {
 export default function ComparePanel({ serverIds }: ComparePanelProps) {
   const { t } = useTranslation()
   const envScope = useEnvNamespaceScope()
+  const scopeQuery = useObservationScopeQuery()
   // 观测范围仍在解析（env 选项未就绪）时显示骨架，不把「范围待解析」误报成空态。
   const envPending = useEnvScopePending()
 
@@ -70,8 +71,8 @@ export default function ComparePanel({ serverIds }: ComparePanelProps) {
   // 逐台拉健康因子分解；不能用首批服务器页判断选中项是否存在，否则第 201 台会被静默跳过。
   const detailQueries = useQueries({
     queries: serverIds.map((serverId) => ({
-      queryKey: ['service-analysis', 'health-detail', envScope, serverId],
-      queryFn: () => fetchHealthDetail(serverId),
+      queryKey: ['service-analysis', 'health-detail', scopeQuery, serverId],
+      queryFn: () => fetchHealthDetail(serverId, scopeQuery),
       // 观测范围未就绪时不发请求，交回 react-query 原生 pending 态
       enabled: !envPending,
     })),

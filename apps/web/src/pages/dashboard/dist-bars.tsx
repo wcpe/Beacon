@@ -50,11 +50,19 @@ export default function DistBars({ items, valueWidth = 'w-7', emptyText, classNa
       {items.map((item, i) => (
         <div
           key={item.key}
-          className="relative flex items-center gap-2 rounded-md px-1 py-0.5"
+          className="relative flex items-center gap-2 rounded-md px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+          tabIndex={0}
+          aria-label={`${item.hint ?? `${item.label}：${String(item.count)}`}${total > 0 ? `，占 ${String(Math.round((item.count / total) * 100))}%` : ''}`}
           onMouseEnter={() => {
             setHover(i)
           }}
           onMouseLeave={() => {
+            setHover(null)
+          }}
+          onFocus={() => {
+            setHover(i)
+          }}
+          onBlur={() => {
             setHover(null)
           }}
         >

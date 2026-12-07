@@ -23,9 +23,10 @@ import {
 import PageAsyncSection from '../../features/shared/page-async-section'
 import type { MetricsSeriesPoint } from '@beacon/contracts'
 
-import { fetchMetricsSeries } from '../../api/metrics'
+import { fetchMetricsSeriesForServers } from '../../api/metrics'
 import FilterSelect from '../../features/observability/filter-select'
 import WindowSelect, { WINDOW_MS, type WindowKey } from '../../features/observability/window-select'
+import { useObservationScopeQuery } from '../../features/env/use-env-scope'
 
 // 可选指标 → MetricsSeriesPoint 字段与展示
 const METRICS = ['cpu', 'tps', 'mem', 'online'] as const
@@ -82,20 +83,21 @@ export default function SeriesPanel({
   // 冷查询（含归档）开关：开启后跨热 / 冷并表聚合（FR-152，无分页、响应形状不变）
   const [cold, setCold] = useState(false)
 
+  const scopeQuery = useObservationScopeQuery()
   const query = useQuery({
-    queryKey: ['service-analysis', 'series', joined, step, windowKey, cold, anchorMs],
+    queryKey: ['service-analysis', 'series', joined, step, windowKey, cold, anchorMs, scopeQuery],
     queryFn: () => {
       // 有 anchorMs（深链带 ?at=）时以该时刻为中心开窗，前后各半个窗口；
       // 否则按预设窗口自「现在」往前推。前者是「看历史某一刻」，
       // 用相对窗口会落到完全不相干的区间——首页趋势点下钻就属于前者。
       const span = WINDOW_MS[windowKey]
       const to = anchorMs ?? Date.now()
-      return fetchMetricsSeries({
-        serverId: joined,
+      return fetchMetricsSeriesForServers(serverIds, {
         step,
         from: new Date(anchorMs === undefined ? to - span : to - span / 2).toISOString(),
         to: new Date(anchorMs === undefined ? to : to + span / 2).toISOString(),
         includeArchived: cold ? true : undefined,
+        ...scopeQuery,
       })
     },
     enabled: serverIds.length > 0,

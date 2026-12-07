@@ -91,8 +91,8 @@ type ListHealthParams struct {
 	PageSize     int
 }
 
-// ListHealth 内存实时列出健康视图（筛选 + 稳定排序 + 分页），返回当页与总数。
-func (s *HealthQueryService) ListHealth(p ListHealthParams) ([]HealthItemView, int, error) {
+// filterHealth 内存实时列出全部命中视图（筛选 + 稳定排序，不分页）。
+func (s *HealthQueryService) filterHealth(p ListHealthParams) []HealthItemView {
 	views := s.views.List()
 	sort.Slice(views, func(i, j int) bool {
 		if views[i].NamespaceID != views[j].NamespaceID {
@@ -107,6 +107,17 @@ func (s *HealthQueryService) ListHealth(p ListHealthParams) ([]HealthItemView, i
 		}
 		filtered = append(filtered, healthItemOf(&views[i]))
 	}
+	return filtered
+}
+
+// ListHealthAll 内存实时列出全部命中视图；仅供进程内复合查询在分页前下推，不暴露给 HTTP 分页接口。
+func (s *HealthQueryService) ListHealthAll(p ListHealthParams) []HealthItemView {
+	return s.filterHealth(p)
+}
+
+// ListHealth 内存实时列出健康视图（筛选 + 稳定排序 + 分页），返回当页与总数。
+func (s *HealthQueryService) ListHealth(p ListHealthParams) ([]HealthItemView, int, error) {
+	filtered := s.filterHealth(p)
 	total := len(filtered)
 	start := pageOffset(p.Page, p.PageSize)
 	if start >= total {
@@ -154,13 +165,19 @@ func namespaceInScope(namespaceID uint, ids []uint) bool {
 // HealthDetail 取单服健康详情（含因子分解与权重版本）。serverId 跨 namespace 重名时取 namespaceId 最小者；
 // 无视图（不在册）回 404。
 func (s *HealthQueryService) HealthDetail(serverID string) (*HealthDetailView, error) {
+	return s.HealthDetailInScope(serverID, ObservationScope{All: true})
+}
+
+// HealthDetailInScope 读取范围内的单服健康详情；serverId 仅 namespace 内唯一，
+// 必须先按范围候选再选确定性命中，不能让范围外同名服遮蔽范围内详情。
+func (s *HealthQueryService) HealthDetailInScope(serverID string, scope ObservationScope) (*HealthDetailView, error) {
 	if serverID == "" {
 		return nil, apperr.ErrInvalidParam
 	}
 	var hit *healthview.View
 	views := s.views.List()
 	for i := range views {
-		if views[i].ServerID != serverID {
+		if views[i].ServerID != serverID || !scope.Contains(views[i].NamespaceID) {
 			continue
 		}
 		if hit == nil || views[i].NamespaceID < hit.NamespaceID {
@@ -175,18 +192,6 @@ func (s *HealthQueryService) HealthDetail(serverID string) (*HealthDetailView, e
 		Factors:        factorViewsOf(hit.Factors),
 		WeightsRev:     hit.WeightsRev,
 	}, nil
-}
-
-// HealthDetailInScope 读取范围内的单服健康详情；域外视图按未命中处理。
-func (s *HealthQueryService) HealthDetailInScope(serverID string, scope ObservationScope) (*HealthDetailView, error) {
-	detail, err := s.HealthDetail(serverID)
-	if err != nil || !scope.Contains(detail.NamespaceID) {
-		if err != nil {
-			return nil, err
-		}
-		return nil, apperr.ErrInstanceNotFound
-	}
-	return detail, nil
 }
 
 // HealthSnapshotPointView 是快照回放点（json 形状对齐 contracts HealthSnapshotPoint）。

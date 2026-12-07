@@ -92,24 +92,35 @@ const VW = 240
 const VH = 56
 const PAD = 4
 
-/** 把点列映射成 SVG 折线 path；单点或全等值时画水平线，避免除零。 */
+/** 把点列映射成 SVG 折线 path；横轴按真实时间间隔缩放，缺采样不会被拉成等间隔。 */
 function buildPath(points: KpiTrendPoint[]): string {
-  if (points.length === 0) return ''
+  if (points.length < 2) return ''
   const values = points.map((p) => p.value)
   const min = Math.min(...values)
   const max = Math.max(...values)
   const span = max - min
   const yOf = (v: number) =>
     span === 0 ? VH / 2 : VH - PAD - ((v - min) / span) * (VH - PAD * 2)
-  const step = points.length === 1 ? 0 : VW / (points.length - 1)
   return points
-    .map((p, i) => `${i === 0 ? 'M' : 'L'}${(i * step).toFixed(2)},${yOf(p.value).toFixed(2)}`)
+    .map((p, i) => `${i === 0 ? 'M' : 'L'}${xOfTs(p.tsMs, points).toFixed(2)},${yOf(p.value).toFixed(2)}`)
     .join(' ')
 }
 
-/** 单点横坐标（与 buildPath 同一映射），供悬停指示线就位。 */
-function xOfPoint(index: number, total: number): number {
-  return total <= 1 ? 0 : (index * VW) / (total - 1)
+/** 时间戳横坐标（与 buildPath 同一映射）；单点居中。 */
+function xOfTs(tsMs: number, points: KpiTrendPoint[]): number {
+  const first = points[0]?.tsMs ?? tsMs
+  const last = points[points.length - 1]?.tsMs ?? tsMs
+  const span = last - first
+  return span <= 0 ? VW / 2 : ((tsMs - first) / span) * VW
+}
+
+/** 点在纵轴上的位置（与 buildPath 同一映射）。 */
+function yOfValue(value: number, points: KpiTrendPoint[]): number {
+  const values = points.map((p) => p.value)
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const span = max - min
+  return span === 0 ? VH / 2 : VH - PAD - ((value - min) / span) * (VH - PAD * 2)
 }
 
 export default function KpiTrend({
@@ -262,17 +273,31 @@ export default function KpiTrend({
                       />
                     ))}
                     {/* 面积填充：只作视觉衬托，透明度压到很低，避免小图里过重 */}
-                    <path
-                      d={`${path} L${String(VW)},${String(VH)} L0,${String(VH)} Z`}
-                      fill={color}
-                      fillOpacity={0.12}
-                    />
-                    <path d={path} fill="none" stroke={color} strokeWidth={1.75} strokeLinejoin="round" />
+                    {path !== '' && (
+                      <>
+                        <path
+                          d={`${path} L${String(VW)},${String(VH)} L0,${String(VH)} Z`}
+                          fill={color}
+                          fillOpacity={0.12}
+                        />
+                        <path d={path} fill="none" stroke={color} strokeWidth={1.75} strokeLinejoin="round" />
+                      </>
+                    )}
+                    {/* 点标记让单点采样可见；多点时也只作轻量落点，不喧宾夺主。 */}
+                    {points.map((p) => (
+                      <circle
+                        key={p.tsMs}
+                        cx={xOfTs(p.tsMs, points)}
+                        cy={yOfValue(p.value, points)}
+                        r={1.6}
+                        fill={color}
+                      />
+                    ))}
                     {/* 悬停指示竖线：让「我正在看哪个点」有明确落点 */}
                     {hoverIndex >= 0 && (
                       <line
-                        x1={xOfPoint(hoverIndex, points.length)}
-                        x2={xOfPoint(hoverIndex, points.length)}
+                        x1={xOfTs(points[hoverIndex]?.tsMs ?? 0, points)}
+                        x2={xOfTs(points[hoverIndex]?.tsMs ?? 0, points)}
                         y1={0}
                         y2={VH}
                         stroke="var(--border)"
@@ -282,14 +307,19 @@ export default function KpiTrend({
                     )}
                   </svg>
 
-                  {/* 触摸/点击热区：每个数据点一个等宽透明列。用绝对定位的 <a>/<button>
-                      而不是在 <svg> 里画 <a>——SVG 内的点击热区在移动端表现不稳定，
-                      且无法用 title 提供原生提示。 */}
-                  <div className="absolute inset-0 flex">
+                  {/* 触摸/点击热区：每个数据点按时间边界一个透明区域。有下钻目标时用 <a>；
+                      无目标时只是 hover 指示层，不能渲染成看似可点的 button。 */}
+                  <div className="absolute inset-0">
                   {points.map((p, i) => {
                     const label = `${fmtTime(p.tsMs)} · ${fmt(p.value)}${unit ?? ''}`
+                    const x = xOfTs(p.tsMs, points)
+                    const prevX = i === 0 ? undefined : xOfTs(points[i - 1]?.tsMs ?? p.tsMs, points)
+                    const nextX = i === points.length - 1 ? undefined : xOfTs(points[i + 1]?.tsMs ?? p.tsMs, points)
+                    const left = prevX === undefined ? 0 : (prevX + x) / 2
+                    const right = nextX === undefined ? VW : (x + nextX) / 2
+                    const hotzoneStyle = { left: `${String((left / VW) * 100)}%`, width: `${String(((right - left) / VW) * 100)}%` }
                     const cls =
-                      'block h-full flex-1 cursor-pointer hover:bg-brand-50/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
+                      'absolute top-0 block h-full cursor-pointer hover:bg-brand-50/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
                     return pointHref !== undefined ? (
                       <Link
                         key={p.tsMs}
@@ -297,6 +327,7 @@ export default function KpiTrend({
                         title={label}
                         aria-label={label}
                         className={cls}
+                        style={hotzoneStyle}
                         onMouseEnter={() => {
                           setHoverIndex(i)
                         }}
@@ -311,22 +342,16 @@ export default function KpiTrend({
                         }}
                       />
                     ) : (
-                      <button
+                      <span
                         key={p.tsMs}
-                        type="button"
                         title={label}
-                        aria-label={label}
+                        aria-hidden="true"
                         className={cls}
+                        style={hotzoneStyle}
                         onMouseEnter={() => {
                           setHoverIndex(i)
                         }}
                         onMouseLeave={() => {
-                          setHoverIndex(-1)
-                        }}
-                        onFocus={() => {
-                          setHoverIndex(i)
-                        }}
-                        onBlur={() => {
                           setHoverIndex(-1)
                         }}
                       />
