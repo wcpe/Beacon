@@ -33,6 +33,9 @@ import { fetchPagedItemsByEnvScope, useEnvNamespaceScope, useEnvScopePending } f
 const WALL_LIMIT = 12
 
 // 健康等级（mock 的 healthy/degraded/unhealthy）→ 设计语言等级 + 药丸变体 + 文案键。
+// 分数条宽度（px）。表头刻度与行内条共用，保证上下对齐。
+const SCORE_BAR_W = '3.5rem'
+
 const LEVEL_META: Record<
   HealthItem['level'],
   { level: HealthLevel; variant: 'ok' | 'warn' | 'crit'; labelKey: string }
@@ -65,6 +68,12 @@ export default function ServerWall() {
     enabled: !envPending,
   })
   const items = useMemo(() => (query.data?.items ?? []).slice(0, WALL_LIMIT), [query.data])
+  // 可调度台数用于表头提示。
+  //
+  // 用 schedulable 而不是 online：HealthItem 契约里没有 online 字段
+  // （只有 serverId/kind/zoneName/score/level/schedulable/reasons/sampledAtMs），
+  // 而「几台可调度」正是这张墙要回答的问题，也与状态列的分级口径一致。
+  const schedulableCount = useMemo(() => items.filter((i) => i.schedulable).length, [items])
 
   // 列表主体
   const body = (
@@ -80,10 +89,50 @@ export default function ServerWall() {
         <Table className="tnum">
           <TableHeader>
             <TableRow>
-              <TableHead>{t('dashboard.wall.server')}</TableHead>
+              <TableHead>
+                <span className="flex items-baseline gap-2">
+                  {t('dashboard.wall.server')}
+                  {/* 计数进表头：表头原本只有四个短列名，右侧大片留白；
+                      把「共几台 / 在线几台」放进最后一列的位置感更自然，
+                      也让「服务器」这个最宽的列不再空荡。 */}
+                  <span className="text-[11px] font-normal text-ink-4">
+                    {t('dashboard.wall.headCount', { total: items.length })}
+                  </span>
+                </span>
+              </TableHead>
               <TableHead>{t('dashboard.wall.zone')}</TableHead>
-              <TableHead>{t('dashboard.wall.status')}</TableHead>
-              <TableHead>{t('dashboard.wall.score')}</TableHead>
+              <TableHead>
+                <span className="flex items-baseline gap-2">
+                  {t('dashboard.wall.status')}
+                  <span className="text-[11px] font-normal text-ink-4">
+                    {t('dashboard.wall.headSchedulable', { schedulable: schedulableCount, total: items.length })}
+                  </span>
+                </span>
+              </TableHead>
+              {/*
+                健康分表头带刻度轴（横轴 0–100）。
+                行的分数条只有长度、没有参照，看不出「97 算好还是差」；
+                表头给出刻度后，行内条与刻度对齐即可读出档位。
+
+                刻度必须与行内条**同起点**：原先把刻度放在「健康分」文字之后，
+                实测比条右偏 42px（正好是标签宽度），刻度等于没对上。
+                这里改成两行——标签在上、刻度在下，且刻度宽度与条共用
+                SCORE_BAR_W，上下严丝合缝。
+              */}
+              <TableHead>
+                <span className="flex flex-col gap-0.5">
+                  <span>{t('dashboard.wall.score')}</span>
+                  <span
+                    className="flex justify-between text-[10px] leading-none font-normal text-ink-4"
+                    style={{ width: SCORE_BAR_W }}
+                    aria-hidden
+                  >
+                    <span>0</span>
+                    <span>50</span>
+                    <span>100</span>
+                  </span>
+                </span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -127,7 +176,7 @@ export default function ServerWall() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
-                      <span className="h-1.5 w-14 overflow-hidden rounded-full bg-muted">
+                      <span className="h-1.5 overflow-hidden rounded-full bg-muted" style={{ width: SCORE_BAR_W }}>
                         <span
                           className={cn('block h-full rounded-full', levelSolid(meta.level))}
                           style={{ width: `${String(Math.max(0, Math.min(100, item.score)))}%` }}

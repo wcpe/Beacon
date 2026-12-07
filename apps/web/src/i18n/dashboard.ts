@@ -97,6 +97,8 @@ export const dashboard = {
     zone: '大区 / 小区',
     status: '状态',
     score: '健康分',
+    headCount: '共 {{total}} 台',
+    headSchedulable: '可调度 {{schedulable}}/{{total}}',
     online: '在线',
     degraded: '降级',
     critical: '危急',

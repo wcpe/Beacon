@@ -98,6 +98,8 @@ export const dashboard = {
     zone: 'Region / Zone',
     status: 'Status',
     score: 'Health score',
+    headCount: '{{total}} total',
+    headSchedulable: '{{schedulable}}/{{total}} schedulable',
     online: 'Online',
     degraded: 'Degraded',
     critical: 'Critical',
