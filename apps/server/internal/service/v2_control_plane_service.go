@@ -888,6 +888,20 @@ func escapeSQLLikeKeyword(value string) string {
 	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(value)
 }
 
+// applyServerKeysFilter 用行值元组 IN 按 (namespaceId, serverId) 精确限定集合：
+// 逐键 OR 在千台命中时会超出 SQLite 表达式深度上限，而元组 IN 的布尔深度恒定（SQLite 3.15+ / MySQL 均支持行构造器）。
+func applyServerKeysFilter(q *gorm.DB, keys []ServerKey) *gorm.DB {
+	if len(keys) == 0 {
+		return q
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("(?,?),", len(keys)), ",")
+	args := make([]any, 0, len(keys)*2)
+	for _, key := range keys {
+		args = append(args, key.NamespaceID, key.ServerID)
+	}
+	return q.Where("(namespace_id, server_id) IN ("+placeholders+")", args...)
+}
+
 func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, int64, error) {
 	q := s.db.Model(&model.Server{})
 	lifecycle, err := normalizeLifecycleFilter(p.LifecycleStatus, p.Lifecycle)
@@ -928,16 +942,7 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 	if len(p.ServerIDs) > 0 {
 		q = q.Where("server_id IN ?", p.ServerIDs)
 	}
-	if len(p.ServerKeys) > 0 {
-		// 用行值元组 IN 而不是逐键 OR：千台命中时 OR 链会超出 SQLite 表达式深度上限，
-		// 而元组 IN 的布尔深度恒定（SQLite 3.15+ / MySQL 均支持行构造器）。
-		placeholders := strings.TrimSuffix(strings.Repeat("(?,?),", len(p.ServerKeys)), ",")
-		args := make([]any, 0, len(p.ServerKeys)*2)
-		for _, key := range p.ServerKeys {
-			args = append(args, key.NamespaceID, key.ServerID)
-		}
-		q = q.Where("(namespace_id, server_id) IN ("+placeholders+")", args...)
-	}
+	q = applyServerKeysFilter(q, p.ServerKeys)
 	if p.Keyword != "" {
 		type keywordNeedle struct {
 			value  string

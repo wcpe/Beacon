@@ -1303,31 +1303,8 @@ func (h *V2ControlPlaneHandler) ListServers(w http.ResponseWriter, r *http.Reque
 	var serverKeys []service.ServerKey
 	healthLevel := strings.TrimSpace(q.Get("healthLevel"))
 	if healthLevel != "" {
-		if !validServerHealthLevel(healthLevel) {
-			render.WriteError(w, r, apperr.ErrInvalidParam)
-			return
-		}
-		keys, err := h.healthServerKeys(namespaceID, healthLevel)
-		if err != nil {
-			render.WriteError(w, r, err)
-			return
-		}
-		if len(serverIDs) > 0 {
-			requested := make(map[string]struct{}, len(serverIDs))
-			for _, serverID := range serverIDs {
-				requested[serverID] = struct{}{}
-			}
-			filtered := make([]service.ServerKey, 0, len(keys))
-			for _, key := range keys {
-				if _, ok := requested[key.ServerID]; ok {
-					filtered = append(filtered, key)
-				}
-			}
-			keys = filtered
-		}
-		// 显式过滤命中空集时必须短路；空切片在服务层语义是“不加过滤”。
-		if len(keys) == 0 {
-			render.WriteJSON(w, http.StatusOK, map[string]any{"items": []any{}, "total": 0})
+		keys, handled := h.resolveHealthServerKeys(w, r, namespaceID, healthLevel, serverIDs)
+		if handled {
 			return
 		}
 		serverKeys = keys
@@ -1345,6 +1322,41 @@ func (h *V2ControlPlaneHandler) ListServers(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	render.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+}
+
+// resolveHealthServerKeys 解析健康等级筛选为复合键集合：先做服务端内存健康视图下推，
+// 再与显式 serverIds 取交集；显式过滤命中空集时直接写出空页（空切片在服务层语义是「不加过滤」）。
+// 返回 handled=true 表示响应已写出（参数错误 / 后端错误 / 空命中短路），调用方必须直接 return。
+func (h *V2ControlPlaneHandler) resolveHealthServerKeys(
+	w http.ResponseWriter, r *http.Request, namespaceID uint, healthLevel string, serverIDs []string,
+) ([]service.ServerKey, bool) {
+	if !validServerHealthLevel(healthLevel) {
+		render.WriteError(w, r, apperr.ErrInvalidParam)
+		return nil, true
+	}
+	keys, err := h.healthServerKeys(namespaceID, healthLevel)
+	if err != nil {
+		render.WriteError(w, r, err)
+		return nil, true
+	}
+	if len(serverIDs) > 0 {
+		requested := make(map[string]struct{}, len(serverIDs))
+		for _, serverID := range serverIDs {
+			requested[serverID] = struct{}{}
+		}
+		filtered := make([]service.ServerKey, 0, len(keys))
+		for _, key := range keys {
+			if _, ok := requested[key.ServerID]; ok {
+				filtered = append(filtered, key)
+			}
+		}
+		keys = filtered
+	}
+	if len(keys) == 0 {
+		render.WriteJSON(w, http.StatusOK, map[string]any{"items": []any{}, "total": 0})
+		return nil, true
+	}
+	return keys, false
 }
 
 // parseServerTagQuery 解析重复查询参数 tag=k:v（FR-227，多 tag 取交集）；非法（无冒号 / 空 key）项忽略。
