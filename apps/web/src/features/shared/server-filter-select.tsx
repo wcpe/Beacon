@@ -63,7 +63,7 @@ export default function ServerFilterSelect({
     queryFn: () =>
       fetchServers({
         ...(kind === undefined ? {} : { kind }),
-        ...(namespaceIds !== undefined && namespaceIds.length === 1 ? { namespaceId: namespaceIds[0] } : {}),
+        ...(namespaceIds?.length === 1 ? { namespaceId: namespaceIds[0] } : {}),
         pageSize: 200,
       }),
     staleTime: 60_000,
@@ -71,9 +71,10 @@ export default function ServerFilterSelect({
 
   // 候选项形如「serverId · 小区名」，让同名不同区的服也能区分
   const options = useMemo(() => {
+    // query.data 可能尚未返回：?? 给空数组，后面不必再判空
     const items = query.data?.items ?? []
     return items
-      .filter((s) => namespaceIds === undefined || namespaceIds.length !== 1 || namespaceIds.includes(s.namespaceId))
+      .filter((s) => namespaceIds?.length !== 1 || namespaceIds.includes(s.namespaceId))
       .map((s) => ({
         value: s.serverId,
         label: s.zoneName === null ? s.serverId : `${s.serverId} · ${s.zoneName}`,

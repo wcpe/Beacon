@@ -67,14 +67,13 @@ export default function ServiceAnalysisPage() {
     const items = bootstrapServers.data?.items ?? []
     if (items.length === 0) return
     // 优先在线且可调度的，次选任意一台：默认值要「大概率有意义」，但仍保证必定落一个
+    // items 已判非空，故 pick 必有一个值：三段回退最终落在 items[0]
     const pick =
       items.find((i) => i.schedulable) ??
       items.find((i) => i.level !== 'unhealthy') ??
       items[0]
-    if (pick !== undefined) {
-      bootstrappedRef.current = true
-      setServiceAnalysisSelected([pick.serverId])
-    }
+    bootstrappedRef.current = true
+    setServiceAnalysisSelected([pick.serverId])
   }, [persistedIds, bootstrapServers.data])
 
   const [metric, setMetric] = useState<MetricKey>('cpu')
