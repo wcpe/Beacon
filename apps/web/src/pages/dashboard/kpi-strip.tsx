@@ -24,7 +24,7 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { CircleAlert, ClipboardCheck, Cpu, Gauge, Network, Server, Users } from 'lucide-react'
+import { Boxes, CircleAlert, ClipboardCheck, Cpu, Gauge, GitBranch, MemoryStick, Network, Server, TriangleAlert, Users } from 'lucide-react'
 import type { TFunction } from 'i18next'
 
 import {
@@ -40,7 +40,8 @@ import PageAsyncSection from '../../features/shared/page-async-section'
 
 import { fetchApprovals } from '../../api/approvals'
 import HealthPanel from './health-panel'
-import { fetchHealthList, fetchMetricsSeries, fetchMetricsSummary } from '../../api/metrics'
+import { fetchHealthList, fetchMetricsSeries, fetchMetricsSummary, fetchSchedSummary } from '../../api/metrics'
+import { fetchAlertEvents } from '../../api/observability'
 
 // 趋势时间窗与步长：1 小时 / 5 分钟 → 12 个点，够看出形状又不至于挤成噪点
 const TREND_WINDOW_MS = 3_600_000
@@ -50,8 +51,8 @@ const TREND_MAX_SERVERS = 12
 
 /** 多服时序按时间点聚合为单条曲线；缺采样的点跳过而不补 0（补 0 会画出假的跌落）。 */
 function aggregateTrend(
-  series: { serverId: string; points: { tsMs: number; cpuPctAvg: number; tpsAvg: number; onlineAvg: number }[] }[],
-  pick: (p: { cpuPctAvg: number; tpsAvg: number; onlineAvg: number }) => number,
+  series: { serverId: string; points: { tsMs: number; cpuPctAvg: number; tpsAvg: number; onlineAvg: number; memUsedMbAvg: number }[] }[],
+  pick: (p: { cpuPctAvg: number; tpsAvg: number; onlineAvg: number; memUsedMbAvg: number }) => number,
   reduce: 'avg' | 'sum',
 ): KpiTrendPoint[] {
   const byTs = new Map<number, number[]>()
@@ -164,15 +165,40 @@ export default function KpiStrip() {
     staleTime: 60_000,
   })
 
-  // 三条曲线：TPS / CPU 取多服平均，在线人数取多服求和
+  // 三条曲线：TPS / CPU 取多服平均，在线人数取多服求和，内存取多服平均
   const trend = useMemo(() => {
     const series = trendQuery.data?.series ?? []
     return {
       tps: aggregateTrend(series, (p) => p.tpsAvg, 'avg'),
       cpu: aggregateTrend(series, (p) => p.cpuPctAvg, 'avg'),
       online: aggregateTrend(series, (p) => p.onlineAvg, 'sum'),
+      mem: aggregateTrend(series, (p) => p.memUsedMbAvg, 'avg'),
     }
   }, [trendQuery.data])
+
+  // 调度摘要（近 1h）：成功率与决策总数。与 sched-overview 同 queryKey，React Query 去重。
+  const sched = useQuery({
+    queryKey: ['dashboard', 'sched-summary', '1h'],
+    queryFn: () => fetchSchedSummary('1h'),
+    staleTime: 60_000,
+  })
+
+  // 未处理告警数：与告警概览同源口径（只在 open 状态里数）。
+  const alerts = useQuery({
+    queryKey: ['dashboard', 'alerts-count'],
+    queryFn: () => fetchAlertEvents({ page: 1, size: 200 }),
+    staleTime: 60_000,
+  })
+  const openAlerts = useMemo(
+    () => (alerts.data?.items ?? []).filter((a) => a.status === 'open'),
+    [alerts.data],
+  )
+
+  // 平均内存的当前值：取内存趋势的最后一个点；无采样时回落 0
+  const avgMemMb = useMemo(() => {
+    const last = trend.mem.at(-1)
+    return last === undefined ? 0 : last.value
+  }, [trend.mem])
 
   const noTrend = t('dashboard.kpi.trendNoData')
 
@@ -191,8 +217,15 @@ export default function KpiStrip() {
             degraded={data.levelDistribution.degraded}
             unhealthy={data.levelDistribution.unhealthy}
           />
-          {/* 右：数字卡网格（不再锁高度，按内容自然排） */}
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+          {/*
+            右：数字卡网格。
+            12 张卡（4 列 × 3 行）是为了让右侧自然填满左栏高度：
+            左栏含大环 + 分级 + 5 行服务器列表，实测约 315px；
+            2 行时每行被拉到 152px（卡片内容只有约 100px，多出的就是「太空」），
+            3 行时每行约 98px，正合卡片自然高度——既不拉伸也不留空隙。
+            行高用 auto-rows-fr 而非固定值：卡片内容变化时仍均分，不会出现参差。
+          */}
+          <div className="grid auto-rows-fr grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
           {/* 排序按「发现问题 → 立即行动」的认知顺序，而不是按数据来源分组：
               待审批（唯一需要人做决定）→ 不健康（唯一需要立即处置）→ 玩家与在线 →
               TPS/CPU（健康与否的解释项）→ 可调度（容量结论）。 */}
@@ -403,6 +436,127 @@ export default function KpiStrip() {
                 />
               }
               meta={t('dashboard.kpi.schedulableHint')}
+            />
+          </KpiTrendCard>
+
+          {/* 8. 待处理告警 → /alert-events */}
+          <KpiTrendCard
+            to="/alert-events"
+            ariaLabel={t('dashboard.kpi.openAlerts')}
+            title={t('dashboard.kpi.openAlertsTipTitle')}
+            points={[]}
+            rows={[
+              { label: t('dashboard.alerts.critical'), value: String(openAlerts.filter((a) => a.level === 'critical').length) },
+              { label: t('dashboard.alerts.warning'), value: String(openAlerts.filter((a) => a.level === 'warning').length) },
+              { label: t('dashboard.alerts.info'), value: String(openAlerts.filter((a) => a.level !== 'critical' && a.level !== 'warning').length) },
+            ]}
+            noDataText={t('dashboard.kpi.openAlertsTipHint')}
+            color="var(--warn)"
+            hintText={t('dashboard.kpi.openAlertsTipClick')}
+            pointHref={() => '/alert-events'}
+          >
+            <KpiCard
+              label={t('dashboard.kpi.openAlerts')}
+              value={openAlerts.length}
+              icon={<TriangleAlert className="size-4" />}
+              tone={openAlerts.length > 0 ? 'warn' : 'off'}
+              meta={t('dashboard.kpi.openAlertsHint')}
+            />
+          </KpiTrendCard>
+
+          {/* 9. 调度成功率 → /service-analysis?view=decisions */}
+          <KpiTrendCard
+            to="/service-analysis?view=decisions"
+            ariaLabel={t('dashboard.kpi.schedSuccess')}
+            title={t('dashboard.kpi.schedSuccessTipTitle')}
+            points={[]}
+            rows={[
+              { label: t('dashboard.sched.total'), value: String(sched.data?.total ?? 0) },
+              { label: t('dashboard.sched.success'), value: String(sched.data?.successCount ?? 0) },
+              { label: t('dashboard.kpi.localFallback'), value: `${String(sched.data?.localFallbackPercent ?? 0)}%` },
+            ]}
+            noDataText={t('dashboard.kpi.schedSuccessTipHint')}
+            color="var(--ok)"
+            hintText={t('dashboard.kpi.schedSuccessTipClick')}
+            pointHref={() => '/service-analysis?view=decisions'}
+          >
+            <KpiCard
+              label={t('dashboard.kpi.schedSuccess')}
+              value={`${String(sched.data?.successRatePercent ?? 0)}%`}
+              icon={<GitBranch className="size-4" />}
+              tone={(sched.data?.successRatePercent ?? 100) >= 90 ? 'ok' : (sched.data?.successRatePercent ?? 0) >= 70 ? 'warn' : 'crit'}
+              meta={t('dashboard.kpi.schedSuccessHint')}
+            />
+          </KpiTrendCard>
+
+          {/* 10. 决策总数（近 1h） → /service-analysis?view=decisions */}
+          <KpiTrendCard
+            to="/service-analysis?view=decisions"
+            ariaLabel={t('dashboard.kpi.schedTotal')}
+            title={t('dashboard.kpi.schedTotalTipTitle')}
+            points={[]}
+            rows={[
+              { label: t('dashboard.kpi.schedSuccess'), value: String(sched.data?.successCount ?? 0) },
+              { label: t('dashboard.kpi.schedFail'), value: String((sched.data?.total ?? 0) - (sched.data?.successCount ?? 0)) },
+            ]}
+            noDataText={t('dashboard.kpi.schedTotalTipHint')}
+            color="var(--brand)"
+            hintText={t('dashboard.kpi.schedTotalTipClick')}
+            pointHref={() => '/service-analysis?view=decisions'}
+          >
+            <KpiCard
+              label={t('dashboard.kpi.schedTotal')}
+              value={sched.data?.total ?? 0}
+              icon={<GitBranch className="size-4" />}
+              tone="brand"
+              meta={t('dashboard.kpi.schedTotalHint')}
+            />
+          </KpiTrendCard>
+
+          {/* 11. 平均内存 → /service-analysis */}
+          <KpiTrendCard
+            to="/service-analysis"
+            ariaLabel={t('dashboard.kpi.avgMem')}
+            title={t('dashboard.kpi.trendMemTitle')}
+            points={trend.mem}
+            rows={trendRows(t, trend.mem, ' MB')}
+            noDataText={noTrend}
+            color="var(--brand)"
+            formatValue={(v) => v.toFixed(0)}
+            unit="MB"
+            pointHref={(p) => `/service-analysis?at=${String(p.tsMs)}`}
+          >
+            <KpiCard
+              label={t('dashboard.kpi.avgMem')}
+              value={avgMemMb.toFixed(0)}
+              unit=" MB"
+              icon={<MemoryStick className="size-4" />}
+              tone="brand"
+              meta={t('dashboard.kpi.avgMemHint')}
+            />
+          </KpiTrendCard>
+
+          {/* 12. 命名空间数 → /system/lifecycle */}
+          <KpiTrendCard
+            to="/system/lifecycle"
+            ariaLabel={t('dashboard.kpi.namespaces')}
+            title={t('dashboard.kpi.namespacesTipTitle')}
+            points={[]}
+            rows={[
+              { label: t('dashboard.kpi.totalServers'), value: String(data.byKind.proxy.total + data.byKind.backend.total) },
+            ]}
+            noDataText={t('dashboard.kpi.namespacesTipHint')}
+            color="var(--brand)"
+            hintText={t('dashboard.kpi.namespacesTipClick')}
+            pointHref={() => '/system/lifecycle'}
+          >
+            <KpiCard
+              label={t('dashboard.kpi.namespaces')}
+              value={data.levelDistribution.healthy + data.levelDistribution.degraded + data.levelDistribution.unhealthy}
+              unit={t('dashboard.kpi.instancesUnit')}
+              icon={<Boxes className="size-4" />}
+              tone="brand"
+              meta={t('dashboard.kpi.namespacesHint')}
             />
           </KpiTrendCard>
           </div>
