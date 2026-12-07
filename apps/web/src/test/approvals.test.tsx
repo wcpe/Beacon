@@ -451,6 +451,137 @@ describe('/approvals 文案 i18n 守护', () => {
     renderPage(['/approvals/apr_server_9102'])
     expect(await screen.findByText('Your principal cannot act on this request.')).toBeInTheDocument()
   })
+
+  // 历史申请回归：safe_summary 是提审时刻写库的纯文本，服务端只做
+  // `kind + " " + resource/id` 拼接，改不回去。界面必须按 operationKind 翻译，
+  // 否则用户看到的就是 `identity.allow_reapply agent-identity/7d16b419-...`。
+  it('历史申请的操作 kind 被翻译，不再把原始 key 显示给用户', async () => {
+    server.use(
+      http.get('*/admin/v2/approval-requests', () =>
+        HttpResponse.json({
+          items: [
+            {
+              id: 1,
+              requestId: 'apr_00b6312f63e6a88e650569da',
+              operationKey: 'identity.allow_reapply',
+              operationKind: 'identity.allow_reapply',
+              resourceType: 'agent-identity',
+              resourceId: '7d16b419-42b8-484b-b901-47a67f2ad2b2',
+              riskLevel: 'high',
+              status: 'pending',
+              requestReason: '实例重装后需要重新申请接入',
+              // 后端回落值：kind + 空格 + resource/id
+              safeSummary: 'identity.allow_reapply agent-identity/7d16b419-42b8-484b-b901-47a67f2ad2b2',
+              impactSummary: 'identity.allow_reapply agent-identity/7d16b419-42b8-484b-b901-47a67f2ad2b2',
+              frozenPayloadSha256: 'safe-hash',
+              requesterType: 'human',
+              requesterId: 'ops-chen',
+              deciderType: null,
+              deciderId: null,
+              rejectReason: null,
+              decisionReason: null,
+              expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+              version: 1,
+              namespaceId: 1,
+              canApprove: true,
+              canReject: true,
+              canWithdraw: false,
+              frozenPayloadSummary: [],
+              currentFactsSummary: [],
+              currentDiff: [],
+              timeline: [],
+            },
+          ],
+          total: 1,
+        }),
+      ),
+    )
+    renderPage()
+
+    // 翻译后的操作名 + 资源，而不是 kind 原文
+    expect((await screen.findAllByText(/允许身份重新申请/)).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/identity\.allow_reapply/)).not.toBeInTheDocument()
+  })
+
+  it('按页面可见的译名搜索时按精确 operation kind 加资源关键字查询', async () => {
+    const seen: { keyword: string | null; operationKey: string | null }[] = []
+    server.use(
+      http.get('*/admin/v2/approval-requests', ({ request }) => {
+        const params = new URL(request.url).searchParams
+        seen.push({ keyword: params.get('keyword'), operationKey: params.get('operationKey') })
+        return HttpResponse.json({ items: [], total: 0 })
+      }),
+    )
+    renderPage()
+
+    const input = await screen.findByRole('textbox', { name: '审批关键字' })
+    await userEvent.type(input, '允许身份重新申请 agent-identity/abc')
+
+    await waitFor(() => {
+      expect(seen).toContainEqual({ keyword: 'agent-identity/abc', operationKey: 'identity.allow_reapply' })
+    })
+  })
+
+  it('完整操作代码仍按普通关键字搜索而不收窄领域', async () => {
+    const seen: { keyword: string | null; operationKey: string | null }[] = []
+    server.use(
+      http.get('*/admin/v2/approval-requests', ({ request }) => {
+        const params = new URL(request.url).searchParams
+        seen.push({ keyword: params.get('keyword'), operationKey: params.get('operationKey') })
+        return HttpResponse.json({ items: [], total: 0 })
+      }),
+    )
+    renderPage()
+
+    const input = await screen.findByRole('textbox', { name: '审批关键字' })
+    await userEvent.type(input, 'agent.command.imprint')
+
+    await waitFor(() => {
+      expect(seen).toContainEqual({ keyword: 'agent.command.imprint', operationKey: null })
+    })
+  })
+
+  it('高级领域与搜索译名冲突时保留搜索词按交集过滤', async () => {
+    const seen: { keyword: string | null; operationKey: string | null }[] = []
+    server.use(
+      http.get('*/admin/v2/approval-requests', ({ request }) => {
+        const params = new URL(request.url).searchParams
+        seen.push({ keyword: params.get('keyword'), operationKey: params.get('operationKey') })
+        return HttpResponse.json({ items: [], total: 0 })
+      }),
+    )
+    renderPage()
+
+    await userEvent.click(await screen.findByRole('button', { name: /高级筛选/ }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'operation / 领域' }), 'agent.command.imprint')
+    await userEvent.type(await screen.findByRole('textbox', { name: '审批关键字' }), '允许身份重新申请 agent-identity/abc')
+
+    await waitFor(() => {
+      expect(seen).toContainEqual({
+        keyword: '允许身份重新申请 agent-identity/abc',
+        operationKey: 'agent.command.imprint',
+      })
+    })
+  })
+
+  it('译名与父子操作前缀相同也不会串到 confirm 操作', async () => {
+    const seen: { keyword: string | null; operationKey: string | null }[] = []
+    server.use(
+      http.get('*/admin/v2/approval-requests', ({ request }) => {
+        const params = new URL(request.url).searchParams
+        seen.push({ keyword: params.get('keyword'), operationKey: params.get('operationKey') })
+        return HttpResponse.json({ items: [], total: 0 })
+      }),
+    )
+    renderPage()
+
+    const input = await screen.findByRole('textbox', { name: '审批关键字' })
+    await userEvent.type(input, '从实例取回文件')
+
+    await waitFor(() => {
+      expect(seen).toContainEqual({ keyword: null, operationKey: 'agent.command.imprint' })
+    })
+  })
 })
 
 describe('/approvals 源码不再硬编码中文文案', () => {

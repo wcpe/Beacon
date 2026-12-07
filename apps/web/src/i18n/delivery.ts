@@ -1336,5 +1336,92 @@ export const delivery = {
     errors: {
       missingRequestId: '缺少审批申请编号',
     },
+    // 审批操作名：键 = 服务端 authz.Operation 的 Kind。
+    //
+    // 为什么必须在前端翻译：safe_summary / impact_summary 是审批创建时刻写库的
+    // 纯文本，服务端只做 `kind + " " + resource/id` 拼接（approval_service.go 的
+    // safeSummary），不含文案；历史申请改不了。所以展示层按 operationKind 翻译，
+    // 缺翻译时才回落到服务端原文，绝不能把 `identity.allow_reapply` 直接摆给用户。
+    //
+    // 键名与服务端逐字对应（注意与审计 action 的词汇不同：
+    // 审计是 identity.reapply_allowed，审批 kind 是 identity.allow_reapply）。
+    operations: {
+      // ---- agent 命令与运行参数 ----
+      'agent.command.fs_browse': '浏览实例文件',
+      'agent.command.imprint': '从实例取回文件',
+      'agent.command.imprint.confirm': '确认写回实例配置',
+      'agent.command.resync': '重同步实例',
+      'agent.command.reverse_resolve': '反向解析文件归属',
+      'agent.command.reverse_scan': '反向扫描文件归属',
+      'agent.command.reverse_submit': '提交反向归属结果',
+      'agent.command.tail_logs': '读取实例日志',
+      'agent-settings.update.dangerous': '下发高危运行参数',
+      // ---- 配置中心 ----
+      'config.publish': '发布配置',
+      'config.rollback': '回滚配置',
+      'config.delete': '删除配置',
+      'config.gray_publish': '灰度发布配置',
+      'config.gray_promote': '灰度晋升配置',
+      'config.batch_enable': '批量启用配置',
+      'config.batch_disable': '批量停用配置',
+      'config.batch_delete': '批量删除配置',
+      'config.sensitive_plaintext_read': '查看配置敏感明文',
+      // ---- 凭据 ----
+      'credential.create': '创建 API 密钥',
+      'credential.rotate': '轮换 API 密钥',
+      // ---- 交付 ----
+      'delivery.approve': '批准交付变更单',
+      'delivery.confirm_batch': '确认交付批次',
+      'delivery.resume': '继续交付',
+      'delivery.rollback': '回滚交付',
+      'delivery.rollback_finish': '结束交付回滚',
+      'delivery.draft_delete': '删除交付草稿',
+      // ---- 文件资产 ----
+      'file.create': '创建文件',
+      'file.publish': '发布文件',
+      'file.rollback': '回滚文件',
+      'file.delete': '删除文件',
+      'file.import': '导入文件',
+      'file.batch_enable': '批量启用文件',
+      'file.batch_disable': '批量停用文件',
+      'file.batch_delete': '批量删除文件',
+      'file.sensitive_content_read': '查看文件敏感内容',
+      // ---- 身份 ----
+      'identity.approve': '确认接入身份',
+      'identity.unbind': '解绑身份',
+      'identity.enable': '启用身份',
+      'identity.resolve_conflict': '处置身份冲突',
+      'identity.allow_reapply': '允许身份重新申请',
+      // ---- MCP 客户端 ----
+      'mcp.client.create': '创建 MCP 客户端',
+      'mcp.client.rotate': '轮换 MCP 客户端密钥',
+      'mcp.client.enable': '启用 MCP 客户端',
+      // ---- 消息 ----
+      'message.payload.read': '查看消息正文',
+      // ---- 生命周期 ----
+      'namespace.archive': '归档命名空间',
+      'namespace.restore': '恢复命名空间',
+      'namespace.permanent_delete': '永久删除命名空间',
+      'server.archive': '归档服务器',
+      'server.restore': '恢复服务器',
+      'server.permanent_delete': '永久删除服务器',
+      'namespace_trust.grant': '授予命名空间信任',
+      // ---- 覆盖集 ----
+      'override_set.publish': '发布覆盖集',
+      'override_set.rollback': '回滚覆盖集',
+      'override_set.delete': '删除覆盖集',
+      // ---- 拓扑 ----
+      'topology.server_assign': '分配服务器',
+      'topology.server_rezone': '调整服务器拓扑归属',
+      'topology.default_entry.change': '变更默认入口',
+      'topology.lobby_member.move': '迁移大厅成员',
+      'topology.draining.disable': '取消服务器排空',
+      // ---- 系统 ----
+      'settings.update.dangerous': '变更高危设置',
+      'system.update.apply': '应用控制面更新',
+      'system.update.rollback': '回滚控制面版本',
+    },
+    // 操作名无法匹配时的兜底：只显示资源，不把 kind 原文甩给用户
+    unknownOperation: '未知操作（{{kind}}）',
   },
 } as const
