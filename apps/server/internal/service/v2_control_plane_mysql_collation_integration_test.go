@@ -29,7 +29,7 @@ func TestListServersKeywordCaseInsensitiveUnderBinaryCollationMySQL(t *testing.T
 	server := &model.Server{
 		NamespaceID: ns.ID,
 		ServerID:    "Game-01",
-		DisplayName: "Café 大厅",
+		DisplayName: "STRAẞE Café",
 		Kind:        model.ServerKindBackend,
 	}
 	if err := db.Create(server).Error; err != nil {
@@ -37,7 +37,7 @@ func TestListServersKeywordCaseInsensitiveUnderBinaryCollationMySQL(t *testing.T
 	}
 
 	svc := NewV2ControlPlaneService(db)
-	for _, keyword := range []string{"game", "CAFÉ"} {
+	for _, keyword := range []string{"game", "CAFÉ", "straße"} {
 		views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: keyword, PageSize: 20})
 		if err != nil || total != 1 || len(views) != 1 || views[0].ServerID != "Game-01" {
 			t.Fatalf("utf8mb4_bin 下 keyword %q 仍应大小写不敏感命中，total=%d views=%+v err=%v", keyword, total, views, err)
