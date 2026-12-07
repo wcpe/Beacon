@@ -41,7 +41,7 @@ function polyline(points: { x: number; y: number }[]): string {
 
 /** 横轴时刻标签：取第 i 个桶的起始时间，格式化为 HH:mm；越界返回空串。 */
 function axisTime(buckets: { startAt: string }[], index: number): string {
-  const b = buckets[index]
+  const b = buckets[index] as { startAt: string } | undefined
   if (b === undefined) return ''
   return new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' }).format(
     new Date(b.startAt),
@@ -84,8 +84,8 @@ export default function FlowOverview() {
   // 存量在长时间无人进出时恒为 0，拿它判断会与「无活动」混为一谈。
   const lastActivityMs = useMemo(() => {
     for (let i = buckets.length - 1; i >= 0; i -= 1) {
-      const b = buckets[i]
-      if (b && (b.opens > 0 || b.closes > 0)) return new Date(b.startAt).getTime()
+      const b = buckets[i] as { startAt: string; opens: number; closes: number } | undefined
+      if (b !== undefined && (b.opens > 0 || b.closes > 0)) return new Date(b.startAt).getTime()
     }
     return null
   }, [buckets])
