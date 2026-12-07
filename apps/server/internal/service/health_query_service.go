@@ -39,6 +39,13 @@ type metricSeriesQuerier interface {
 	HasArchive() bool
 }
 
+// serverScopeLookup 是 serverId → namespace 归属的窄依赖（由 repository.ServerScopeRepository 实现）。
+// 覆盖资产表全部生命周期：归档 / 墓碑服务器已从实时健康视图摘除，但其保留期内的历史指标
+// 仍属于生前 namespace 的观测范围——只靠健康视图求交集会把整批查询误拒。
+type serverScopeLookup interface {
+	ServerNamespaces(serverID string) ([]uint, error)
+}
+
 // HealthQueryService 提供健康与指标的管理面只读查询（FR-147，见 §5.2）：
 // 实时读走内存（healthview + metricwindow），回放读走日表（快照 / 指标，缺表跳过、严禁隐式建表）。
 type HealthQueryService struct {
@@ -46,16 +53,31 @@ type HealthQueryService struct {
 	window    *metricwindow.Store
 	snapshots healthSnapshotQuerier
 	series    metricSeriesQuerier
+	assets    serverScopeLookup
 	now       func() time.Time
+}
+
+// HealthQueryOption 是查询服务的可选装配项。
+type HealthQueryOption func(*HealthQueryService)
+
+// WithServerScopeLookup 注入资产表 serverId → namespace 归属查询（生产装配必传）。
+func WithServerScopeLookup(lookup serverScopeLookup) HealthQueryOption {
+	return func(s *HealthQueryService) {
+		s.assets = lookup
+	}
 }
 
 // NewHealthQueryService 构造查询服务。
 func NewHealthQueryService(views *healthview.Store, window *metricwindow.Store,
-	snapshots healthSnapshotQuerier, series metricSeriesQuerier) *HealthQueryService {
-	return &HealthQueryService{
+	snapshots healthSnapshotQuerier, series metricSeriesQuerier, opts ...HealthQueryOption) *HealthQueryService {
+	svc := &HealthQueryService{
 		views: views, window: window, snapshots: snapshots, series: series,
 		now: func() time.Time { return time.Now().UTC() },
 	}
+	for _, opt := range opts {
+		opt(svc)
+	}
+	return svc
 }
 
 // HealthItemView 是健康视图列表项（json 形状对齐 contracts HealthItem）。
@@ -416,6 +438,18 @@ func (s *HealthQueryService) serverInScope(serverID string, scope ObservationSco
 	for _, view := range s.views.List() {
 		if view.ServerID == serverID && scope.Contains(view.NamespaceID) {
 			return true
+		}
+	}
+	// 实时健康视图只含在册服：归档 / 墓碑服务器已摘除，但其保留期内的历史指标仍可回放。
+	// 按资产表（全生命周期）判定归属 namespace 是否落在范围内；查库失败按不在范围处理（不外放）。
+	if s.assets != nil {
+		namespaces, err := s.assets.ServerNamespaces(serverID)
+		if err == nil {
+			for _, ns := range namespaces {
+				if scope.Contains(ns) {
+					return true
+				}
+			}
 		}
 	}
 	return false

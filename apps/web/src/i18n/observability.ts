@@ -68,6 +68,7 @@ export const observability = {
     window24h: '近 24 小时',
     window7d: '近 7 天',
     window30d: '近 30 天',
+    windowPinned: '精确时段（下钻）',
     // 调度决策下钻板块
     decisions: {
       title: '调度决策',

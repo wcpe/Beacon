@@ -157,6 +157,42 @@ describe('/connections 连接明细页', () => {
   })
 })
 
+describe('连接明细下钻精确时段的接管与解除', () => {
+  it('深链态时间窗显示「精确时段」而非误导预设窗；改选窗口后查询按窗口语义不再锁定历史桶', async () => {
+    useScenario('normal')
+    const seen: string[] = []
+    server.use(
+      http.get('/admin/v2/connections', ({ request }) => {
+        seen.push(request.url)
+        return HttpResponse.json({ items: [], nextCursor: null })
+      }),
+    )
+    const fromMs = Date.parse('2026-12-07T10:00:00Z')
+    const toMs = Date.parse('2026-12-07T10:05:00Z')
+    renderPage(<ConnectionsPage />, [`/connections?from=${String(fromMs)}&to=${String(toMs)}`])
+    const user = userEvent.setup()
+
+    // 深链接管时选择器不得假装是「近 24 小时」
+    const windowSelect = await screen.findByRole('combobox', { name: /时间范围/ })
+    await waitFor(() => {
+      expect(windowSelect).toHaveTextContent('精确时段')
+    })
+
+    // 改选「近 24 小时」再查询：解除接管，按窗口语义（不再使用桶边界）
+    await user.click(windowSelect)
+    const day = await screen.findByRole('option', { name: /近 24 小时/ })
+    await user.click(day)
+    await user.click(screen.getByRole('button', { name: '查询' }))
+
+    await waitFor(() => {
+      const urls = seen.map((u) => new URL(u))
+      const latest = urls[urls.length - 1]
+      expect(Date.parse(latest.searchParams.get('from') ?? '')).not.toBe(fromMs)
+      expect(Date.parse(latest.searchParams.get('to') ?? '')).not.toBe(toMs)
+    })
+  })
+})
+
 describe('ServerFilterSelect 服务器筛选', () => {
   function Harness() {
     const [value, setValue] = useState('')

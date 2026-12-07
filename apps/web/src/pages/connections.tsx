@@ -2,7 +2,7 @@
 // 查询防护：精确 connId 直查；热查询可仅时间窗（全局近期）；冷查询仍须 serverId / 玩家 UUID。
 // 进页默认 committed 近 24h 全局查询。游标分页（热 / 冷原生 CursorPage）；「包含归档」冷查询（FR-152）。
 // 行点击右侧非模态详情面板（行数据自足，无需二次请求）。
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
@@ -25,7 +25,7 @@ import FilterSelect from '../features/observability/filter-select'
 import QueryField from '../features/observability/query-field'
 import CursorPager from '../features/observability/cursor-pager'
 import { useCursorStack } from '../features/observability/use-cursor-stack'
-import { useEnvScopePending, useObservationScopeQuery } from '../features/env/use-env-scope'
+import { useEnvNamespaceScope, useEnvScopePending, useObservationScopeQuery } from '../features/env/use-env-scope'
 import WindowSelect, { WINDOW_MS, type WindowKey } from '../features/observability/window-select'
 import ServerFilterSelect from '../features/shared/server-filter-select'
 import ListCard from '../features/shared/list-card'
@@ -108,6 +108,9 @@ export default function ConnectionsPage() {
   const [status, setStatus] = useState('all')
   const [closeKind, setCloseKind] = useState('all')
   const [windowKey, setWindowKey] = useState<WindowKey>(initialWindowKey)
+  // 用户显式操作过时间窗选择器后，下钻精确时段接管即解除——
+  // 否则选择器在深链态显示「近 24 小时」却查历史桶，重选同一档还逃不出来（审查回归）。
+  const [windowTouched, setWindowTouched] = useState(false)
   const [cold, setCold] = useState(false)
   // 进页默认近 24h 全局热查询（无需 selector）；带 URL selector 时直接按该服收窄
   const [committed, setCommitted] = useState<Committed>(() => ({
@@ -123,12 +126,23 @@ export default function ConnectionsPage() {
   // 否则选生产环境后明细仍混入测试环境的连接。范围变化时重置游标（分页上下文失效）。
   const scopeQuery = useObservationScopeQuery()
   const envPending = useEnvScopePending()
+  const envScope = useEnvNamespaceScope()
+  // envScope 是派生数组、引用逐渲染变化；用 ref 读最新值，effect 只随真正的范围切换触发。
+  const envScopeRef = useRef(envScope)
+  envScopeRef.current = envScope
   const scopeKey = JSON.stringify(scopeQuery)
   useEffect(() => {
     // cursor.reset 是 useCallback 稳定引用，只需随 scopeKey 变化重置。
     cursor.reset()
-    // 观测范围切换后点选候选的 namespace 归属随之失效：继续覆盖会把查询锁死在旧范围。
-    setServerNamespaceId(null)
+    // 范围收窄且所选服的 namespace 已出新范围时，复合身份才失效；
+    // 扩大范围或所选服仍在新范围内时保留——否则又会退回裸 serverId 混进同名服（审查回归）。
+    setServerNamespaceId((current) => {
+      const scope = envScopeRef.current
+      if (current === null || scope === null) {
+        return current
+      }
+      return scope.includes(current) ? current : null
+    })
   }, [scopeKey, cursor.reset])
 
   // 查询防护：精确 connId 始终可查；热查询有时间窗即可；冷查询仍须 serverId / playerUuid
@@ -150,7 +164,7 @@ export default function ConnectionsPage() {
       cold,
       // 桶级下钻的精确时段在补充筛选后继续保留（它就是下钻上下文）；
       // 用户显式改时间窗后才回落到窗口语义——否则窗口选择器在深链态下变成摆设。
-      ...(committed.rangeMs !== undefined && windowKey === initialWindowKey ? { rangeMs: committed.rangeMs } : {}),
+      ...(committed.rangeMs !== undefined && !windowTouched ? { rangeMs: committed.rangeMs } : {}),
     })
   }
 
@@ -324,7 +338,14 @@ export default function ConnectionsPage() {
           />
         </QueryField>
         <QueryField label={t('observability.connections.filterWindow')}>
-          <WindowSelect value={windowKey} keys={['1h', '6h', '24h', '7d']} onChange={setWindowKey} />
+          <WindowSelect
+            value={committed.rangeMs !== undefined && !windowTouched ? 'pinned' : windowKey}
+            keys={['1h', '6h', '24h', '7d']}
+            onChange={(key) => {
+              setWindowKey(key)
+              setWindowTouched(true)
+            }}
+          />
         </QueryField>
         <label
           className="flex h-9 cursor-pointer items-center gap-2 text-sm text-ink-2"

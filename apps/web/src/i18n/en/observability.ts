@@ -69,6 +69,7 @@ export const observability = {
     window24h: 'Last 24 hours',
     window7d: 'Last 7 days',
     window30d: 'Last 30 days',
+    windowPinned: 'Exact range (drill-down)',
     // Scheduling decisions drill-down
     decisions: {
       title: 'Scheduling decisions',

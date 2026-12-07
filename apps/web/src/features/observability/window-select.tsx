@@ -18,20 +18,26 @@ export const WINDOW_MS: Record<WindowKey, number> = {
 }
 
 interface WindowSelectProps {
-  // 当前时间窗
-  value: WindowKey
+  // 当前时间窗；'pinned' 表示下钻精确时段接管（此时展示 pinnedLabel 而非任何预设窗）
+  value: WindowKey | 'pinned'
+  // 精确时段接管时的展示文案（仅 value='pinned' 时使用）
+  pinnedLabel?: string
   // 可选时间窗（各板块按需暴露子集）
   keys: readonly WindowKey[]
   // 变更回调
   onChange: (key: WindowKey) => void
 }
 
-export default function WindowSelect({ value, keys, onChange }: WindowSelectProps) {
+export default function WindowSelect({ value, pinnedLabel, keys, onChange }: WindowSelectProps) {
   const { t } = useTranslation()
   return (
     <Select
       value={value}
       onValueChange={(next) => {
+        // pinned 项只是占位展示：用户重新点它不代表任何语义变化，不得当作窗口选择。
+        if (next === 'pinned') {
+          return
+        }
         onChange(next as WindowKey)
       }}
     >
@@ -39,6 +45,9 @@ export default function WindowSelect({ value, keys, onChange }: WindowSelectProp
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
+        {value === 'pinned' && (
+          <SelectItem value="pinned">{pinnedLabel ?? t('observability.serviceAnalysis.windowPinned')}</SelectItem>
+        )}
         {keys.map((key) => (
           <SelectItem key={key} value={key}>
             {t(`observability.serviceAnalysis.window${key}`)}
