@@ -7,10 +7,13 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { http, HttpResponse } from 'msw'
-import { MemoryRouter } from 'react-router-dom'
+import i18next from 'i18next'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 
 import ServerFilterSelect from '../../features/shared/server-filter-select'
+import AlertEventsPage from '../../pages/alert-events'
 import ConnectionsPage from '../../pages/connections'
+import ServersPage from '../../pages/servers'
 import ServiceAnalysisPage from '../../pages/service-analysis'
 import { createTestServer, renderPage, useScenario } from './harness'
 
@@ -173,6 +176,71 @@ describe('ServerFilterSelect 服务器筛选', () => {
     await user.type(input, 'legacy-offline-9')
     await waitFor(() => {
       expect(screen.getByTestId('picked').textContent).toBe('legacy-offline-9@null')
+    })
+  })
+})
+
+describe('仪表盘 i18n 键完整性回归（墙悬停不得回退原始键）', () => {
+  it('zh/en dashboard.wall 的 tipComputedAt / tipLiveness / tipLost 均有翻译', () => {
+    for (const lang of ['zh', 'en'] as const) {
+      for (const key of ['tipComputedAt', 'tipLiveness', 'tipLost']) {
+        const text = i18next.t(`dashboard.wall.${key}`, { lng: lang })
+        expect(text, `${lang} dashboard.wall.${key} 不得回退为原始键`).not.toBe(`dashboard.wall.${key}`)
+        expect(text.length).toBeGreaterThan(0)
+      }
+    }
+  })
+})
+
+describe('告警状态手动切换与 URL 同步', () => {
+  it('手动切到 open 后 URL status=open；切回全部后参数移除', async () => {
+    useScenario('normal')
+    // MemoryRouter 不写 window.location：用探针组件捕获路由内 location。
+    let currentSearch = ''
+    function LocationProbe() {
+      currentSearch = useLocation().search
+      return null
+    }
+    renderPage(
+      <>
+        <AlertEventsPage />
+        <LocationProbe />
+      </>,
+      ['/alert-events'],
+    )
+    const user = userEvent.setup()
+
+    // 等筛选控件就绪后操作（列表数据异步加载不阻塞筛选条渲染）
+    const statusFilter = await screen.findByRole('combobox', { name: /状态/ })
+    await user.click(statusFilter)
+    const openOption = await screen.findByRole('option', { name: /^待处理$/ })
+    await user.click(openOption)
+
+    await waitFor(() => {
+      expect(new URLSearchParams(currentSearch).get('status')).toBe('open')
+    })
+
+    // 切回全部后参数移除（回退即深链语义一致）
+    await user.click(statusFilter)
+    const allOption = await screen.findByRole('option', { name: /全部/ })
+    await user.click(allOption)
+    await waitFor(() => {
+      expect(new URLSearchParams(currentSearch).get('status')).toBeNull()
+    })
+  })
+})
+
+describe('服务器页健康等级深链清除徽标', () => {
+  it('?level=unhealthy 落页显示激活筛选徽标，点 × 后恢复全量', async () => {
+    useScenario('normal')
+    renderPage(<ServersPage />, ['/servers?level=unhealthy'])
+
+    const resetBtn = await screen.findByRole('button', { name: '重置筛选' }, { timeout: 5000 })
+    expect(resetBtn).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(resetBtn)
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '重置筛选' })).not.toBeInTheDocument()
     })
   })
 })

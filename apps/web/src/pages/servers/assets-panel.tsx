@@ -923,6 +923,25 @@ function AssetsPanelContent({
             </SelectContent>
           </Select>
 
+          {/* 健康等级激活筛选 chip：深链（?level=unhealthy）落页后必须一眼可见当前收窄口径，
+              且提供 × 一键清除回全量——此前只能意识到要去下拉里改回「全部」，深链用户根本想不到。 */}
+          {healthLevel !== 'all' && (
+            <Badge variant="warn" className="gap-1">
+              {t('cluster.servers.assets.filterHealth')}: {t(`dashboard.kpi.level${healthLevel.charAt(0).toUpperCase()}${healthLevel.slice(1)}`)}
+              <button
+                type="button"
+                className="ml-1 rounded-sm text-ink-3 hover:text-ink-1"
+                aria-label={t('observability.common.filterReset')}
+                onClick={() => {
+                  setHealthLevel('all')
+                  setPage(1)
+                }}
+              >
+                ×
+              </button>
+            </Badge>
+          )}
+
           {/* 待确认入口：收敛到吸顶条，点开在抽屉里处理，不占主列表版面 */}
           <Button variant="outline" size="sm" className="ml-auto gap-1.5" onClick={onOpenPending}>
             <Inbox className="size-3.5" />

@@ -450,6 +450,15 @@ export default function AlertEventsPage() {
           options={STATUSES.map((v) => ({ value: v, label: t(`observability.alertEvents.status.${v}`) }))}
           onChange={(value) => {
             setStatus(value)
+            // 手动切换同步回 URL：深链与手动操作是同一份过滤真源，
+            // 否则复制链接 / 刷新后回退到深链状态，与当前列表看到的不一致。
+            const next = new URLSearchParams(searchParams)
+            if (value === 'all') {
+              next.delete('status')
+            } else {
+              next.set('status', value)
+            }
+            setSearchParams(next, { replace: true })
             setPage(1)
             clearSelection()
           }}
