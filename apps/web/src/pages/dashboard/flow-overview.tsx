@@ -4,6 +4,7 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import { ChartLine } from 'lucide-react'
 
 import { CardActionLink, CardGridSkeleton, SectionHeader } from '@beacon/ui'
@@ -36,6 +37,15 @@ function toPoints(values: number[], max: number): { x: number; y: number }[] {
 
 function polyline(points: { x: number; y: number }[]): string {
   return points.map((p) => `${String(p.x)},${String(p.y)}`).join(' ')
+}
+
+/** 横轴时刻标签：取第 i 个桶的起始时间，格式化为 HH:mm；越界返回空串。 */
+function axisTime(buckets: { startAt: string }[], index: number): string {
+  const b = buckets[index]
+  if (b === undefined) return ''
+  return new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' }).format(
+    new Date(b.startAt),
+  )
 }
 
 // 端点未提供判定（防御保留）：连接流端点已随连接消息查询域交付；对未含该端点的旧版
@@ -142,6 +152,15 @@ export default function FlowOverview() {
                 {t('dashboard.flow.opens')}
               </span>
             </div>
+            {/* 图表带纵轴刻度：没有刻度时「曲线在 0 到 2 之间」与「0 到 200 之间」看起来一样。
+                与服务分析页的自绘风格保持一致（左侧刻度 + 底部时间轴）。 */}
+            <div className="flex gap-1.5">
+              <div className="flex shrink-0 flex-col justify-between text-[9px] leading-none text-ink-4 tnum">
+                <span>{yMax}</span>
+                <span>{Math.round(yMax / 2)}</span>
+                <span>0</span>
+              </div>
+              <div className="min-w-0 flex-1">
             {/* 自绘 SVG 面积 + 双折线 */}
             <svg
               viewBox={`0 0 ${String(VW)} ${String(VH)}`}
@@ -181,11 +200,26 @@ export default function FlowOverview() {
                 points={polyline(opensPts)}
               />
             </svg>
+                {/* 横轴：窗口首 / 中 / 尾三个时刻 */}
+                <div className="mt-1 flex justify-between text-[9px] leading-none text-ink-4 tnum">
+                  <span>{axisTime(buckets, 0)}</span>
+                  <span>{axisTime(buckets, Math.floor((buckets.length - 1) / 2))}</span>
+                  <span>{axisTime(buckets, Math.max(0, buckets.length - 1))}</span>
+                </div>
+              </div>
+            </div>
             {/* 底部摘要 */}
+            {/* 三个摘要数字都可下钻：点进去即按同一时间窗查连接明细 */}
             <div className="flex gap-3.5 border-t border-border pt-3">
-              <SummaryCell label={t('dashboard.flow.currentPlayers')} value={currentOnline} />
-              <SummaryCell label={t('dashboard.flow.currentOpens')} value={currentOpens} />
-              <SummaryCell label={t('dashboard.flow.peakOnline')} value={peakOnline} />
+              <Link to="/connections?window=1h" className="min-w-0 flex-1 rounded-md hover:bg-surface-2">
+                <SummaryCell label={t('dashboard.flow.currentPlayers')} value={currentOnline} />
+              </Link>
+              <Link to="/connections?window=1h" className="min-w-0 flex-1 rounded-md hover:bg-surface-2">
+                <SummaryCell label={t('dashboard.flow.currentOpens')} value={currentOpens} />
+              </Link>
+              <Link to="/connections?window=1h" className="min-w-0 flex-1 rounded-md hover:bg-surface-2">
+                <SummaryCell label={t('dashboard.flow.peakOnline')} value={peakOnline} />
+              </Link>
             </div>
           </div>
         )}

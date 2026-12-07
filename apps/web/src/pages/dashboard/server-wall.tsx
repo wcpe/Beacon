@@ -5,6 +5,7 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import { Network, Server } from 'lucide-react'
 
 import {
@@ -142,7 +143,13 @@ export default function ServerWall() {
               return (
                 <TableRow key={item.serverId}>
                   <TableCell>
-                    <div className="flex items-center gap-2 font-semibold text-ink-1">
+                    {/* 服务器名即下钻入口：整行套 Link 会破坏表格语义（tr 内嵌 a 不可访问），
+                        故把链接放在最左的名称上，键盘与右键新标签页都能正常工作。
+                        带上 keyword 让 /servers 落位即按该服收窄。 */}
+                    <Link
+                      to={`/servers?keyword=${encodeURIComponent(item.serverId)}`}
+                      className="group flex items-center gap-2 font-semibold text-ink-1 hover:text-brand-700"
+                    >
                       <span
                         className={cn(
                           'grid size-5 place-items-center rounded-md',
@@ -156,8 +163,8 @@ export default function ServerWall() {
                           <Server className="size-3" />
                         )}
                       </span>
-                      {item.serverId}
-                    </div>
+                      <span className="truncate group-hover:underline">{item.serverId}</span>
+                    </Link>
                   </TableCell>
                   <TableCell>
                     {item.zoneName ? (

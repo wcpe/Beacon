@@ -110,20 +110,33 @@ function LevelRow({
   name,
   value,
   total,
+  level,
 }: {
   color: string
   name: string
   value: number
   total: number
+  /** 对应的业务健康等级：点击时带 ?level= 收窄服务器列表 */
+  level: 'healthy' | 'degraded' | 'unhealthy'
 }) {
+  const { t } = useTranslation()
   const pct = total === 0 ? 0 : Math.round((value / total) * 100)
+  // 分级行可点：点「不健康 2」直接看那 2 台是谁，而不是先跳列表再自己筛。
+  // 计数为 0 时仍保留链接（列表会是空的），但降低不透明度表示无内容。
   return (
-    <div className="flex items-center gap-2 text-[12px]">
+    <Link
+      to={`/servers?level=${level}`}
+      className={cn(
+        'flex items-center gap-2 rounded-md px-1 py-0.5 text-[12px] hover:bg-surface-2',
+        value === 0 && 'opacity-60',
+      )}
+      aria-label={`${name} ${String(value)} ${t('dashboard.healthPanel.viewAll')}`}
+    >
       <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: color }} aria-hidden />
       <span className="text-ink-2">{name}</span>
       <span className="ml-auto font-bold text-ink-1 tnum">{value}</span>
       <span className="w-9 shrink-0 text-right text-[11px] text-ink-4 tnum">{pct}%</span>
-    </div>
+    </Link>
   )
 }
 
@@ -269,9 +282,9 @@ export default function HealthPanel({
       <div className="flex items-center gap-4">
         <BigRing healthy={healthy} degraded={degraded} unhealthy={unhealthy} />
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <LevelRow color="var(--ok)" name={t('dashboard.kpi.levelHealthy')} value={healthy} total={total} />
-          <LevelRow color="var(--warn)" name={t('dashboard.kpi.levelDegraded')} value={degraded} total={total} />
-          <LevelRow color="var(--crit)" name={t('dashboard.kpi.levelUnhealthy')} value={unhealthy} total={total} />
+          <LevelRow color="var(--ok)" name={t('dashboard.kpi.levelHealthy')} value={healthy} total={total} level="healthy" />
+          <LevelRow color="var(--warn)" name={t('dashboard.kpi.levelDegraded')} value={degraded} total={total} level="degraded" />
+          <LevelRow color="var(--crit)" name={t('dashboard.kpi.levelUnhealthy')} value={unhealthy} total={total} level="unhealthy" />
         </div>
       </div>
 

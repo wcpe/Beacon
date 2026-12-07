@@ -130,6 +130,19 @@ export default function KpiTrend({
 }: KpiTrendProps) {
   const path = buildPath(points)
   const last = points.length > 0 ? points[points.length - 1] : undefined
+
+  // 纵轴标度：取点列的最小/最大值。全等值时上下各留 1，避免画成一条贴边的直线。
+  const values = points.map((p) => p.value)
+  const rawMin = values.length > 0 ? Math.min(...values) : 0
+  const rawMax = values.length > 0 ? Math.max(...values) : 0
+  const yMin = rawMax === rawMin ? rawMax - 1 : rawMin
+  const yMax = rawMax === rawMin ? rawMax + 1 : rawMax
+
+  // 刻度短格式：k 级别压缩，其余保留一位小数（整数则不带小数点）
+  const fmtShort = (v: number): string => {
+    if (Math.abs(v) >= 1000) return `${(v / 1000).toFixed(1)}k`
+    return Number.isInteger(v) ? String(v) : v.toFixed(1)
+  }
   // 当前悬停的时间点索引；-1 表示没有悬停（显示「最新」而不是某个历史点）
   const [hoverIndex, setHoverIndex] = useState(-1)
   const hoverPoint = hoverIndex >= 0 ? points[hoverIndex] : undefined
@@ -215,39 +228,64 @@ export default function KpiTrend({
             </div>
           ) : (
             <>
-              <div className="relative mt-2">
-                <svg
-                  viewBox={`0 0 ${String(VW)} ${String(VH)}`}
-                  className="w-full"
-                  height={VH}
-                  role="img"
-                  aria-label={title}
-                >
-                  {/* 面积填充：只作视觉衬托，透明度压到很低，避免小图里过重 */}
-                  <path
-                    d={`${path} L${String(VW)},${String(VH)} L0,${String(VH)} Z`}
-                    fill={color}
-                    fillOpacity={0.12}
-                  />
-                  <path d={path} fill="none" stroke={color} strokeWidth={1.75} strokeLinejoin="round" />
-                  {/* 悬停指示竖线：让「我正在看哪个点」有明确落点 */}
-                  {hoverIndex >= 0 && (
-                    <line
-                      x1={xOfPoint(hoverIndex, points.length)}
-                      x2={xOfPoint(hoverIndex, points.length)}
-                      y1={0}
-                      y2={VH}
-                      stroke="var(--border)"
-                      strokeWidth={1}
-                      strokeDasharray="2 2"
-                    />
-                  )}
-                </svg>
+              <div className="mt-2 flex gap-1.5">
+                {/*
+                  纵轴：min / mid / max 三点标度。
+                  没有它，「曲线在 12 到 13 之间抖」和「在 0 到 20 之间抖」看起来一模一样——
+                  而后者才是真问题。刻度值取整处理，避免出现 12.37 这类读不出意义的数字。
+                */}
+                <div className="flex shrink-0 flex-col justify-between text-[9px] leading-none text-ink-4 tnum">
+                  {[yMax, (yMax + yMin) / 2, yMin].map((v, i) => (
+                    <span key={i}>{fmtShort(v)}</span>
+                  ))}
+                </div>
 
-                {/* 触摸/点击热区：每个数据点一个等宽透明列。用绝对定位的 <a>/<button>
-                    而不是在 <svg> 里画 <a>——SVG 内的点击热区在移动端表现不稳定，
-                    且无法用 title 提供原生提示。 */}
-                <div className="absolute inset-0 flex">
+                <div className="relative min-w-0 flex-1">
+                  <svg
+                    viewBox={`0 0 ${String(VW)} ${String(VH)}`}
+                    className="w-full"
+                    height={VH}
+                    role="img"
+                    aria-label={title}
+                  >
+                    {/* 网格：上/中/下三条水平参考线，与左侧刻度对齐 */}
+                    {[0, 0.5, 1].map((r) => (
+                      <line
+                        key={r}
+                        x1={0}
+                        x2={VW}
+                        y1={PAD + r * (VH - PAD * 2)}
+                        y2={PAD + r * (VH - PAD * 2)}
+                        stroke="var(--border)"
+                        strokeWidth={0.5}
+                        strokeOpacity={0.6}
+                      />
+                    ))}
+                    {/* 面积填充：只作视觉衬托，透明度压到很低，避免小图里过重 */}
+                    <path
+                      d={`${path} L${String(VW)},${String(VH)} L0,${String(VH)} Z`}
+                      fill={color}
+                      fillOpacity={0.12}
+                    />
+                    <path d={path} fill="none" stroke={color} strokeWidth={1.75} strokeLinejoin="round" />
+                    {/* 悬停指示竖线：让「我正在看哪个点」有明确落点 */}
+                    {hoverIndex >= 0 && (
+                      <line
+                        x1={xOfPoint(hoverIndex, points.length)}
+                        x2={xOfPoint(hoverIndex, points.length)}
+                        y1={0}
+                        y2={VH}
+                        stroke="var(--border)"
+                        strokeWidth={1}
+                        strokeDasharray="2 2"
+                      />
+                    )}
+                  </svg>
+
+                  {/* 触摸/点击热区：每个数据点一个等宽透明列。用绝对定位的 <a>/<button>
+                      而不是在 <svg> 里画 <a>——SVG 内的点击热区在移动端表现不稳定，
+                      且无法用 title 提供原生提示。 */}
+                  <div className="absolute inset-0 flex">
                   {points.map((p, i) => {
                     const label = `${fmtTime(p.tsMs)} · ${fmt(p.value)}${unit ?? ''}`
                     const cls =
@@ -294,6 +332,18 @@ export default function KpiTrend({
                       />
                     )
                   })}
+                  </div>
+                </div>
+              </div>
+
+              {/* 横轴：首 / 中 / 尾三个时间点。没有它无法判断「这段抖动是刚发生的还是半小时前」。
+                  与图形同宽（左刻度已占位，故此处用同样的 flex-1 容器对齐）。 */}
+              <div className="mt-0.5 flex gap-1.5">
+                <span className="shrink-0" style={{ width: '1.6rem' }} aria-hidden />
+                <div className="flex min-w-0 flex-1 justify-between text-[9px] leading-none text-ink-4 tnum">
+                  <span>{fmtTime(points[0]?.tsMs ?? 0)}</span>
+                  <span>{fmtTime(points[Math.floor((points.length - 1) / 2)]?.tsMs ?? 0)}</span>
+                  <span>{fmtTime(points[points.length - 1]?.tsMs ?? 0)}</span>
                 </div>
               </div>
 

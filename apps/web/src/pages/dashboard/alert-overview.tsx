@@ -4,6 +4,7 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import { CircleAlert, Info, TriangleAlert } from 'lucide-react'
 
 import { Badge, CardActionLink, CardGridSkeleton, SectionHeader, cn } from '@beacon/ui'
@@ -115,7 +116,16 @@ export default function AlertOverview() {
             {/* 类型分布条：哪一类告警在反复发生，比单纯的总数更有指向性 */}
             <div className="grid gap-1">
               {typeDist.map((d) => (
-                <div className="flex items-center gap-2" key={d.type}>
+                // 整行可点：点「哪一类」即带着该类型收窄告警列表。
+                // 0 值行也保留链接（列表会是空的），但降低不透明度表示无内容可看。
+                <Link
+                  to={`/alert-events?type=${encodeURIComponent(d.type)}`}
+                  className={cn(
+                    'flex items-center gap-2 rounded-md px-1 py-0.5 hover:bg-surface-2',
+                    d.count === 0 && 'opacity-60',
+                  )}
+                  key={d.type}
+                >
                   <span className="w-[7.5rem] shrink-0 truncate text-[11px] text-ink-3">
                     {t(`observability.alertEvents.type.${d.type}`)}
                   </span>
@@ -134,7 +144,7 @@ export default function AlertOverview() {
                   <span className="w-6 shrink-0 text-right text-[11px] font-semibold text-ink-2 tnum">
                     {d.count}
                   </span>
-                </div>
+                </Link>
               ))}
             </div>
             <ul className="flex max-h-[9.5rem] min-w-0 flex-col overflow-y-auto">
@@ -142,10 +152,12 @@ export default function AlertOverview() {
                 const meta = sevMeta(item.level)
                 const Icon = meta.icon
                 return (
-                  <li
-                    key={item.id}
-                    className="flex min-w-0 items-center gap-3 border-b border-border py-2 last:border-b-0"
-                  >
+                  <li key={item.id} className="border-b border-border last:border-b-0">
+                    {/* 行内容包进 Link：点某条告警直达该服，并带上告警 id 便于定位 */}
+                    <Link
+                      to={`/alert-events?serverId=${encodeURIComponent(item.serverId)}`}
+                      className="flex min-w-0 items-center gap-3 rounded-md py-2 hover:bg-surface-2"
+                    >
                     <span className={cn('grid size-[26px] shrink-0 place-items-center rounded-lg', meta.box)}>
                       <Icon className="size-[15px]" />
                     </span>
@@ -155,6 +167,7 @@ export default function AlertOverview() {
                         {alertSubtitle(item, t)}
                       </div>
                     </div>
+                    </Link>
                   </li>
                 )
               })}

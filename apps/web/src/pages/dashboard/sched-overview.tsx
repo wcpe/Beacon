@@ -3,6 +3,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import { Workflow } from 'lucide-react'
 
 import { CardActionLink, CardGridSkeleton, SectionHeader } from '@beacon/ui'
@@ -65,12 +66,16 @@ export default function SchedOverview() {
           <div className="grid gap-2.5">
             {/* 大号成功率 + KV */}
             <div className="flex items-center gap-5">
-              <div className="flex flex-col">
+              {/* 成功率可点：点它去看「为什么失败」比看数字本身有用 */}
+              <Link
+                to="/service-analysis?view=decisions"
+                className="flex flex-col rounded-md px-1 hover:bg-surface-2"
+              >
                 <div className="text-2xl leading-none font-bold tracking-[-1px] text-ink-1 tnum">
                   {data.successRatePercent}%
                 </div>
                 <div className="mt-1.5 text-[11.5px] text-ink-3">{t('dashboard.sched.successRate')}</div>
-              </div>
+              </Link>
               <div className="h-9 w-px bg-border" />
               <div className="flex flex-1 flex-col gap-1">
                 <KvRow label={t('dashboard.sched.total')} value={data.total} />
@@ -86,7 +91,12 @@ export default function SchedOverview() {
                 </div>
                 <div className="flex flex-col gap-2">
                   {failTop.map((reason) => (
-                    <div key={reason.reason} className="flex items-center gap-2.5 text-[12px]">
+                    // 每条失败原因可点：直达决策列表并按该原因筛选
+                    <Link
+                      key={reason.reason}
+                      to={`/service-analysis?view=decisions&result=failed&reason=${encodeURIComponent(reason.reason)}`}
+                      className="flex items-center gap-2.5 rounded-md px-1 text-[12px] hover:bg-surface-2"
+                    >
                       <span className="w-28 shrink-0 text-ink-2">{reason.reason}</span>
                       <span className="h-[7px] flex-1 overflow-hidden rounded-full bg-muted">
                         <span
@@ -95,7 +105,7 @@ export default function SchedOverview() {
                         />
                       </span>
                       <span className="w-7 text-right font-bold text-ink-1 tnum">{reason.count}</span>
-                    </div>
+                    </Link>
                   ))}
                 </div>
               </div>
