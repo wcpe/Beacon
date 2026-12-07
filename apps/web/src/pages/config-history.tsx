@@ -131,7 +131,14 @@ export default function ConfigHistoryPage() {
     {
       header: '',
       cell: (row) => (
-        <Button variant="ghost" size="sm" disabled={row.isRemoval} onClick={() => setViewVersionId(row.versionId)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={row.isRemoval}
+          onClick={() => {
+            setViewVersionId(row.versionId)
+          }}
+        >
           {t('delivery.configs.detail.versions.view')}
         </Button>
       ),
@@ -253,10 +260,11 @@ export default function ConfigHistoryPage() {
 }
 
 // splitScopeKey 把 `level:refId` 拆回两个值；非法形态返回空层，调用方据此禁用查询。
+// split 至少返回一个元素，故 level 恒为 string（空键拆出 ''，与「空层」语义一致），无需 ?? 兜底。
 function splitScopeKey(key: string): [string, number] {
   const [level, rawRefId] = key.split(':')
   const refId = Number(rawRefId)
-  return [level ?? '', Number.isFinite(refId) ? refId : 0]
+  return [level, Number.isFinite(refId) ? refId : 0]
 }
 
 // formatTime 把 ISO 时间渲染成与其它页面一致的本地化短格式。
