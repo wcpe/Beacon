@@ -7,7 +7,7 @@ import type { ReactNode } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Activity,
   Ban,
@@ -172,6 +172,7 @@ function AssetsPanelContent({
   initialKeyword = '',
   initialLevel = 'all',
 }: AssetsPanelProps) {
+  const [searchParams, setSearchParams] = useSearchParams()
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   // FR-178：顶栏 env 作用域与页内命名空间合成受限请求范围。
@@ -934,6 +935,12 @@ function AssetsPanelContent({
                 aria-label={t('observability.common.filterReset')}
                 onClick={() => {
                   setHealthLevel('all')
+                  // 同步摘掉 URL 里的 level：否则刷新或复制链接后深链又把过滤加回来。
+                  if (searchParams.get('level') !== null) {
+                    const next = new URLSearchParams(searchParams)
+                    next.delete('level')
+                    setSearchParams(next, { replace: true })
+                  }
                   setPage(1)
                 }}
               >

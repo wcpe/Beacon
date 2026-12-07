@@ -111,9 +111,20 @@ export default function ServerFilterSelect({
   // 点选路径由 onPickOption 还原复合身份并把裸 serverId 回写给调用方。
   const options = useMemo(() => {
     const items: ServerItem[] = query.data ?? []
-    return items.map((s) => ({
+    const raw = items.map((s) => ({
       value: `${String(s.namespaceId)}:${s.serverId}`,
+      namespaceId: s.namespaceId,
       label: s.zoneName === null ? s.serverId : `${s.serverId} · ${s.zoneName}`,
+    }))
+    // 跨 namespace 同名服且小区名也相同（或无小区）时标签完全一致：
+    // 追加 namespace 后缀，否则用户无法判断自己点的是哪一台。
+    const labelCounts = new Map<string, number>()
+    for (const o of raw) {
+      labelCounts.set(o.label, (labelCounts.get(o.label) ?? 0) + 1)
+    }
+    return raw.map((o) => ({
+      value: o.value,
+      label: (labelCounts.get(o.label) ?? 0) > 1 ? `${o.label} @ns${String(o.namespaceId)}` : o.label,
     }))
   }, [query.data])
 

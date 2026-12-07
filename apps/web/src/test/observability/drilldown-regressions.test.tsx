@@ -33,6 +33,56 @@ function renderAt(path: string) {
   return renderPage(<ServiceAnalysisPage />, [path])
 }
 
+
+describe('决策面板手动切换结果后清除互斥的失败原因', () => {
+  it('深链带入 reason 后手动切到「成功」，后续请求不再携带 reason', async () => {
+    useScenario('normal')
+    const seen: string[] = []
+    server.use(
+      http.get('/admin/v2/sched-decisions', ({ request }) => {
+        seen.push(request.url)
+        return HttpResponse.json({ items: [], total: 0 })
+      }),
+    )
+    renderAt('/service-analysis?view=decisions&result=failed&reason=no_candidate')
+    await screen.findByText('当前时间窗与筛选条件下无调度决策')
+
+    const user = userEvent.setup()
+    const resultFilter = await screen.findByRole('combobox', { name: /结果/ })
+    await user.click(resultFilter)
+    const successOption = await screen.findByRole('option', { name: /成功/ })
+    await user.click(successOption)
+
+    await waitFor(() => {
+      const urls = seen.map((u) => new URL(u))
+      const successReqs = urls.filter((u) => u.searchParams.get('result') === 'success')
+      expect(successReqs.length).toBeGreaterThan(0)
+      // 成功查询与失败原因互斥：切换后发出的请求一律不得再带 reason
+      expect(successReqs.every((u) => u.searchParams.get('reason') === null)).toBe(true)
+    })
+  })
+})
+
+describe('指标趋势名册覆盖归档服务器', () => {
+  it('series 名册请求使用资产列表 lifecycleStatus=all（归档服保留期指标不被交集隐藏）', async () => {
+    useScenario('normal')
+    const seen: string[] = []
+    server.use(
+      http.get('/admin/v2/servers', ({ request }) => {
+        seen.push(request.url)
+        return HttpResponse.json({ items: [], total: 0 })
+      }),
+    )
+    renderAt('/service-analysis?view=series')
+
+    await waitFor(() => {
+      const urls = seen.map((u) => new URL(u))
+      expect(urls.length).toBeGreaterThan(0)
+      expect(urls.some((u) => u.searchParams.get('lifecycleStatus') === 'all')).toBe(true)
+    }, { timeout: 5000 })
+  })
+})
+
 describe('调度失败原因下钻（不得混入成功与无关记录）', () => {
   it('?view=decisions&result=failed&reason=no_candidate 直达后请求携带 reason 精确过滤', async () => {
     useScenario('normal')
@@ -241,6 +291,29 @@ describe('服务器页健康等级深链清除徽标', () => {
     await user.click(resetBtn)
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: '重置筛选' })).not.toBeInTheDocument()
+    })
+  })
+
+  it('点 × 清除徽标时同步摘除 URL ?level（刷新后深链不再复活过滤）', async () => {
+    useScenario('normal')
+    let currentSearch = ''
+    function LocationProbe() {
+      currentSearch = useLocation().search
+      return null
+    }
+    renderPage(
+      <>
+        <ServersPage />
+        <LocationProbe />
+      </>,
+      ['/servers?level=unhealthy'],
+    )
+
+    const resetBtn = await screen.findByRole('button', { name: '重置筛选' }, { timeout: 5000 })
+    const user = userEvent.setup()
+    await user.click(resetBtn)
+    await waitFor(() => {
+      expect(new URLSearchParams(currentSearch).get('level')).toBeNull()
     })
   })
 })

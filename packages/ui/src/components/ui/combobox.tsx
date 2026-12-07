@@ -214,6 +214,8 @@ export function Combobox({
     e.stopPropagation()
     onChange('')
     setQuery('')
+    // 清空同样作用于服务端关键字：否则请求仍带旧关键字，候选永远只剩旧搜索子集。
+    onSearchInput?.('')
   }
 
   // 是否展示清空按钮：启用 clearable、值非空、未禁用

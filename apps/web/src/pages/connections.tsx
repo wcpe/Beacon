@@ -127,6 +127,8 @@ export default function ConnectionsPage() {
   useEffect(() => {
     // cursor.reset 是 useCallback 稳定引用，只需随 scopeKey 变化重置。
     cursor.reset()
+    // 观测范围切换后点选候选的 namespace 归属随之失效：继续覆盖会把查询锁死在旧范围。
+    setServerNamespaceId(null)
   }, [scopeKey, cursor.reset])
 
   // 查询防护：精确 connId 始终可查；热查询有时间窗即可；冷查询仍须 serverId / playerUuid
@@ -146,6 +148,9 @@ export default function ConnectionsPage() {
       closeKind: closeKind === 'all' ? undefined : closeKind,
       windowKey,
       cold,
+      // 桶级下钻的精确时段在补充筛选后继续保留（它就是下钻上下文）；
+      // 用户显式改时间窗后才回落到窗口语义——否则窗口选择器在深链态下变成摆设。
+      ...(committed.rangeMs !== undefined && windowKey === initialWindowKey ? { rangeMs: committed.rangeMs } : {}),
     })
   }
 

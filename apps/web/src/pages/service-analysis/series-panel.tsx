@@ -23,10 +23,12 @@ import {
 import PageAsyncSection from '../../features/shared/page-async-section'
 import type { MetricsSeriesPoint } from '@beacon/contracts'
 
-import { fetchAllHealthList, fetchMetricsSeriesForServers } from '../../api/metrics'
+import { fetchMetricsSeriesForServers } from '../../api/metrics'
+import { fetchServers } from '../../api/cluster'
+import { fetchAllPagedItems } from '../../api/http'
 import FilterSelect from '../../features/observability/filter-select'
 import WindowSelect, { WINDOW_MS, type WindowKey } from '../../features/observability/window-select'
-import { useObservationScopeQuery } from '../../features/env/use-env-scope'
+import { useEnvNamespaceScope, useEnvScopePending, useObservationScopeQuery } from '../../features/env/use-env-scope'
 
 // 可选指标 → MetricsSeriesPoint 字段与展示
 const METRICS = ['cpu', 'tps', 'mem', 'online'] as const
@@ -86,9 +88,25 @@ export default function SeriesPanel({
   // 权威范围内集合求交：页眉收窄后，范围外选服不能继续驱动时序查询——
   // 服务端遇一台范围外服务器即整单拒绝，范围内服的曲线也会被连坐隐藏。
   // 交集只影响查询，不清除用户持久化的选服（那些服在其它范围下仍有效）。
+  // 求交名册用资产列表（含归档 / 墓碑，lifecycleStatus=all）而非健康列表：
+  // 健康列表只含在册服——服务器归档后保留期内的历史指标会被交集误杀。
+  // 名册的用途只是「判断选服是否落在页眉范围内的某个 namespace」，不是在线状态。
+  const envScope = useEnvNamespaceScope()
+  const envPending = useEnvScopePending()
   const scopeRoster = useQuery({
-    queryKey: ['service-analysis', 'series-roster', scopeQuery],
-    queryFn: () => fetchAllHealthList(scopeQuery),
+    queryKey: ['service-analysis', 'series-roster', envScope],
+    queryFn: async () => {
+      const fetchAll = (namespaceId?: number) =>
+        fetchAllPagedItems(200, (page, pageSize) =>
+          fetchServers({ ...(namespaceId === undefined ? {} : { namespaceId }), lifecycleStatus: 'all', page, pageSize }),
+        )
+      if (envScope === null) {
+        return fetchAll()
+      }
+      const pages = await Promise.all(envScope.map((ns) => fetchAll(ns)))
+      return pages.flat()
+    },
+    enabled: !envPending,
     staleTime: 60_000,
   })
   const inScopeIds = useMemo(

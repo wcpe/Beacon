@@ -203,6 +203,11 @@ export default function DecisionsPanel() {
           }))}
           onChange={(value) => {
             setResult(value)
+            // reason 只对失败决策有意义：用户切到「成功 / 全部」是显式改变查询意图，
+            // 若保留深链带入的失败原因，两个互斥条件叠加只会得到永远为空的列表。
+            if (value !== 'failed') {
+              setReason('')
+            }
             resetPaging()
           }}
         />

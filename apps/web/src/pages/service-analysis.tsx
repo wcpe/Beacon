@@ -107,8 +107,11 @@ export default function ServiceAnalysisPage() {
     return isPanelTab(view) ? view : 'series'
   })
 
-  // 生效选服：深链临时集合优先；无深链时用持久化集合。
-  const effectivePersisted = deepLinkIds ?? persistedIds
+  // 用户显式增删 / 清空后接管选服：深链临时集合只作初始基底，
+  // 否则深链态下勾选和清空永远被 URL 顶掉、操作毫无效果。
+  const [userTouched, setUserTouched] = useState(false)
+  // 生效选服：未被用户接管前深链临时集合优先；无深链时用持久化集合。
+  const effectivePersisted = userTouched ? persistedIds : (deepLinkIds ?? persistedIds)
   const selected = useMemo(() => new Set(effectivePersisted), [effectivePersisted])
 
   // 选服集合由 ServerPicker 按服务端分页维护；这里不能拿首批页面剪掉后续已选项。
@@ -120,10 +123,12 @@ export default function ServiceAnalysisPage() {
     } else {
       next.add(serverId)
     }
+    setUserTouched(true)
     setServiceAnalysisSelected(next)
   }
 
   const clearSelected = () => {
+    setUserTouched(true)
     setServiceAnalysisSelected([])
   }
 
