@@ -44,9 +44,11 @@ func FoldColumnSQL(dialect, column string) string {
 		return "beacon_unicode_lower(" + column + ")"
 	}
 	if dialect == "mysql" {
-		// MySQL 的 utf8mb4 排序规则本身做大小写不敏感匹配；额外 LOWER 反而会按
-		// 服务端认识的 Unicode 版本改写列值，导致较新字符连原样完全匹配都失真。
-		return column
+		// 不能依赖列自身排序规则：utf8mb4_bin 等二进制排序规则会把大小写差异当不同值。
+		// 显式转 utf8mb4 后套用大小写不敏感排序规则；CONVERT 同时避免列继承 utf8mb3/utf8
+		// 时直接 COLLATE utf8mb4_* 的字符集不匹配。查询仍保留原文精确分支，较新 Unicode
+		// 字符即使排序规则折叠不完整也不会失去原样命中。
+		return "CONVERT(" + column + " USING utf8mb4) COLLATE utf8mb4_unicode_ci"
 	}
 	return "LOWER(" + column + ")"
 }
