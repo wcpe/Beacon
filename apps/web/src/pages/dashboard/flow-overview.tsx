@@ -160,7 +160,7 @@ export default function FlowOverview() {
                 <span>{Math.round(yMax / 2)}</span>
                 <span>0</span>
               </div>
-              <div className="min-w-0 flex-1">
+              <div className="relative min-w-0 flex-1">
             {/* 自绘 SVG 面积 + 双折线 */}
             <svg
               viewBox={`0 0 ${String(VW)} ${String(VH)}`}
@@ -200,6 +200,22 @@ export default function FlowOverview() {
                 points={polyline(opensPts)}
               />
             </svg>
+                {/* 逐桶热区：每个时间桶一段透明列，悬停给出该时刻的在线/新建并可点击下钻。
+                    图表本身只是线条，读不出「哪个点是多少」——这里把数据摊平。 */}
+                <div className="absolute inset-0 flex">
+                  {buckets.map((b) => {
+                    const label = `${axisTime([b], 0)} · 在线 ${String(b.estimatedOpen)} · 新建 ${String(b.opens)}`
+                    return (
+                      <Link
+                        key={b.startAt}
+                        to={`/connections?window=1h&at=${String(Date.parse(b.startAt))}`}
+                        title={label}
+                        aria-label={label}
+                        className="block h-full flex-1 hover:bg-brand-50/40"
+                      />
+                    )
+                  })}
+                </div>
                 {/* 横轴：窗口首 / 中 / 尾三个时刻 */}
                 <div className="mt-1 flex justify-between text-[9px] leading-none text-ink-4 tnum">
                   <span>{axisTime(buckets, 0)}</span>

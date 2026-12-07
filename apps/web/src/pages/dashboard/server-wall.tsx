@@ -6,6 +6,7 @@ import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { HoverCard } from 'radix-ui'
 import { Network, Server } from 'lucide-react'
 
 import {
@@ -170,25 +171,91 @@ export default function ServerWall() {
                     {/* 服务器名即下钻入口：整行套 Link 会破坏表格语义（tr 内嵌 a 不可访问），
                         故把链接放在最左的名称上，键盘与右键新标签页都能正常工作。
                         带上 keyword 让 /servers 落位即按该服收窄。 */}
-                    <Link
-                      to={`/servers?keyword=${encodeURIComponent(item.serverId)}`}
-                      className="group flex items-center gap-2 font-semibold text-ink-1 hover:text-brand-700"
-                    >
-                      <span
-                        className={cn(
-                          'grid size-5 place-items-center rounded-md',
-                          isProxy ? 'bg-brand-100 text-brand-600' : 'bg-brand-50 text-brand',
-                        )}
-                        aria-hidden
-                      >
-                        {isProxy ? (
-                          <Network className="size-3" />
-                        ) : (
-                          <Server className="size-3" />
-                        )}
-                      </span>
-                      <span className="truncate group-hover:underline">{item.serverId}</span>
-                    </Link>
+                    <HoverCard.Root openDelay={160} closeDelay={60}>
+                      <HoverCard.Trigger asChild>
+                        <Link
+                          to={`/servers?keyword=${encodeURIComponent(item.serverId)}`}
+                          className="group flex items-center gap-2 font-semibold text-ink-1 hover:text-brand-700"
+                        >
+                          <span
+                            className={cn(
+                              'grid size-5 place-items-center rounded-md',
+                              isProxy ? 'bg-brand-100 text-brand-600' : 'bg-brand-50 text-brand',
+                            )}
+                            aria-hidden
+                          >
+                            {isProxy ? (
+                              <Network className="size-3" />
+                            ) : (
+                              <Server className="size-3" />
+                            )}
+                          </span>
+                          <span className="truncate group-hover:underline">{item.serverId}</span>
+                        </Link>
+                      </HoverCard.Trigger>
+                      <HoverCard.Portal>
+                        <HoverCard.Content
+                          side="right"
+                          align="start"
+                          sideOffset={8}
+                          collisionPadding={12}
+                          className="z-50 w-[16rem] rounded-xl border border-border bg-card p-3 shadow-pop data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className={cn('size-2 shrink-0 rounded-full', levelSolid(meta.level))} aria-hidden />
+                            <span className="truncate text-[12.5px] font-semibold text-ink-1">{item.serverId}</span>
+                            <span className="ml-auto text-[12px] font-bold text-ink-1 tnum">{item.score}</span>
+                          </div>
+                          <dl className="mt-2 grid gap-1 border-t border-border pt-2 text-[11px]">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <dt className="text-ink-4">{t('dashboard.wall.tipStatus')}</dt>
+                              <dd className="font-medium text-ink-2">{t(meta.labelKey)}</dd>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-2">
+                              <dt className="text-ink-4">{t('dashboard.wall.tipKind')}</dt>
+                              <dd className="font-medium text-ink-2">
+                                {isProxy ? t('dashboard.wall.tipProxy') : t('dashboard.wall.tipBackend')}
+                              </dd>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-2">
+                              <dt className="text-ink-4">{t('dashboard.wall.zone')}</dt>
+                              <dd className="truncate font-medium text-ink-2">
+                                {item.zoneName ?? t('dashboard.wall.unassigned')}
+                              </dd>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-2">
+                              <dt className="text-ink-4">{t('dashboard.wall.tipSchedulable')}</dt>
+                              <dd className="font-medium text-ink-2">
+                                {item.schedulable ? t('dashboard.wall.tipYes') : t('dashboard.wall.tipNo')}
+                              </dd>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-2">
+                              <dt className="text-ink-4">{t('dashboard.wall.tipSampledAt')}</dt>
+                              <dd className="font-medium text-ink-2 tnum">
+                                {new Intl.DateTimeFormat('zh-CN', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  second: '2-digit',
+                                }).format(new Date(item.sampledAtMs))}
+                              </dd>
+                            </div>
+                          </dl>
+                          {item.reasons.length > 0 && (
+                            <div className="mt-2 border-t border-border pt-2">
+                              <div className="text-[11px] text-ink-4">{t('dashboard.wall.tipReasons')}</div>
+                              <ul className="mt-1 grid gap-0.5">
+                                {item.reasons.slice(0, 4).map((r) => (
+                                  <li className="truncate text-[11px] text-ink-2" key={r} title={r}>
+                                    · {r}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                          <p className="mt-2 text-[10.5px] text-ink-4">{t('dashboard.wall.tipClick')}</p>
+                        </HoverCard.Content>
+                      </HoverCard.Portal>
+                    </HoverCard.Root>
                   </TableCell>
                   <TableCell>
                     {item.zoneName ? (
