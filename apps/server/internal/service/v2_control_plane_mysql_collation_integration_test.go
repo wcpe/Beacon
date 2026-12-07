@@ -3,6 +3,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/wcpe/Beacon/apps/server/internal/model"
@@ -47,5 +48,30 @@ func TestListServersKeywordCaseInsensitiveUnderBinaryCollationMySQL(t *testing.T
 	views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: "game.01", PageSize: 20})
 	if err != nil || total != 0 || len(views) != 0 {
 		t.Fatalf("REGEXP 元字符必须按字面量匹配，total=%d views=%+v err=%v", total, views, err)
+	}
+
+	if err := db.Exec(`
+		ALTER TABLE ` + "`server`" + `
+		  MODIFY ` + "`server_id`" + ` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+		  MODIFY ` + "`display_name`" + ` varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL
+	`).Error; err != nil {
+		t.Fatalf("把 server 文本列改为 utf8mb4_unicode_ci 失败: %v", err)
+	}
+	for _, item := range []*model.Server{
+		{NamespaceID: ns.ID, ServerID: "Game-02", DisplayName: strings.Repeat("a", 20) + "X", Kind: model.ServerKindBackend},
+		{NamespaceID: ns.ID, ServerID: "Game-03", DisplayName: "Strasse", Kind: model.ServerKindBackend},
+	} {
+		if err := db.Create(item).Error; err != nil {
+			t.Fatalf("创建 unicode_ci 回归服务器失败: %v", err)
+		}
+	}
+
+	views, total, err = svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: "straße", PageSize: 20})
+	if err != nil || total != 1 || len(views) != 1 || views[0].ServerID != "Game-01" {
+		t.Fatalf("unicode_ci 下 UTF-8 字节正则不得把 ß 展开成 ss，total=%d views=%+v err=%v", total, views, err)
+	}
+	views, total, err = svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: strings.Repeat("a", 20) + "z", PageSize: 20})
+	if err != nil || total != 0 || len(views) != 0 {
+		t.Fatalf("长前缀不匹配不得触发 REGEXP 回溯超时，total=%d views=%+v err=%v", total, views, err)
 	}
 }
