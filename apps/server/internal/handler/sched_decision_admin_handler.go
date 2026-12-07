@@ -84,9 +84,9 @@ func (h *SchedDecisionAdminHandler) List(w http.ResponseWriter, r *http.Request)
 		Result:     q.Get("result"),
 		FailReason: q.Get("reason"),
 		FromMs:     fromMs,
-		ToMs:     toMs,
-		Page:     intQuery(q.Get("page")),
-		PageSize: intQuery(q.Get("pageSize")),
+		ToMs:       toMs,
+		Page:       intQuery(q.Get("page")),
+		PageSize:   intQuery(q.Get("pageSize")),
 	})
 	if err != nil {
 		render.WriteError(w, r, err)
