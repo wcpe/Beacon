@@ -123,6 +123,25 @@ func mcpProductionModeEnabled(cfg config.MCPConfig) bool {
 	return cfg.Enabled && cfg.ProductionMode
 }
 
+// logConfigDeliveryFeature 在能力关闭时打一行启动提示（FR-284 / FR-285）。
+//
+// 抽成独立函数而不是写在 run 里：run 的分支数已到 gocyclo 上限，
+// 再内联一个「关闭时说什么」的分支就会越过门禁，而这段提示本身与装配逻辑无关。
+// 开启时**不打日志**：那是既有行为，启动横幅不需要为默认情形多一行噪声。
+func logConfigDeliveryFeature(feature config.ConfigDeliveryFeature) {
+	if feature.Enabled {
+		return
+	}
+	readOnlyNote := "同时不提供历史只读查询（read-only-gateway=false）"
+	if feature.ReadOnlyGateway {
+		readOnlyNote = "历史只读查询仍可用（read-only-gateway=true），所有写端点一律 404"
+	}
+	slog.Info("配置下发能力已关闭（features.config-delivery.enabled=false）：" +
+		"配置中心 / 文件资产 / 交付变更单 / 覆盖集四组能力的写路由、MCP 工具与前端入口均不提供；" +
+		readOnlyNote + "；数据导出端点 POST /admin/v1/export/config-delivery 仍可用；" +
+		"拓扑 / 调度 / 消息 / 健康 / 身份 / 审计 / 告警不受影响")
+}
+
 func runApprovalWorker(ctx context.Context, worker *service.ApprovalWorker) {
 	if err := worker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		slog.Error("审批执行器异常退出", "错误", err)
@@ -352,8 +371,24 @@ func run() error {
 	// 而本端点恰是排障时最需要可用的——事故症状会在这里原样复现。经 store.NewBoundedPinger
 	// 拿到包装层（继承 call 预算），拿不到时它自行回退到原生池的 PingContext（仍可被 ctx 中断）。
 	// 采样器启用状态从设置 store 读、热生效（FR-61）：metric.enabled 改了页眉即反映新值。
+	// 配置下发能力总开关（FR-284，见 docs/specs/config-delivery-feature-gate/spec.md）：
+	// 启动项、非热改。**必须在使用之前**写入，有两处消费方：
+	//  1) MCP 工具可发现性（server.mcpToolDiscoverable 经 server.SetConfigDeliveryFeature 读包级开关）；
+	//  2) 前端入口与 system-status 报告（下面 systemService.SetConfigDeliveryFeature）。
+	// 路由挂载走 NewRouter 的 Handlers.Features，在装配末尾一次性读取同一个值。
+	server.SetConfigDeliveryFeature(cfg.Features.ConfigDelivery.Enabled)
+	// 关闭态只读网关（FR-285，spec §9.3）：同样启动项，同样在路由装配前写入。
+	// 只在 enabled=false 时有意义；enabled=true 时全部端点本来就在，网关判定直接跳过它。
+	server.SetConfigDeliveryReadOnlyGateway(cfg.Features.ConfigDelivery.ReadOnlyGateway)
+	logConfigDeliveryFeature(cfg.Features.ConfigDelivery)
+
 	systemService := service.NewSystemService(version.Version, startedAt, store.NewBoundedPinger(db), registry,
 		func() bool { return settingsService.GetBool(service.SettingMetricEnabled) }, cpuSampler)
+	// 把开关报告给前端（FR-284）：菜单与路由据此收敛，避免同一二进制要两套构建产物。
+	systemService.SetConfigDeliveryFeature(func() bool { return cfg.Features.ConfigDelivery.Enabled })
+	// 关闭态只读网关（FR-285，spec §9.3）：前端据此渲染「历史查看」入口，
+	// 而不是把整组菜单藏起来——历史可查是审计追溯的前提。
+	systemService.SetConfigDeliveryReadOnlyGateway(func() bool { return cfg.Features.ConfigDelivery.ReadOnlyGateway })
 	systemHandler := handler.NewSystemHandler(systemService)
 
 	// 流量调度（FR-10）：drain 标记落 DB + 落位建议（query-only），控制面只给决策不执行玩家连接（ADR-0017）
@@ -512,6 +547,12 @@ func run() error {
 		repository.NewFileAssetRepository(db), repository.NewFileAssetScanRepository(db), commandRepo, auditRepo)
 	assetService.SetNotifier(notifier)
 	v2AssetsHandler := handler.NewV2AssetsHandler(assetService)
+
+	// 配置下发数据导出（FR-285，spec §9.1）：把配置 / 文件资产 / 交付 / 覆盖集四组表连同全部历史版本
+	// 打成 tar.gz 供 JM 导入。**不随 FR-284 开关消失**——关闭配置能力后它才是主要通道。
+	// 直读原表行（含敏感内容原文），导出操作本身入审计。
+	configDeliveryExportHandler := handler.NewConfigDeliveryExportHandler(
+		service.NewConfigDeliveryExportService(db, auditRepo, version.Version))
 
 	// 文件资产内容预览 / diff / 敏感规则（FR-164，见 spec §4.5/§4.6/§4.7）：控制面不存文件内容，
 	// 经 asset-read 命令下发向 agent 现取 + 内存中继同步透传。复用 commandRepo（命令生命周期）/ notifier（唤醒 agent）/
@@ -887,7 +928,7 @@ func run() error {
 	router := server.NewRouter(server.Handlers{
 		Namespace: nsHandler, Env: envHandler, V2: v2ControlPlaneHandler, V2Metrics: v2MetricsHandler, V2Health: v2HealthHandler, V2Sched: v2SchedHandler, V2Connection: v2ConnectionHandler, V2Message: v2MessageHandler, V2Roster: v2RosterHandler, V2ConnectionAdmin: v2ConnectionAdminHandler, V2MessageAdmin: v2MessageAdminHandler, V2Archive: v2ArchiveHandler, V2ConfigCenter: v2ConfigCenterHandler, V2Assets: v2AssetsHandler, V2AgentSettings: v2AgentSettingsHandler, AgentSettings: agentSettingsHandler, Delivery: deliveryHandler, DeliveryStream: deliveryStreamHandler, DeliveryAgent: deliveryAgentHandler, SchedDecision: schedDecisionAdminHandler, Config: configHandler, File: fileHandler, OverrideSet: overrideSetHandler,
 		Agent: agentHandler, Stream: streamHandler, Instance: instanceHandler, Topology: topologyHandler, Zone: zoneHandler, Scheduling: schedulingHandler,
-		Audit: auditHandler, Alert: alertHandler, AlertEvent: alertEventHandler, Metric: metricHandler, System: systemHandler, Observability: observabilityHandler, CommandObserve: commandObserveHandler, Update: updateHandler, Auth: authHandler, APIKey: apiKeyHandler, MCPOAuth: mcpOAuthHandler, MCPConfig: mcpConfigHandler, MCPProtocol: mcpProtocolHandler, MCPInvocation: mcpInvocationHandler, Approval: approvalHandler, Command: commandHandler, Browse: browseHandler, Asset: assetHandler, FileSync: fileSyncHandler, AgentLog: agentLogHandler, ReverseFetchTask: reverseFetchTaskHandler, ReverseFetchRule: reverseFetchIgnoreRuleHandler, Settings: settingsHandler, ReversibleOp: reversibleOpHandler, HTTPMetrics: metricsSet, Web: embedweb.Handler(dist),
+		Audit: auditHandler, Alert: alertHandler, AlertEvent: alertEventHandler, Metric: metricHandler, System: systemHandler, Observability: observabilityHandler, CommandObserve: commandObserveHandler, Update: updateHandler, Auth: authHandler, APIKey: apiKeyHandler, MCPOAuth: mcpOAuthHandler, MCPConfig: mcpConfigHandler, MCPProtocol: mcpProtocolHandler, MCPInvocation: mcpInvocationHandler, Approval: approvalHandler, Command: commandHandler, Browse: browseHandler, Asset: assetHandler, FileSync: fileSyncHandler, AgentLog: agentLogHandler, ReverseFetchTask: reverseFetchTaskHandler, ReverseFetchRule: reverseFetchIgnoreRuleHandler, Settings: settingsHandler, ReversibleOp: reversibleOpHandler, ConfigDeliveryExport: configDeliveryExportHandler, HTTPMetrics: metricsSet, Web: embedweb.Handler(dist),
 	}, cfg.AgentToken, authn, apiKeyService, auditRepo)
 
 	srv := &http.Server{

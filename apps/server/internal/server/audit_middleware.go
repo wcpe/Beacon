@@ -103,6 +103,9 @@ var coveredWriteRoutes = map[string]struct{}{
 	"POST /admin/v1/file-sync/tasks/{id}/pause":     {},
 	"POST /admin/v1/file-sync/tasks/{id}/resume":    {},
 	"POST /admin/v1/file-sync/tasks/{id}/terminate": {},
+	// 配置下发数据导出（FR-285，spec §9.2）：service 在写出响应前自记 export.config-delivery 专项审计
+	// （含导出分组 / 行数 / 字节数，绝不含配置正文），故兜底跳过防双记。
+	"POST /admin/v1/export/config-delivery": {},
 	// 反向抓取受管任务·提交选定 / 取消（FR-58：file.reverse-fetch-submit / cancel，各在事务内或服务内自记专项审计）
 	"POST /admin/v1/reverse-fetch/tasks/{id}/submit": {},
 	"POST /admin/v1/reverse-fetch/tasks/{id}/cancel": {},

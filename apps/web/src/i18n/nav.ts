@@ -25,6 +25,8 @@ export const nav = {
   configs: '配置中心',
   changes: '变更单',
   changesHistory: '交付历史',
+  // 关闭态只读历史（FR-285）：配置能力关闭后仅保留的「查看历史」入口
+  configHistory: '配置历史',
   settings: '运维设置',
   system: '控制面健康',
   systemVersion: '版本与更新',

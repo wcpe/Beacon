@@ -10,6 +10,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { fetchSystemStatus } from '../api/system'
 import { DASHBOARD_PAGE, NAV_GROUPS, type NavPage } from '../routes'
 import { useShellStore } from '../store'
+import { useFeatureGates, visibleNavGroups } from './use-feature-gates'
 
 /** 展开宽 / 折叠图标轨宽（不含左侧外沿） */
 export const SIDEBAR_WIDTH_EXPANDED = 208
@@ -153,6 +154,10 @@ function SidebarBody({
   const { t } = useTranslation()
   // 折叠按钮已移入侧栏内部，直接读 store 的切换动作（桌面与抽屉共用同一份状态）
   const toggleSidebar = useShellStore((state) => state.toggleSidebar)
+  // 功能门禁（FR-284）：配置下发能力关闭时，配置 / 资产 / 变更单三组入口不渲染。
+  // 过滤逻辑收在 visibleNavGroups（纯函数、可单测），此处只管取门禁值。
+  const gates = useFeatureGates()
+  const navGroups = visibleNavGroups(NAV_GROUPS, gates)
 
   return (
     <>
@@ -229,7 +234,7 @@ function SidebarBody({
         <div className="grid gap-px">
           <SidebarNavItem collapsed={collapsed} page={DASHBOARD_PAGE} onNavigate={onNavigate} />
         </div>
-        {NAV_GROUPS.map((group) => (
+        {navGroups.map((group) => (
           <div key={group.titleKey}>
             {/* 折叠时不再画分隔线，与侧栏视觉打通 */}
             {!collapsed && (

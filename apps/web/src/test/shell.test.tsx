@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import type { SystemStatus } from '@beacon/contracts'
+
 import AppShell from '../shell/app-shell'
 import DocumentTitle from '../shell/document-title'
 import {
@@ -11,14 +13,47 @@ import {
   SIDEBAR_WIDTH_COLLAPSED,
   SIDEBAR_WIDTH_EXPANDED,
 } from '../shell/sidebar'
+import { CONTROL_PLANE_RESOURCES_QUERY_KEY } from '../shell/use-control-plane-resources'
 import { useShellStore } from '../store'
 import '../i18n'
 
+/**
+ * 测试用控制面状态桩（FR-284）。
+ *
+ * Shell 渲染会读 /admin/v1/system/status 拿功能门禁，据此决定是否渲染
+ * 配置 / 资产 / 变更单三页。本文件验证的是「开关打开时全站 IA 完整」，
+ * 故预置一份开启状态的缓存，避免每次渲染都去发一个注定失败的请求——
+ * 那会让门禁停在默认的「关闭」上，把本文件测的内容整体误判。
+ *
+ * 预置缓存而不是起 MSW：这里不关心网络语义（另有 shell-resource-indicators.test.tsx
+ * 用真实 msw 覆盖），预置能让用例更快、失败信息更聚焦。
+ */
+function enabledFeatureStatus(): SystemStatus {
+  return {
+    version: 'v0.0.0-test',
+    startedAt: '2026-01-01T00:00:00Z',
+    uptimeSeconds: 1,
+    db: { connected: true },
+    onlineInstances: 0,
+    samplerEnabled: true,
+    runtime: { goroutines: 1, heapAlloc: 1, heapSys: 1 },
+    cpuAvailable: true,
+    cpuPercent: 0,
+    configDeliveryEnabled: true,
+  }
+}
+
+/** 构造已预置控制面状态缓存的 QueryClient（renderAt / 直渲染用例共用）。 */
+function createShellQueryClient(): QueryClient {
+  const queryClient = new QueryClient()
+  queryClient.setQueryData(CONTROL_PLANE_RESOURCES_QUERY_KEY, enabledFeatureStatus())
+  return queryClient
+}
+
 // 在指定路径下渲染完整 Shell（侧栏 + 页眉 + 路由出口）
 function renderAt(path: string) {
-  const queryClient = new QueryClient()
   return render(
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={createShellQueryClient()}>
       <MemoryRouter initialEntries={[path]}>
         <DocumentTitle />
         <AppShell />
@@ -301,9 +336,8 @@ describe('浏览器标签标题', () => {
     ['/changes', 'Beacon - 变更单'],
     ['/settings', 'Beacon - 运维设置'],
   ] as const)('%s → document.title = %s', (path, expected) => {
-    const queryClient = new QueryClient()
     render(
-      <QueryClientProvider client={queryClient}>
+      <QueryClientProvider client={createShellQueryClient()}>
         <MemoryRouter initialEntries={[path]}>
           <DocumentTitle />
           <AppShell />

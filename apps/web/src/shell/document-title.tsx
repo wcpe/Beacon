@@ -1,5 +1,9 @@
 // 浏览器标签标题：随路由切换为「Beacon - 当前页面」。
 // 登录页单独写死；管理台页从 ALL_PAGES 的 titleKey 取 i18n 文案。
+//
+// 本组件刻意**不读**功能门禁（FR-284）：它被单独渲染在登录页等无 QueryClient 的场景里，
+// 引入数据查询会让这些场景报错。配置能力关闭时，那些路径会被路由表重定向回 /dashboard，
+// location 随之变化，标题自然收敛为「运维总览」——不需要在本组件里再判一次。
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router-dom'

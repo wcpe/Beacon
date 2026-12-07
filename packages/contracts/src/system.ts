@@ -12,6 +12,25 @@ export interface SystemStatus {
   runtime: { goroutines: number; heapAlloc: number; heapSys: number }
   cpuAvailable: boolean
   cpuPercent: number
+  /**
+   * 配置下发能力是否开启（FR-284，启动项）。前端据此收敛菜单与路由：
+   * false（默认）时不渲染配置 / 资产 / 变更单入口，直接访问其 URL 也不注册路由。
+   *
+   * 可选是**刻意的加性演进**：老控制面 / 老 mock 不返回本字段时按 `undefined` 处理，
+   * 前端一律按「关闭」对待（fail-closed）——宁可少显示入口，也不要在真关掉的实例上
+   * 露出一个点进去就 404 的菜单。
+   */
+  configDeliveryEnabled?: boolean
+  /**
+   * 关闭态是否保留只读历史查询（FR-285，启动项）。仅当 `configDeliveryEnabled=false`
+   * 且控制面的 `features.config-delivery.read-only-gateway=true`（默认）时为 true。
+   *
+   * 前端据此渲染「历史查看」入口：此时 GET 端点可用（查历史版本 / 变更单 / 资产索引），
+   * 但所有写操作回 404。若为 false，连历史都不可达，行为与「从未实现过」一致。
+   *
+   * 同样是可选加性字段：未返回时按 false（不渲染只读入口，fail-closed）。
+   */
+  configDeliveryReadOnly?: boolean
 }
 
 /** GET /admin/v1/system/observability 响应（Legacy 形状） */

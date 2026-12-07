@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -64,13 +65,22 @@ type Handlers struct {
 	ReverseFetchRule  *handler.ReverseFetchIgnoreRuleHandler
 	Settings          *handler.SettingsHandler
 	ReversibleOp      *handler.ReversibleOperationHandler
-	HTTPMetrics       HTTPMetricsObserver // HTTP 层 RED 指标观察者（请求计数 + 时延直方图）；nil = no-op
-	Web               http.Handler
+	// ConfigDeliveryExport 是配置下发数据导出（FR-285）：独立于 FR-284 组注册，
+	// 关闭态下才是它的主要用途。nil = 不提供导出端点（测试装配可省）。
+	ConfigDeliveryExport *handler.ConfigDeliveryExportHandler
+	// HTTPMetrics 是 HTTP 层 RED 指标观察者（请求计数 + 时延直方图）；nil = no-op
+	HTTPMetrics HTTPMetricsObserver
+	Web         http.Handler
 }
 
 // NewRouter 装配 HTTP 路由：agent API（挂 token）+ admin API（登录除外挂鉴权 + 只读拒写 + 写审计兜底）+ 内嵌前端（SPA 回退）。
 // 中间件自外向内：HTTP 指标 → recover → traceId → 访问日志。admin 组内：鉴权（登录令牌 / API 密钥）→ 只读拒写裁决 → 写操作审计兜底（FR-72）。
 func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys APIKeyVerifier, audit auditCreator) http.Handler {
+	// 配置下发能力开关（FR-284）：构造期读一次包级真源（与 MCP 工具过滤同源），
+	// 后续全部注册判定都用它。只读一次故是启动项——运行期改配置不影响已装配的路由。
+	configDelivery := ConfigDeliveryFeatureEnabled()
+	// 关闭态只读网关（FR-285，spec §9.3）：只在能力关闭且开关开启时生效，见 configDeliveryReadOnlyActive。
+	configDeliveryReadOnly := configDeliveryReadOnlyActive()
 	r := chi.NewRouter()
 	// HTTP 指标必须排在 recoverMiddleware 的**外层**：recover 捕获 panic 后用它自己那层的 w 写 500，
 	// 只有外层包装器才看得到这次状态码写入，顺序反了会让 panic 产生的 500 静默漏计（详见 httpMetricsMiddleware 注释）。
@@ -105,14 +115,23 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 		// 头设在包装层（不进 handler），否则新路径也会带上。
 		r.Post("/register", deprecatedAgentRegister(h.Agent.Register))
 		r.Post("/heartbeat", h.Agent.Heartbeat)
-		r.Get("/config/effective", h.Agent.Effective)
+		// 配置中心下发（FR-284）：配置下发能力关闭时**不注册**，请求落到 SPA 回退 / 404，
+		// 而不是回 403——403 会暴露「这里曾有东西」。
+		if configDelivery {
+			r.Get("/config/effective", h.Agent.Effective)
+		}
 		// 单条 SSE 推送流（FR-24）：合并配置/文件树/覆盖集三条长轮询，只发变更通知 + 连接即对账
 		r.Get("/stream", h.Stream.Stream)
-		r.Get("/files/manifest", h.File.Manifest)
-		r.Get("/files/content", h.File.Content)
-		// 三方插件文件覆盖兼容（FR-15）：投递适用覆盖集（目标根 + 受限重载命令 + 成员清单）与成员内容
-		r.Get("/override-sets", h.File.OverrideManifest)
-		r.Get("/override-sets/content", h.File.OverrideContent)
+		// 文件树下发 / 覆盖集下发（FR-284）：与配置中心同属配置下发能力，随总开关一并收敛。
+		// 关闭时这几条端点根本不注册——agent 拉取配置时会拿到 404，
+		// 表现为「能力不存在」而非「无权限」（403 会暴露这里曾有东西）。
+		if configDelivery {
+			r.Get("/files/manifest", h.File.Manifest)
+			r.Get("/files/content", h.File.Content)
+			// 三方插件文件覆盖兼容（FR-15）：投递适用覆盖集（目标根 + 受限重载命令 + 成员清单）与成员内容
+			r.Get("/override-sets", h.File.OverrideManifest)
+			r.Get("/override-sets/content", h.File.OverrideContent)
+		}
 		r.Post("/report", h.Agent.Report)
 		// 节点自声明刷新（FR-243，见 ADR-0086）：运行期刷新**自己节点**的容量与自定义键值标签（窄写入面）。
 		// **必须留在本组内**：本组挂了 agentTokenMiddleware，声明与其它数据面端点同属内网信任面。
@@ -191,21 +210,24 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 			// P8 挂载点：文件资产清单上报（FR-163，见 §5.1）：与指标 / 连接采集面同挂 token↔namespace +
 			// identity 鉴权中间件（未确认 403），注入权威身份归属清单；增量 / 全量分片入库走常规同步事务。
 			// 抽成函数注册（内部 nil 守卫），避免本 v2 agent 组内联 if 累加触发 nestif。
-			registerV2AssetsAgentRoutes(r, h)
-			// 文件资产内容回传（FR-164，见 spec §5.1）：agent 读单文本文件回传供预览 / diff；
-			// 与采集面同挂 token↔namespace + identity 鉴权中间件（未确认 403），归属以注入的权威身份为准；
-			// 内容转存内存中继唤醒等待的 admin，**绝不落库**。与其它 agent 面端点一致无条件注册（assetHandler 恒构造）。
-			r.With(agentV2ReportMiddleware(h.V2)).Post("/assets/content", h.Asset.ReceiveContent)
-			// P9 M2 挂载点：交付数据面 agent 面清单拉取 / 阶段回执（FR-165，spec §5.2）：同挂鉴权中间件。
-			registerV2DeliveryAgentRoutes(r, h)
+			//
+			// FR-284：文件资产与交付数据面同属配置下发能力，随总开关一并收敛——
+			// 关闭时 agent 的发端点也不存在，避免「管理面关了、数据面还在收」的半开状态。
+			// 整组抽成一次调用（内含开关判定与 nil 守卫）：把三条路由各自的 if 内联在这里
+			// 会让本 v2 agent 组多出一层嵌套，也会让「哪些端点属于配置下发」散在三处。
+			registerV2ConfigDeliveryAgentRoutes(r, h, configDelivery)
 			// agent 运行配置拉取（FR-277）：与指标 / 调度面同挂 token↔namespace + identity 鉴权中间件
 			// （未确认 403）。返回本机作用域的生效值（server 覆盖 namespace 级），服务端在此再挡
 			// 一次禁止键（接入目标 / 接入凭据 / identity.*）并记审计——与 agent 侧 PushedConfigPolicy 双保险。
+			// 注意：本端点返回的是 **agent 自身运行参数**（心跳间隔 / 并发位 / 超时等），
+			// 不是游戏服配置内容，故不受 FR-284 配置下发开关影响——关掉配置下发后 agent 仍需受控运行。
 			r.With(agentV2ReportMiddleware(h.V2)).Get("/settings", h.AgentSettings.Settings)
 		})
 
 		// P9 M2：交付流式数据面（FR-165，spec §5.3），抽函数注册以免累加 v2 agent 组嵌套复杂度。
-		registerV2DeliveryStreamRoutes(r, h)
+		// FR-284：交付 blob 通道同属配置下发能力，随总开关一并收敛（判定在函数内，
+		// 不在此处再套一层 if——本块的嵌套深度已到门禁上限）。
+		registerV2DeliveryStreamRoutes(r, h, configDelivery)
 	}
 
 	// 管理台登录：签发令牌，自身不挂令牌中间件
@@ -364,49 +386,17 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 			// 有效解析 / diff / 校验。写端点专项审计由 ConfigCenterService 在事务内自记并登记 coveredWriteRoutes；
 			// validate 为只读校验（POST 方法），按 spec §4.4 刻意不落库不审计，登记覆盖集使兜底跳过。
 			// 静态 /config-files/trash 置于 {id} 前（chi 静态路由本就优先，此处仅为可读性）。
-			r.Get("/config-files/trash", h.V2ConfigCenter.Trash)
-			r.Get("/config-files", h.V2ConfigCenter.List)
-			r.Post("/config-files", h.V2ConfigCenter.Create)
-			r.Get("/config-files/{id}", h.V2ConfigCenter.Get)
-			r.Patch("/config-files/{id}", h.V2ConfigCenter.Patch)
-			r.Delete("/config-files/{id}", h.V2ConfigCenter.Delete)
-			r.Post("/config-files/{id}/restore", h.V2ConfigCenter.Restore)
-			r.Post("/config-files/{id}/purge", h.V2ConfigCenter.Purge)
-			r.Get("/config-files/{id}/scopes", h.V2ConfigCenter.Scopes)
-			r.Delete("/config-files/{id}/scopes/{scopeLevel}/{scopeRefId}", h.V2ConfigCenter.RemoveScope)
-			r.Get("/config-files/{id}/versions", h.V2ConfigCenter.ListVersions)
-			r.Post("/config-files/{id}/versions", h.V2ConfigCenter.SaveVersion)
-			r.Post("/config-files/{id}/validate", h.V2ConfigCenter.Validate)
-			r.Get("/config-files/{id}/effective", h.V2ConfigCenter.Effective)
-			r.Get("/config-files/{id}/diff", h.V2ConfigCenter.Diff)
-			r.Get("/config-versions/{versionId}", h.V2ConfigCenter.GetVersion)
-			r.Post("/config-versions/{versionId}/rollback", h.V2ConfigCenter.Rollback)
-
-			// 文件资产索引管理面（FR-163，见 §5.2）：搜索 / 每服概要 / 跨服比对（只读 GET）+ 批量重扫下发（POST 写）。
-			// rescan 为写方法，readonly 经上面 readonlyWriteGuard 403；其 asset.rescan 专项审计由 AssetService 在事务内自记，
-			// 已登记 coveredWriteRoutes 使兜底审计跳过、避免双记。抽成函数注册（内部 nil 守卫），避免内联 if 触发 nestif。
-			registerV2AssetsAdminRoutes(r, h)
-			// 文件资产内容预览 / diff / 敏感规则（FR-164，见 spec §5.2）：控制面不存文件内容，preview/diff 经命令
-			// 下发向 agent 现取。preview/diff 为 POST（有建命令 / 唤醒 agent 写副作用），按 content.read 直执、
-			// 凭 management.read 能力判定（readonly 具该能力即放行），service 内在成功读取后自记
-			// asset.preview / asset.diff 专项审计（先审计后返回，detail 绝不含文件内容）。
-			// 敏感规则读写底层设置项 assets.sensitive-path-patterns（/settings 不重复暴露），PUT 自记 asset.sensitive_rule_update。
-			// 三个写端点登记 coveredWriteRoutes 使兜底审计跳过、避免双记。与 archive / config-center 一致无条件注册
-			// （assetHandler 在 main.go 恒构造；handler 仅请求期解引用，构造期不调用）。
-			r.Post("/assets/preview/approval-requests", h.Asset.RequestPreviewApproval)
-			r.Post("/assets/preview/grants/{grantId}/consume", h.Asset.ConsumePreviewGrant)
-			r.Post("/assets/pair-read/approval-requests", h.Asset.RequestPairReadApproval)
-			r.Post("/assets/pair-read/grants/{grantId}/consume", h.Asset.ConsumePairReadGrant)
-			r.Post("/assets/preview", h.Asset.Preview)
-			r.Post("/assets/diff", h.Asset.Diff)
-			r.Get("/assets/sensitive-rules", h.Asset.GetSensitiveRules)
-			r.Put("/assets/sensitive-rules", h.Asset.PutSensitiveRules)
-
-			// 交付编排 V2 变更单（FR-162，spec §5.1；M1：组单 / 差异扫描 / 影响预览 / 审批链路 + 读端点）。
-			// 写端点专项审计由 Delivery 两服务在事务内自记（delivery.order.*）并登记 coveredWriteRoutes；
-			// M3+ 的 start / pause / resume / cancel / batches confirm / rollback 端点本切片不建路由。
-			// 抽成函数注册（内部 nil 守卫），避免本组内联累加触发 nestif。
-			registerV2DeliveryAdminRoutes(r, h)
+			//
+			// FR-284：以下四组（配置中心 / 文件资产 / 交付变更单 / 覆盖集的管理面）全部随总开关收敛。
+			// 关闭时整组不注册——**必须在注册期跳过**而非注册后再拒：后者要回 403 才能表达拒绝，
+			// 而 403 会暴露「这里曾有东西」；不注册则天然落到 SPA 回退 / 404。
+			// 抽成一次函数调用，避免把四十余条路由各自包一层 if（会触发 nestif 门禁、也易漏）。
+			if configDelivery {
+				registerV2ConfigDeliveryAdminRoutes(r, h)
+			} else if configDeliveryReadOnly {
+				// FR-285 只读网关：关闭态仍可查历史（spec §9.3），但只注册 GET（见函数注释）。
+				registerV2ConfigDeliveryReadOnlyRoutes(r, h)
+			}
 
 			// agent 运行配置下发（FR-277）：读某作用域生效值（含来源）+ 批量写入 / 撤销。
 			// 写端点由 AgentSettingsService 在事务内逐键自记 agent-settings.update 专项审计，
@@ -434,56 +424,22 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 		r.Put("/namespaces/{code}", h.Namespace.Update)
 		r.Delete("/namespaces/{code}", h.Namespace.Delete)
 
-		// 配置中心
-		r.Get("/configs", h.Config.List)
-		r.Post("/configs", h.Config.Create)
-		// 有效配置只读预览（FR-22）：chi 静态路由优先于 {id} 通配（与注册顺序无关），此处置前仅为可读性
-		r.Get("/configs/effective", h.Config.Effective)
-		// 配置灰度 / Beta 列活跃灰度（FR-9，静态路由，与 effective 同理优先于 {id}）
-		r.Get("/configs/gray", h.Config.ListGray)
-		// 发布影响面预览（FR-79）：按 scope + zone_assignment + 注册表算受影响在线子服集合（静态路由置于 {id} 前）
-		r.Get("/configs/impact", h.Config.Impact)
-		// 批量删除 / 禁用 / 启用（FR-74，一事务原子）：静态路由置于 {id} 前以免被通配吞掉
-		r.Post("/configs/batch", h.Config.Batch)
-		r.Get("/configs/{id}", h.Config.Get)
-		r.Post("/configs/{id}/plaintext/approval-requests", h.Config.RequestSensitivePlaintextApproval)
-		r.Post("/configs/{id}/plaintext/grants/{grantId}/consume", h.Config.ConsumeSensitivePlaintextGrant)
-		r.Put("/configs/{id}", h.Config.Publish)
-		r.Delete("/configs/{id}", h.Config.Delete)
-		r.Get("/configs/{id}/revisions", h.Config.ListRevisions)
-		r.Get("/configs/{id}/revisions/{version}", h.Config.GetRevision)
-		r.Post("/configs/{id}/rollback", h.Config.Rollback)
-		r.Get("/configs/{id}/diff", h.Config.Diff)
-		// 配置灰度 / Beta（FR-9）：发布灰度 / 晋升 / 中止（见 ADR-0021）
-		r.Post("/configs/{id}/gray", h.Config.PublishGray)
-		r.Post("/configs/{id}/gray/promote", h.Config.PromoteGray)
-		r.Delete("/configs/{id}/gray", h.Config.AbortGray)
+		// 配置下发三组 legacy 能力（FR-284）：配置中心 / 文件树托管 / 覆盖集。
+		// 开关关闭时整组不注册，请求落 SPA 回退 / 404（不是 403——403 会暴露这里曾有东西）。
+		// 内容与开关引入前逐字相同，故开启状态下行为与现状一致。
+		if configDelivery {
+			registerV1ConfigDeliveryRoutes(r, h)
+		} else if configDeliveryReadOnly {
+			// FR-285 只读网关：关闭态保留 GET（审计追溯），所有 POST/PUT/DELETE 依旧 404。
+			registerV1ConfigDeliveryReadOnlyRoutes(r, h)
+		}
 
-		// 文件树托管（通道B）
-		r.Get("/files", h.File.List)
-		r.Post("/files", h.File.Create)
-		// 有效文件树只读预览（FR-45）：逐文件合并结果 + 逐键来源，静态路由置于 {id} 前以免被通配吞掉
-		r.Get("/files/effective", h.File.Effective)
-		// 配置导入（FR-38）：把一份目录批量上传到某组（multipart，静态路由置于 {id} 前以免被通配吞掉）
-		r.Post("/files/import", h.File.Import)
-		// 批量删除 / 禁用 / 启用（FR-74，一事务原子）：静态路由置于 {id} 前以免被通配吞掉
-		r.Post("/files/batch", h.File.Batch)
-		r.Get("/files/{id}", h.File.Get)
-		r.Put("/files/{id}", h.File.Publish)
-		r.Delete("/files/{id}", h.File.Delete)
-		r.Get("/files/{id}/revisions", h.File.ListRevisions)
-		r.Get("/files/{id}/revisions/{version}", h.File.GetRevision)
-		r.Post("/files/{id}/rollback", h.File.Rollback)
-
-		// 三方插件文件覆盖兼容：覆盖集 CRUD/发布/历史/回滚 + 发布前 dry-run 只读预览（FR-15）
-		r.Get("/override-sets", h.OverrideSet.List)
-		r.Post("/override-sets", h.OverrideSet.Create)
-		r.Get("/override-sets/{id}", h.OverrideSet.Get)
-		r.Put("/override-sets/{id}", h.OverrideSet.Publish)
-		r.Delete("/override-sets/{id}", h.OverrideSet.Delete)
-		r.Get("/override-sets/{id}/revisions", h.OverrideSet.ListRevisions)
-		r.Post("/override-sets/{id}/rollback", h.OverrideSet.Rollback)
-		r.Get("/override-sets/{id}/dry-run", h.OverrideSet.DryRun)
+		// 配置下发数据导出（FR-285，spec §9.1）：**独立于业务路由**，不随配置下发开关消失——
+		// 它正是「关闭后把历史搬去 JM」的主要通道，若也随开关关闭就失去了存在意义。
+		// 单条 POST，全局仅此一处；不由 registerV1ConfigDeliveryRoutes 承载。
+		if h.ConfigDeliveryExport != nil {
+			r.Post("/export/config-delivery", h.ConfigDeliveryExport.Export)
+		}
 
 		// 实例与健康
 		r.Get("/instances", h.Instance.List)
@@ -642,7 +598,64 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 
 	// 非 API、非静态文件的路径交给内嵌前端（含 SPA history 回退）
 	r.NotFound(h.Web.ServeHTTP)
+	// 关闭态只读网关的方法不匹配必须回 404 而不是 chi 默认的 405（FR-285，spec §9.3）。
+	// 详见 readOnlyGatewayMethodNotAllowed 的说明——这是本改动里最容易被忽略的一处语义细节。
+	if configDeliveryReadOnly {
+		r.MethodNotAllowed(readOnlyGatewayMethodNotAllowed(h.Web))
+	}
 	return r
+}
+
+// configDeliveryReadOnlyPathPrefixes 是关闭态只读网关覆盖的路径前缀（FR-285）。
+//
+// 与 registerV1/V2ConfigDeliveryReadOnlyRoutes 注册的路径同源：那边决定「哪些 GET 存在」，
+// 这里决定「哪些路径上的方法不匹配应回 404」。两处必须一起改，故紧邻放置并互相引用。
+var configDeliveryReadOnlyPathPrefixes = []string{
+	"/admin/v1/configs",
+	"/admin/v1/files",
+	"/admin/v1/override-sets",
+	"/admin/v2/config-files",
+	"/admin/v2/config-versions",
+	"/admin/v2/assets",
+	"/admin/v2/change-orders",
+}
+
+// readOnlyGatewayMethodNotAllowed 构造关闭态的方法不匹配处理器（FR-285，spec §9.3）。
+//
+// 为什么需要它：chi 在「路径存在但方法不匹配」时回 405 并带 Allow 头。关闭态下我们只注册了
+// GET，于是 `POST /admin/v1/configs` 会得到 **405 + `Allow: GET`**——这比 403 更露骨地告诉
+// 调用方「这个资源存在，而且你会写它，只是现在不让」。spec §5.1 / §9.3 要求的是 **404**：
+// 关闭的能力应当与从未实现过一样。
+//
+// 判定必须**限定在这些前缀内**：其它路径上的 405 是真实且有意义的语义
+// （例如 MCP 端点只接受 POST，GET /admin/v2/mcp 回 405 是协议要求，且有测试钉着）。
+// 全局改 405 → 404 会把这些行为一并破坏。
+//
+// 非本前缀的写方法请求（即 `Allow` 里没有调用方所用方法的路径）一律转交 SPA 回退，
+// 与「路由根本没注册」时的观感完全一致。
+func readOnlyGatewayMethodNotAllowed(notFound http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if isWriteMethod(r.Method) && matchesConfigDeliveryReadOnlyPath(r.URL.Path) {
+			// 刻意不写 Allow 头：它由 chi 提前写入，继续保留就等于把 405 的信息泄露成 404 的壳。
+			w.Header().Del("Allow")
+			notFound.ServeHTTP(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// matchesConfigDeliveryReadOnlyPath 判断路径是否落在只读网关前缀内（按段边界匹配）。
+//
+// 按段边界而不是裸前缀：`/admin/v1/files` 不能把 `/admin/v1/file-sync/tasks` 一起吞掉——
+// 后者有真实写端点、且**不属于**配置下发能力（文件搬运与配置真源是两回事）。
+func matchesConfigDeliveryReadOnlyPath(path string) bool {
+	for _, prefix := range configDeliveryReadOnlyPathPrefixes {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // agentRegisterSuccessorPath 是 FR-233 更名后的规范路径，供旧路径的 Link 响应头指向后继版本。
@@ -662,6 +675,222 @@ func deprecatedAgentRegister(next http.HandlerFunc) http.HandlerFunc {
 		w.Header().Set("Link", "<"+agentRegisterSuccessorPath+`>; rel="successor-version"`)
 		next(w, r)
 	}
+}
+
+// registerV1ConfigDeliveryRoutes 注册管理面 v1 的配置下发三组 legacy 端点（FR-284）：
+// 配置中心（/configs*）/ 文件树托管（/files*）/ 覆盖集（/override-sets*）。
+//
+// 只有配置下发开关开启时才被调用（见 NewRouter 的 if configDelivery）。内容与开关引入前逐字相同，
+// 只是整体搬进本函数，故开启状态下行为与现状完全一致；关闭时这三组**根本不注册**，
+// 请求落 SPA 回退 / 404 —— 刻意不回 403，因为 403 会暴露「这里曾有东西」。
+//
+// 注意不包含（它们与配置下发是两回事）：
+//   - /instances/{serverId}/config-timeline：实例维度的配置变更时间线，属「历史追溯」只读视图；
+//     按 spec §9.3 的取向保留可查（关闭写路径、保留审计追溯能力）。
+//   - /reverse-fetch/*、/file-sync/*、/imprints/*：文件搬运与反向抓取，不产出配置真源。
+func registerV1ConfigDeliveryRoutes(r chi.Router, h Handlers) {
+	// 配置中心
+	r.Get("/configs", h.Config.List)
+	r.Post("/configs", h.Config.Create)
+	// 有效配置只读预览（FR-22）：chi 静态路由优先于 {id} 通配（与注册顺序无关），此处置前仅为可读性
+	r.Get("/configs/effective", h.Config.Effective)
+	// 配置灰度 / Beta 列活跃灰度（FR-9，静态路由，与 effective 同理优先于 {id}）
+	r.Get("/configs/gray", h.Config.ListGray)
+	// 发布影响面预览（FR-79）：按 scope + zone_assignment + 注册表算受影响在线子服集合（静态路由置于 {id} 前）
+	r.Get("/configs/impact", h.Config.Impact)
+	// 批量删除 / 禁用 / 启用（FR-74，一事务原子）：静态路由置于 {id} 前以免被通配吞掉
+	r.Post("/configs/batch", h.Config.Batch)
+	r.Get("/configs/{id}", h.Config.Get)
+	r.Post("/configs/{id}/plaintext/approval-requests", h.Config.RequestSensitivePlaintextApproval)
+	r.Post("/configs/{id}/plaintext/grants/{grantId}/consume", h.Config.ConsumeSensitivePlaintextGrant)
+	r.Put("/configs/{id}", h.Config.Publish)
+	r.Delete("/configs/{id}", h.Config.Delete)
+	r.Get("/configs/{id}/revisions", h.Config.ListRevisions)
+	r.Get("/configs/{id}/revisions/{version}", h.Config.GetRevision)
+	r.Post("/configs/{id}/rollback", h.Config.Rollback)
+	r.Get("/configs/{id}/diff", h.Config.Diff)
+	// 配置灰度 / Beta（FR-9）：发布灰度 / 晋升 / 中止（见 ADR-0021）
+	r.Post("/configs/{id}/gray", h.Config.PublishGray)
+	r.Post("/configs/{id}/gray/promote", h.Config.PromoteGray)
+	r.Delete("/configs/{id}/gray", h.Config.AbortGray)
+
+	// 文件树托管（通道B）
+	r.Get("/files", h.File.List)
+	r.Post("/files", h.File.Create)
+	// 有效文件树只读预览（FR-45）：逐文件合并结果 + 逐键来源，静态路由置于 {id} 前以免被通配吞掉
+	r.Get("/files/effective", h.File.Effective)
+	// 配置导入（FR-38）：把一份目录批量上传到某组（multipart，静态路由置于 {id} 前以免被通配吞掉）
+	r.Post("/files/import", h.File.Import)
+	// 批量删除 / 禁用 / 启用（FR-74，一事务原子）：静态路由置于 {id} 前以免被通配吞掉
+	r.Post("/files/batch", h.File.Batch)
+	r.Get("/files/{id}", h.File.Get)
+	r.Put("/files/{id}", h.File.Publish)
+	r.Delete("/files/{id}", h.File.Delete)
+	r.Get("/files/{id}/revisions", h.File.ListRevisions)
+	r.Get("/files/{id}/revisions/{version}", h.File.GetRevision)
+	r.Post("/files/{id}/rollback", h.File.Rollback)
+
+	// 三方插件文件覆盖兼容：覆盖集 CRUD/发布/历史/回滚 + 发布前 dry-run 只读预览（FR-15）
+	r.Get("/override-sets", h.OverrideSet.List)
+	r.Post("/override-sets", h.OverrideSet.Create)
+	r.Get("/override-sets/{id}", h.OverrideSet.Get)
+	r.Put("/override-sets/{id}", h.OverrideSet.Publish)
+	r.Delete("/override-sets/{id}", h.OverrideSet.Delete)
+	r.Get("/override-sets/{id}/revisions", h.OverrideSet.ListRevisions)
+	r.Post("/override-sets/{id}/rollback", h.OverrideSet.Rollback)
+	r.Get("/override-sets/{id}/dry-run", h.OverrideSet.DryRun)
+}
+
+// registerV2ConfigDeliveryAdminRoutes 注册配置下发四组能力的管理面端点（FR-284 收敛后的唯一挂载点）。
+//
+// 只有配置下发开关开启时才被调用（见 NewRouter 的 if configDelivery）；关闭时四条都不注册，
+// 请求落 SPA 回退 / 404 —— 刻意不回 403，因为 403 会暴露「这里曾有东西」。
+//
+// 内容与 FR-284 之前的无条件注册**逐字相同**，只是整体搬进本函数，故开启状态下行为与现状完全一致：
+//   - 配置中心 V2（FR-160/161）
+//   - 文件资产索引 + 内容预览 / diff / 敏感规则（FR-163/164）
+//   - 交付编排变更单（FR-162 及后续 M3 / FR-167 / FR-270 / FR-271）
+//
+// 各子组仍保留自己的 nil 守卫（registerV2AssetsAdminRoutes / registerV2DeliveryAdminRoutes 内部），
+// 因为它们在测试装配里可能未注入；config-center 与 asset 的 handler 在 main.go 恒构造，故直接注册。
+func registerV2ConfigDeliveryAdminRoutes(r chi.Router, h Handlers) {
+	// 配置中心 V2：文件 CRUD / 回收站 / 五层作用域版本链 / 有效解析 / diff / 校验。
+	// 写端点专项审计由 ConfigCenterService 在事务内自记并登记 coveredWriteRoutes；
+	// validate 为只读校验（POST 方法），按 spec §4.4 刻意不落库不审计，登记覆盖集使兜底跳过。
+	// 静态 /config-files/trash 置于 {id} 前（chi 静态路由本就优先，此处仅为可读性）。
+	r.Get("/config-files/trash", h.V2ConfigCenter.Trash)
+	r.Get("/config-files", h.V2ConfigCenter.List)
+	r.Post("/config-files", h.V2ConfigCenter.Create)
+	r.Get("/config-files/{id}", h.V2ConfigCenter.Get)
+	r.Patch("/config-files/{id}", h.V2ConfigCenter.Patch)
+	r.Delete("/config-files/{id}", h.V2ConfigCenter.Delete)
+	r.Post("/config-files/{id}/restore", h.V2ConfigCenter.Restore)
+	r.Post("/config-files/{id}/purge", h.V2ConfigCenter.Purge)
+	r.Get("/config-files/{id}/scopes", h.V2ConfigCenter.Scopes)
+	r.Delete("/config-files/{id}/scopes/{scopeLevel}/{scopeRefId}", h.V2ConfigCenter.RemoveScope)
+	r.Get("/config-files/{id}/versions", h.V2ConfigCenter.ListVersions)
+	r.Post("/config-files/{id}/versions", h.V2ConfigCenter.SaveVersion)
+	r.Post("/config-files/{id}/validate", h.V2ConfigCenter.Validate)
+	r.Get("/config-files/{id}/effective", h.V2ConfigCenter.Effective)
+	r.Get("/config-files/{id}/diff", h.V2ConfigCenter.Diff)
+	r.Get("/config-versions/{versionId}", h.V2ConfigCenter.GetVersion)
+	r.Post("/config-versions/{versionId}/rollback", h.V2ConfigCenter.Rollback)
+
+	// 文件资产索引管理面（FR-163，见 §5.2）：搜索 / 每服概要 / 跨服比对（只读 GET）+ 批量重扫下发（POST 写）。
+	// rescan 为写方法，readonly 经 readonlyWriteGuard 403；其 asset.rescan 专项审计由 AssetService 在事务内自记，
+	// 已登记 coveredWriteRoutes 使兜底审计跳过、避免双记。
+	registerV2AssetsAdminRoutes(r, h)
+	// 文件资产内容预览 / diff / 敏感规则（FR-164，见 spec §5.2）：控制面不存文件内容，preview/diff 经命令
+	// 下发向 agent 现取。preview/diff 为 POST（有建命令 / 唤醒 agent 写副作用），按 content.read 直执、
+	// 凭 management.read 能力判定（readonly 具该能力即放行），service 内在成功读取后自记
+	// asset.preview / asset.diff 专项审计（先审计后返回，detail 绝不含文件内容）。
+	// 敏感规则读写底层设置项 assets.sensitive-path-patterns（/settings 不重复暴露），PUT 自记 asset.sensitive_rule_update。
+	// 三个写端点登记 coveredWriteRoutes 使兜底审计跳过、避免双记。
+	r.Post("/assets/preview/approval-requests", h.Asset.RequestPreviewApproval)
+	r.Post("/assets/preview/grants/{grantId}/consume", h.Asset.ConsumePreviewGrant)
+	r.Post("/assets/pair-read/approval-requests", h.Asset.RequestPairReadApproval)
+	r.Post("/assets/pair-read/grants/{grantId}/consume", h.Asset.ConsumePairReadGrant)
+	r.Post("/assets/preview", h.Asset.Preview)
+	r.Post("/assets/diff", h.Asset.Diff)
+	r.Get("/assets/sensitive-rules", h.Asset.GetSensitiveRules)
+	r.Put("/assets/sensitive-rules", h.Asset.PutSensitiveRules)
+
+	// 交付编排 V2 变更单（FR-162，spec §5.1；M1：组单 / 差异扫描 / 影响预览 / 审批链路 + 读端点）。
+	// 写端点专项审计由 Delivery 两服务在事务内自记（delivery.order.*）并登记 coveredWriteRoutes。
+	registerV2DeliveryAdminRoutes(r, h)
+}
+
+// registerV1ConfigDeliveryReadOnlyRoutes 注册管理面 v1 的**关闭态只读网关**（FR-285，spec §9.3）。
+//
+// 只在 `features.config-delivery.enabled=false` 且 `read-only-gateway=true` 时调用（见 NewRouter）。
+// 与 registerV1ConfigDeliveryRoutes 的区别只有一条：**这里只注册 GET**。
+//
+// 为什么保留只读：审计追溯（spec §9.3 原文）——半年后查「这个配置当时是谁改的」仍要能查。
+// 而写路径必须彻底消失，所以这里逐条列 GET 而不是「注册全组再拦写方法」：
+// 后者依赖中间件的判定正确性，一旦哪天加了新的写方法或调整了 isWriteMethod，就会漏掉一条。
+// 逐条列 GET 的代价是维护两份路径清单，收益是「只读」成为**结构事实**而非运行时约定。
+//
+// 刻意**不含**：
+//   - `GET /admin/v1/instances/{serverId}/config-timeline`：它本来就不在配置下发组内（属历史追溯只读视图），
+//     由外层无条件注册，无需在此重复。
+//   - 任何触发命令下发 / 唤醒 agent 的端点（如 reverse-fetch 的 GET）：它们有真实写副作用。
+func registerV1ConfigDeliveryReadOnlyRoutes(r chi.Router, h Handlers) {
+	// 配置中心（含历史版本与 diff：正是追溯要看的）
+	r.Get("/configs", h.Config.List)
+	r.Get("/configs/effective", h.Config.Effective)
+	r.Get("/configs/gray", h.Config.ListGray)
+	r.Get("/configs/impact", h.Config.Impact)
+	r.Get("/configs/{id}", h.Config.Get)
+	r.Get("/configs/{id}/revisions", h.Config.ListRevisions)
+	r.Get("/configs/{id}/revisions/{version}", h.Config.GetRevision)
+	r.Get("/configs/{id}/diff", h.Config.Diff)
+
+	// 文件树托管
+	r.Get("/files", h.File.List)
+	r.Get("/files/effective", h.File.Effective)
+	r.Get("/files/{id}", h.File.Get)
+	r.Get("/files/{id}/revisions", h.File.ListRevisions)
+	r.Get("/files/{id}/revisions/{version}", h.File.GetRevision)
+
+	// 覆盖集（dry-run 是纯预览、无落盘无命令，属只读）
+	r.Get("/override-sets", h.OverrideSet.List)
+	r.Get("/override-sets/{id}", h.OverrideSet.Get)
+	r.Get("/override-sets/{id}/revisions", h.OverrideSet.ListRevisions)
+	r.Get("/override-sets/{id}/dry-run", h.OverrideSet.DryRun)
+}
+
+// registerV2ConfigDeliveryReadOnlyRoutes 注册管理面 v2 的关闭态只读网关（FR-285，spec §9.3）。
+//
+// 与 registerV2ConfigDeliveryAdminRoutes 的关系同 v1：只挑 GET，且**必须**逐条挑——
+// 该组里存在「GET 但有写副作用」的端点（`/change-orders/{id}/items/{itemId}/file-diff`
+// 会建 asset-read 命令并唤醒 agent），一律不在此注册。
+func registerV2ConfigDeliveryReadOnlyRoutes(r chi.Router, h Handlers) {
+	// 配置中心 V2：文件 / 回收站 / 作用域 / 版本链 / 有效解析 / diff。
+	// 注意差集：trash 是回收站列表（只读），removeScope 是 DELETE 不在网关内。
+	r.Get("/config-files/trash", h.V2ConfigCenter.Trash)
+	r.Get("/config-files", h.V2ConfigCenter.List)
+	r.Get("/config-files/{id}", h.V2ConfigCenter.Get)
+	r.Get("/config-files/{id}/scopes", h.V2ConfigCenter.Scopes)
+	r.Get("/config-files/{id}/versions", h.V2ConfigCenter.ListVersions)
+	r.Get("/config-files/{id}/effective", h.V2ConfigCenter.Effective)
+	r.Get("/config-files/{id}/diff", h.V2ConfigCenter.Diff)
+	r.Get("/config-versions/{versionId}", h.V2ConfigCenter.GetVersion)
+
+	// 文件资产索引（只读搜索 / 扫描概要 / 跨服比对）；rescan 是 POST，不在网关内。
+	registerV2AssetsAdminReadOnlyRoutes(r, h)
+
+	// 交付变更单只读面：单据 / 影响预览 / 目标 / 观察窗 / 事件 / 回滚记录 / 已交付版本。
+	// 刻意不含 file-diff（GET 但有写副作用）与全部动作端点（submit / approve / rollback / ...）。
+	registerV2DeliveryAdminReadOnlyRoutes(r, h)
+
+	// 敏感规则读取（读的是「哪些路径算敏感」这一策略事实，不含任何文件内容）。
+	r.Get("/assets/sensitive-rules", h.Asset.GetSensitiveRules)
+}
+
+// registerV2AssetsAdminReadOnlyRoutes 注册文件资产索引的只读子集（FR-285）；V2Assets 未装配则跳过。
+func registerV2AssetsAdminReadOnlyRoutes(r chi.Router, h Handlers) {
+	if h.V2Assets == nil {
+		return
+	}
+	r.Get("/assets", h.V2Assets.Search)
+	r.Get("/assets/scan-status", h.V2Assets.ScanStatus)
+	r.Get("/assets/compare", h.V2Assets.Compare)
+}
+
+// registerV2DeliveryAdminReadOnlyRoutes 注册交付变更单的只读子集（FR-285）；Delivery 未装配则跳过。
+func registerV2DeliveryAdminReadOnlyRoutes(r chi.Router, h Handlers) {
+	if h.Delivery == nil {
+		return
+	}
+	r.Get("/change-orders", h.Delivery.List)
+	// 静态 delivered-versions 置于 {id} 前（chi 静态路由本就优先，此处仅为可读性）
+	r.Get("/change-orders/delivered-versions", h.Delivery.DeliveredVersions)
+	r.Get("/change-orders/{id}", h.Delivery.Get)
+	r.Get("/change-orders/{id}/impact", h.Delivery.Impact)
+	r.Get("/change-orders/{id}/targets", h.Delivery.Targets)
+	r.Get("/change-orders/{id}/observe", h.Delivery.Observe)
+	r.Get("/change-orders/{id}/events", h.Delivery.Events)
+	r.Get("/change-orders/{id}/rollback-records", h.Delivery.RollbackRecords)
 }
 
 // registerV2RosterAgentRoutes 注册玩家名册读端点（GET /beacon/v2/agent/player-roster，见 ADR-0063 决策 4）：
@@ -687,6 +916,27 @@ func registerV2AssetsAgentRoutes(r chi.Router, h Handlers) {
 	r.With(agentV2ReportMiddleware(h.V2)).Post("/assets/manifest", h.V2Assets.Manifest)
 }
 
+// registerV2ConfigDeliveryAgentRoutes 注册配置下发能力的 v2 agent 数据面端点（FR-284）。
+//
+// 只在总开关开启时才被调用（调用处传 configDelivery）。关闭时这四条端点根本不注册——
+// 让「这台控制面没有配置下发能力」成为 agent 可直接观测到的事实（404），
+// 而不是一个会持续重试失败的模糊状态。
+//
+// 抽成函数的原因见调用处注释：内联三条 if 会让 /beacon/v2/agent 组多一层嵌套（触发 nestif 门禁），
+// 也会让「哪些端点属于配置下发」散落在文件不同位置。
+func registerV2ConfigDeliveryAgentRoutes(r chi.Router, h Handlers, enabled bool) {
+	if !enabled {
+		return
+	}
+	registerV2AssetsAgentRoutes(r, h)
+	// 文件资产内容回传（FR-164，见 spec §5.1）：agent 读单文本文件回传供预览 / diff；
+	// 与采集面同挂 token↔namespace + identity 鉴权中间件（未确认 403），归属以注入的权威身份为准；
+	// 内容转存内存中继唤醒等待的 admin，**绝不落库**。
+	r.With(agentV2ReportMiddleware(h.V2)).Post("/assets/content", h.Asset.ReceiveContent)
+	// P9 M2 挂载点：交付数据面 agent 面清单拉取 / 阶段回执（FR-165，spec §5.2）：同挂鉴权中间件。
+	registerV2DeliveryAgentRoutes(r, h)
+}
+
 // registerV2AssetsAdminRoutes 注册文件资产管理面端点（FR-163，见 §5.2）；V2Assets 未装配则跳过。
 // 搜索 / 概要 / 比对为只读 GET；rescan 为写方法（readonly 经 readonlyWriteGuard 403，自审计已登记 coveredWriteRoutes）。
 func registerV2AssetsAdminRoutes(r chi.Router, h Handlers) {
@@ -701,8 +951,11 @@ func registerV2AssetsAdminRoutes(r chi.Router, h Handlers) {
 
 // registerV2DeliveryStreamRoutes 注册交付流式数据面（FR-165，spec §5.3）：sha256 内容寻址 blob 的
 // HEAD/PUT/GET+Range，同挂 agent 双 header 鉴权中间件注入权威身份；blob 归属校验在服务层。未装配则跳过。
-func registerV2DeliveryStreamRoutes(r chi.Router, h Handlers) {
-	if h.DeliveryStream == nil || h.V2 == nil {
+//
+// FR-284：本组属于配置下发能力，enabled=false 时整组不注册（判定收在函数内，
+// 使调用处不必再套一层 if——v2 agent 块的嵌套深度已到 nestif 门禁上限）。
+func registerV2DeliveryStreamRoutes(r chi.Router, h Handlers, enabled bool) {
+	if !enabled || h.DeliveryStream == nil || h.V2 == nil {
 		return
 	}
 	r.Route("/beacon/v2/stream/delivery", func(r chi.Router) {

@@ -1194,6 +1194,14 @@ export const delivery = {
   help: {
     docButton: 'Docs',
   },
+  // Read-only config history when config delivery is disabled (FR-285)
+  configHistory: {
+    pageDesc:
+      'Config delivery is disabled. This page keeps history read-only: browse config files, version chains, and who changed what — no create, publish, or rollback.',
+    needNamespace: 'Pick a namespace in the header to browse its config history.',
+    empty: 'No config history is retained for this namespace.',
+    pickFile: 'Pick a config file on the left to see its scope layers and version chain.',
+  },
   // Empty-state guides for three pages (/assets /configs /changes/history): always offer a next step
   // Added as one block so it never intersects the per-page sections other agents edit
   guides: {

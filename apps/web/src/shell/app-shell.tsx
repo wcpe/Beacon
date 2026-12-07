@@ -5,7 +5,7 @@
 // 内容区按宽度自适应缩放（见 useFitToWidth）：内容超出可视宽度时整体等比缩小到刚好放下，
 // 因此 100% 浏览器缩放下只会有纵向滚动，绝不出现横向滚动条、也不会裁掉右侧内容。
 // 订阅 mock 场景切换（FR-159），场景变化时全量失效查询让所有页面重取数据。
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
@@ -28,6 +28,7 @@ import Sidebar, {
   SIDEBAR_WIDTH_COLLAPSED,
   SIDEBAR_WIDTH_EXPANDED,
 } from './sidebar'
+import { useFeatureGates, visiblePages } from './use-feature-gates'
 
 /** 内容再窄也不缩到看不清，缩放下限 */
 const MIN_FIT_ZOOM = 0.6
@@ -143,6 +144,12 @@ export default function AppShell() {
   const mainRef = useRef<HTMLElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
 
+  // 功能门禁（FR-284）：配置下发能力关闭时，配置 / 资产 / 变更单的**路由也不注册**。
+  // 只隐藏菜单是不够的——直接输入 URL 仍能进页面，而页面背后的 API 已全部 404，
+  // 表现为一屏空白 + 红字报错，比「页面不存在」更让人困惑。
+  const gates = useFeatureGates()
+  const routes = useMemo(() => visiblePages(ALL_PAGES, gates), [gates])
+
   useFitToWidth(mainRef, contentRef, location.pathname)
 
   // 只在真正切换页面时归顶；打开详情子路由不应把列表滚回顶部
@@ -216,10 +223,14 @@ export default function AppShell() {
                 <Route element={<Navigate replace to="/dashboard" />} path="/" />
                 {/* FR-190：开源许可页仅底栏入口，不进主导航 ALL_PAGES */}
                 <Route element={<LicensePage />} path="/license" />
-                {ALL_PAGES.map((page) => (
+                {routes.map((page) => (
                   <Route element={<page.Component />} key={page.path} path={page.path} />
                 ))}
                 <Route element={<ApprovalsPage />} path="/approvals/:requestId" />
+                {/* FR-284：配置下发能力关闭时，配置 / 资产 / 变更单的路由不注册。
+                    落在兜底的 `*` 上重定向回总览——比留在原地展示一个取数全失败的空白页友好，
+                    也不虚构一个「已下线」提示（那等于承认这里曾有东西，与 404 的取向一致）。 */}
+                <Route element={<Navigate replace to="/dashboard" />} path="*" />
               </Routes>
             </div>
           </div>

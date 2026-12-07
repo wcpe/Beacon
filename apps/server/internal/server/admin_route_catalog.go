@@ -199,6 +199,11 @@ var adminRouteCatalog = mergeRouteCatalog(
 	// 可恢复的文件同步任务启停保持直执，由 FileSyncService 事务内写专项审计。
 	route("file-sync.task.start", auth.CapabilityManagementDirect, routeDirect, http.MethodPost, "/admin/v1/file-sync/tasks/{id}/start"),
 	route("file-sync.task.resume", auth.CapabilityManagementDirect, routeDirect, http.MethodPost, "/admin/v1/file-sync/tasks/{id}/resume"),
+	// 配置下发数据导出（FR-285，spec §9.1）：管理员直接执行、专项审计在导出写出前由
+	// ConfigDeliveryExportService 自记（export.config-delivery），故登记 coveredWriteRoutes 防双记。
+	// 分类为直执而非审批：导出是**读取**动作（把已有数据打包带走），拦它的正确手段是权限与审计留痕，
+	// 而不是等一次人工批准——真到迁移时那只会让运维卡在「审批人已离职」这类问题上。
+	route("export.config-delivery", auth.CapabilityManagementDirect, routeDirect, http.MethodPost, "/admin/v1/export/config-delivery"),
 	route("approval.request", auth.CapabilityApprovalRequest, routeApprovalRequired, http.MethodPost,
 		"/admin/v2/approval-requests",
 		"/admin/v1/api-keys", "/admin/v1/api-keys/{id}/reset", "/admin/v1/system/update", "/admin/v1/system/rollback", "/admin/v1/configs/batch", "/admin/v1/configs/{id}/rollback", "/admin/v1/configs/{id}/gray", "/admin/v1/configs/{id}/gray/promote", "/admin/v1/configs/{id}/plaintext/approval-requests", "/admin/v1/configs/{id}/plaintext/grants/{grantId}/consume", "/admin/v1/files/import", "/admin/v1/files/batch", "/admin/v1/files/{id}/rollback", "/admin/v1/override-sets/{id}/rollback", "/admin/v1/instances/{serverId}/resync", "/admin/v1/instances/{serverId}/reverse-fetch", "/admin/v1/reverse-fetch/tasks/{id}/submit", "/admin/v1/reverse-fetch/tasks/{id}/conflicts/grants/{grantId}/consume", "/admin/v1/reverse-fetch/tasks/{id}/resolve", "/admin/v1/instances/{serverId}/imprint", "/admin/v1/imprints/{commandId}/confirm",
