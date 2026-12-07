@@ -222,7 +222,7 @@ function approvalSearchFromKeyword(keyword: string): { keyword?: string; operati
   const trimmed = keyword.trim()
   if (trimmed === '') return { keyword }
   for (const alias of operationSearchAliases) {
-    if (trimmed === alias.label || trimmed === alias.kind) return { operationKey: alias.kind }
+    if (trimmed === alias.label) return { operationKey: alias.kind }
     if (trimmed.startsWith(`${alias.label} `)) {
       return { operationKey: alias.kind, keyword: trimmed.slice(alias.label.length).trim() || undefined }
     }

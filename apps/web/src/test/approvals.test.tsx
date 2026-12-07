@@ -522,6 +522,24 @@ describe('/approvals 文案 i18n 守护', () => {
     })
   })
 
+  it('完整操作代码仍按普通关键字搜索而不收窄领域', async () => {
+    const seen: { keyword: string | null; operationKey: string | null }[] = []
+    server.use(
+      http.get('*/admin/v2/approval-requests', ({ request }) => {
+        const params = new URL(request.url).searchParams
+        seen.push({ keyword: params.get('keyword'), operationKey: params.get('operationKey') })
+        return HttpResponse.json({ items: [], total: 0 })
+      }),
+    )
+    renderPage()
+
+    const input = await screen.findByRole('textbox', { name: '审批关键字' })
+    await userEvent.type(input, 'agent.command.imprint')
+
+    await waitFor(() => {
+      expect(seen).toContainEqual({ keyword: 'agent.command.imprint', operationKey: null })
+    })
+  })
 
   it('高级领域与搜索译名冲突时保留搜索词按交集过滤', async () => {
     const seen: { keyword: string | null; operationKey: string | null }[] = []
