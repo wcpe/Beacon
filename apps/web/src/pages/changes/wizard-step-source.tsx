@@ -56,23 +56,18 @@ export default function WizardStepSource({
   // 展开预览的差异项 id 集合
   const [expandedIds, setExpandedIds] = useState<number[]>([])
 
-  // 运行中且已分配小区的 backend 子服作为模板源候选
+  // 即输即滤下推到服务端：只在第一页本地过滤会把页外的完整 serverId 匹配项挡掉。
+  // 保留原始大小写：ASCII 由 SQL LIKE 做大小写不敏感； Unicode 大写（如 É）
+  // 若在浏览器侧先 lower 掉，SQLite 无法再做 Unicode 折叠，反而搜不到。
+  const needle = keyword.trim()
+  // 运行中且有拓扑归属的 backend 子服作为模板源候选；大厅/共享池服可作黄金模板，不参与目标下发
   const serversQuery = useQuery({
-    queryKey: ['change-orders', 'wizard-servers', namespaceId],
-    queryFn: () => fetchServers({ namespaceId, kind: 'backend', assigned: true, pageSize: 200 }),
+    queryKey: ['change-orders', 'wizard-servers', namespaceId, needle],
+    queryFn: () => fetchServers({ namespaceId, kind: 'backend', assigned: true, keyword: needle, pageSize: 200 }),
   })
   const candidates = (serversQuery.data?.items ?? []).filter((s) => s.online)
-
-  // 即输即滤：按 serverId / 小区名 / 大区名匹配（大小写不敏感）
-  const needle = keyword.trim().toLowerCase()
-  const filtered =
-    needle === ''
-      ? candidates
-      : candidates.filter((s) =>
-          [s.serverId, s.zoneName ?? '', s.regionName ?? ''].some((text) =>
-            text.toLowerCase().includes(needle),
-          ),
-        )
+  // 服务端已按完整关键字口径过滤；前端再筛一遍会用更窄字段把 displayName/code 命中误丢掉。
+  const filtered = candidates
 
   const counts = countActions(scan?.items ?? [])
 

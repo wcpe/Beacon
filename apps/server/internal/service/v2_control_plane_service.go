@@ -18,6 +18,7 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/agentauth"
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/authz"
+	"github.com/wcpe/Beacon/apps/server/internal/dbtext"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/redact"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
@@ -806,9 +807,14 @@ func (s *V2ControlPlaneService) ListAgentIdentityReadViews(p ListAgentIdentities
 }
 
 type ListServersParams struct {
-	NamespaceID     uint
-	Kind            string
-	Assigned        *bool
+	NamespaceID uint
+	Kind        string
+	Assigned    *bool
+	// ZoneAssigned 专筛是否归属小区；交付向导需要 zone 成员，不能用“任一归属”代替。
+	ZoneAssigned *bool
+	// ZoneID / BCClusterID 是树成员抽屉与 spec 已承诺的精确归属筛选。
+	ZoneID          uint
+	BCClusterID     uint
 	Keyword         string
 	LifecycleStatus string
 	Lifecycle       string
@@ -866,6 +872,10 @@ func (s *V2ControlPlaneService) UpdateServerDisplayName(p UpdateServerDisplayNam
 }
 
 // ListServers 分页查询 v2 server 资产列表，返回富化视图（含归属名 / 默认入口 / 在线摘要）。
+func escapeSQLLikeKeyword(value string) string {
+	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(value)
+}
+
 func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, int64, error) {
 	q := s.db.Model(&model.Server{})
 	lifecycle, err := normalizeLifecycleFilter(p.LifecycleStatus, p.Lifecycle)
@@ -880,15 +890,103 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		q = q.Where("kind = ?", p.Kind)
 	}
 	if p.Assigned != nil {
+		// 归属四选一（FR-281）：zone / bc_cluster / lobby_cluster / shared_pool。
+		// 少写一项会让该池的成员被误判成「未分配」，与 isServerAssigned 的口径打架。
+		const assignedCond = "zone_id IS NOT NULL OR bc_cluster_id IS NOT NULL OR lobby_cluster_id IS NOT NULL OR shared_pool_id IS NOT NULL"
+		const unassignedCond = "zone_id IS NULL AND bc_cluster_id IS NULL AND lobby_cluster_id IS NULL AND shared_pool_id IS NULL"
 		if *p.Assigned {
-			q = q.Where("zone_id IS NOT NULL OR bc_cluster_id IS NOT NULL OR lobby_cluster_id IS NOT NULL")
+			q = q.Where(assignedCond)
 		} else {
-			q = q.Where("zone_id IS NULL AND bc_cluster_id IS NULL AND lobby_cluster_id IS NULL")
+			q = q.Where(unassignedCond)
 		}
 	}
+	if p.ZoneAssigned != nil {
+		if *p.ZoneAssigned {
+			q = q.Where("zone_id IS NOT NULL")
+		} else {
+			q = q.Where("zone_id IS NULL")
+		}
+	}
+	if p.ZoneID != 0 {
+		q = q.Where("zone_id = ?", p.ZoneID)
+	}
+	if p.BCClusterID != 0 {
+		q = q.Where("bc_cluster_id = ?", p.BCClusterID)
+	}
 	if p.Keyword != "" {
-		like := "%" + p.Keyword + "%"
-		q = q.Where("server_id LIKE ? OR display_name LIKE ?", like, like)
+		type keywordNeedle struct {
+			value  string
+			folded bool
+		}
+		type searchColumn struct {
+			folded string
+			raw    string
+		}
+		foldedNeedle := dbtext.FoldNeedle(p.Keyword)
+		needles := []keywordNeedle{{value: foldedNeedle, folded: true}}
+		if p.Keyword != foldedNeedle {
+			needles = append(needles, keywordNeedle{value: p.Keyword})
+		}
+		columnExprs := []searchColumn{
+			{folded: dbtext.FoldColumnSQL(q.Name(), "server_id"), raw: "server_id"},
+			{folded: dbtext.FoldColumnSQL(q.Name(), "display_name"), raw: "display_name"},
+		}
+		zoneColumnExprs := []searchColumn{
+			{folded: dbtext.FoldColumnSQL(q.Name(), "zone.name"), raw: "zone.name"},
+			{folded: dbtext.FoldColumnSQL(q.Name(), "zone.code"), raw: "zone.code"},
+			{folded: dbtext.FoldColumnSQL(q.Name(), "region.name"), raw: "region.name"},
+			{folded: dbtext.FoldColumnSQL(q.Name(), "region.code"), raw: "region.code"},
+		}
+		serverConds := make([]string, 0, len(columnExprs)*len(needles))
+		zoneConds := make([]string, 0, len(zoneColumnExprs)*len(needles))
+		serverArgs := make([]any, 0, len(columnExprs)*len(needles))
+		zoneArgs := make([]any, 0, len(zoneColumnExprs)*len(needles))
+		buildPredicate := func(column searchColumn, needle keywordNeedle, like, mysqlPattern string) (string, []any) {
+			expr := column.folded
+			if !needle.folded {
+				expr = column.raw
+			}
+			condition := expr + ` LIKE ? ESCAPE '!'`
+			args := []any{like}
+			if mysqlPattern != "" {
+				// 排序规则分支保留 MySQL 既有的重音不敏感语义；REGEXP 只补排序规则缺失的
+				// Unicode 大小写等价（如 Cherokee），不能取而代之。
+				condition = "(" + condition + " OR CAST(CONVERT(" + column.raw + " USING utf8mb4) AS BINARY) REGEXP CAST(? AS BINARY))"
+				args = append(args, mysqlPattern)
+			}
+			return condition, args
+		}
+		for _, needle := range needles {
+			mysqlPattern := ""
+			if q.Name() == "mysql" && needle.folded {
+				mysqlPattern = dbtext.MySQLFoldPattern(needle.value)
+			}
+			like := "%" + escapeSQLLikeKeyword(needle.value) + "%"
+			for _, column := range columnExprs {
+				condition, predicateArgs := buildPredicate(column, needle, like, mysqlPattern)
+				serverConds = append(serverConds, condition)
+				serverArgs = append(serverArgs, predicateArgs...)
+			}
+			for _, column := range zoneColumnExprs {
+				condition, predicateArgs := buildPredicate(column, needle, like, mysqlPattern)
+				zoneConds = append(zoneConds, condition)
+				zoneArgs = append(zoneArgs, predicateArgs...)
+			}
+		}
+		// SQL 先展开 server 字段再展开归属子查询；参数也必须分两段收集。
+		// 交错追加会让折叠串/原文串错绑到另一组占位符，CAFÉ 这类大写输入反而搜不到大区。
+		args := make([]any, 0, len(serverArgs)+len(zoneArgs))
+		args = append(args, serverArgs...)
+		args = append(args, zoneArgs...)
+		// 交付向导按大区/小区名即输即滤。若只在第一页做前端过滤，匹配项可能被
+		// 无关 server 挤出 pageSize；归属名必须一并下推到 SQL，服务端分页才是全集语义。
+		// LIKE 通配符必须按字面量转义：用户输入 game_01 不应把 game-01 也匹配出来。
+		// SQLite 的 LIKE/LOWER 只折叠 ASCII，列侧经方言表达式做 Unicode 折叠，
+		// 否则 CAFÉ 这类大写输入在 sqlite 下搜不到 café。
+		q = q.Where(strings.Join(serverConds, " OR ")+` OR zone_id IN (
+			SELECT zone.id FROM zone JOIN region ON region.id = zone.region_id
+			WHERE `+strings.Join(zoneConds, " OR ")+`
+		)`, args...)
 	}
 	// 标签交集筛选（FR-227）：先求命中 server_pk 集合再限定 id IN，避免 join 重复行。
 	if len(p.Tags) > 0 {

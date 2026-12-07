@@ -15,6 +15,7 @@ import (
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/auth"
+	"github.com/wcpe/Beacon/apps/server/internal/dbtext"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/runtime"
 )
@@ -63,6 +64,7 @@ func (s *v2ControlPlaneTestService) TransferServerPlacement(p ServerPlacementTra
 func newV2ControlPlaneTestService(t *testing.T) (*gorm.DB, *v2ControlPlaneTestService) {
 	t.Helper()
 	dsn := "file:" + url.QueryEscape(t.Name()) + "?mode=memory&cache=shared"
+	dbtext.RegisterSQLite()
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
@@ -1074,6 +1076,144 @@ func TestV2ZoneTreeCountsAssignedServers(t *testing.T) {
 	}
 }
 
+// TestZoneTreeUnassignedExcludesArchivedAndTombstoned 归档 / 墓碑行不计入「未分配」。
+//
+// 回归：归档/墓碑行即使原本未分配，也不可能再被分配；若计入 unassignedCount，
+// 页面会显示 N 个未分配，但抽屉里一台也拿不到。
+func TestZoneTreeUnassignedExcludesArchivedAndTombstoned(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	// 三行：一台 active 未分配（应计入）、一台 archived、一台 tombstoned（都不该计入）
+	rows := []model.Server{
+		{NamespaceID: ns.ID, ServerID: "live-unassigned", Kind: model.ServerKindBackend, Lifecycle: model.ServerLifecycleActive},
+		{NamespaceID: ns.ID, ServerID: "old-archived", Kind: model.ServerKindBackend, Lifecycle: model.ServerLifecycleArchived},
+		{NamespaceID: ns.ID, ServerID: "old-tombstoned", Kind: model.ServerKindBackend, Lifecycle: model.ServerLifecycleTombstoned},
+	}
+	for i := range rows {
+		if err := db.Create(&rows[i]).Error; err != nil {
+			t.Fatalf("建 server 失败: %v", err)
+		}
+	}
+
+	tree, err := svc.ZoneTree(ns.ID)
+	if err != nil {
+		t.Fatalf("zone-tree 失败: %v", err)
+	}
+	if tree.UnassignedCount != 1 {
+		t.Fatalf("未分配应只含 active 那台（1），实际 %d", tree.UnassignedCount)
+	}
+
+	// 与列表口径对齐：ListServers 默认也不返回归档行
+	_, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, PageSize: 50})
+	if err != nil {
+		t.Fatalf("ListServers 失败: %v", err)
+	}
+	if total != 1 {
+		t.Fatalf("ListServers 默认应只 1 台 active，实际 %d", total)
+	}
+}
+
+// TestListServersAssignedCountsSharedPool 只属共享池的服务器算「已分配」。
+//
+// 回归：FR-281 把归属扩成四选一（zone / bc_cluster / lobby_cluster / shared_pool），
+// Assigned 过滤若漏掉 shared_pool_id，共享池成员会被误判成未分配。
+// TestZoneTreeKeepsArchivedMembersInNodeCounts 归档成员仍计入节点占用计数。
+//
+// archive 保留归属供 restore 还原，DeleteZone/DeleteCluster 后端也按全部 lifecycle
+// 把这些行算作占用；若树计数只按 active，前端会把非空节点误显示为可删除。
+func TestZoneTreeKeepsArchivedMembersInNodeCounts(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	cluster, err := svc.CreateBCCluster(CreateBCClusterParams{NamespaceID: ns.ID, Name: "bc-archive", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建集群失败: %v", err)
+	}
+	region, err := svc.CreateRegion(CreateRegionParams{BCClusterID: cluster.ID, Name: "r-archive", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建大区失败: %v", err)
+	}
+	zone, err := svc.CreateZone(CreateZoneParams{RegionID: region.ID, Name: "z-archive", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建小区失败: %v", err)
+	}
+	if err := db.Create(&model.Server{
+		NamespaceID: ns.ID, ServerID: "archived-member", Kind: model.ServerKindBackend,
+		Lifecycle: model.ServerLifecycleArchived, ZoneID: &zone.ID,
+	}).Error; err != nil {
+		t.Fatalf("建归档 server 失败: %v", err)
+	}
+
+	tree, err := svc.ZoneTree(ns.ID)
+	if err != nil {
+		t.Fatalf("zone-tree 失败: %v", err)
+	}
+	if len(tree.Clusters) != 1 || len(tree.Clusters[0].Regions) != 1 || len(tree.Clusters[0].Regions[0].Zones) != 1 {
+		t.Fatalf("树结构缺失，实际 %+v", tree.Clusters)
+	}
+	if got := tree.Clusters[0].Regions[0].Zones[0].ServerCount; got != 1 {
+		t.Fatalf("归档成员仍应计入小区占用（1），实际 %d", got)
+	}
+	if tree.UnassignedCount != 0 {
+		t.Fatalf("已分配归档成员不应计入未分配，实际 %d", tree.UnassignedCount)
+	}
+}
+
+func TestListServersAssignedCountsSharedPool(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	poolID := uint(7)
+	row := model.Server{
+		NamespaceID: ns.ID, ServerID: "pool-only", Kind: model.ServerKindBackend,
+		Lifecycle: model.ServerLifecycleActive, SharedPoolID: &poolID,
+	}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatalf("建 server 失败: %v", err)
+	}
+
+	assigned := true
+	views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Assigned: &assigned, PageSize: 50})
+	if err != nil {
+		t.Fatalf("ListServers 失败: %v", err)
+	}
+	if total != 1 || len(views) != 1 || !views[0].Assigned {
+		t.Fatalf("共享池成员应算已分配，total=%d views=%+v", total, views)
+	}
+
+	unassigned := false
+	_, total, err = svc.ListServers(ListServersParams{NamespaceID: ns.ID, Assigned: &unassigned, PageSize: 50})
+	if err != nil {
+		t.Fatalf("ListServers 失败: %v", err)
+	}
+	if total != 0 {
+		t.Fatalf("共享池成员不应出现在未分配里，实际 %d", total)
+	}
+
+	zoneID := uint(11)
+	if err := db.Create(&model.Server{
+		NamespaceID: ns.ID, ServerID: "zone-member", Kind: model.ServerKindBackend,
+		Lifecycle: model.ServerLifecycleActive, ZoneID: &zoneID,
+	}).Error; err != nil {
+		t.Fatalf("建 zone server 失败: %v", err)
+	}
+	zoneAssigned := true
+	views, total, err = svc.ListServers(ListServersParams{NamespaceID: ns.ID, ZoneAssigned: &zoneAssigned, PageSize: 50})
+	if err != nil {
+		t.Fatalf("ListServers zoneAssigned 失败: %v", err)
+	}
+	if total != 1 || len(views) != 1 || views[0].ServerID != "zone-member" {
+		t.Fatalf("zoneAssigned 应只返回小区成员，total=%d views=%+v", total, views)
+	}
+}
+
 func TestV2Q3ServerIDOccupiedRequiresForceUnbind(t *testing.T) {
 	db, svc := newV2ControlPlaneTestService(t)
 	ns, token, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
@@ -1255,6 +1395,100 @@ func TestFR205StableNamesCreateAndPatch(t *testing.T) {
 	gotZone := tree.Clusters[0].Regions[0].Zones[0]
 	if tree.Clusters[0].Name != "bc" || tree.Clusters[0].DisplayName != "代理新名" || gotZone.Name != "zone" || gotZone.DisplayName != "小区" {
 		t.Fatalf("zone-tree 双名称不符：%+v", tree)
+	}
+}
+
+func TestListServersKeywordMatchesZoneAndRegionNames(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	cluster, err := svc.CreateBCCluster(CreateBCClusterParams{NamespaceID: ns.ID, Name: "bc", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 bc 失败: %v", err)
+	}
+	region, err := svc.CreateRegion(CreateRegionParams{BCClusterID: cluster.ID, Name: "华东一区", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 region 失败: %v", err)
+	}
+	zone, err := svc.CreateZone(CreateZoneParams{RegionID: region.ID, Name: "大厅小区", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 zone 失败: %v", err)
+	}
+	server := &model.Server{NamespaceID: ns.ID, ServerID: "game-1", DisplayName: "game-1", Kind: model.ServerKindBackend, ZoneID: &zone.ID}
+	if err := db.Create(server).Error; err != nil {
+		t.Fatalf("创建 server 失败: %v", err)
+	}
+	for _, keyword := range []string{"大厅小区", "华东一区"} {
+		views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: keyword, PageSize: 20})
+		if err != nil || total != 1 || len(views) != 1 || views[0].ServerID != "game-1" {
+			t.Fatalf("keyword %q 应匹配归属名，total=%d views=%+v err=%v", keyword, total, views, err)
+		}
+	}
+}
+
+func TestListServersKeywordFoldsUnicodeCase(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	server := &model.Server{NamespaceID: ns.ID, ServerID: "café-01", DisplayName: "Café 大厅", Kind: model.ServerKindBackend}
+	if err := db.Create(server).Error; err != nil {
+		t.Fatalf("创建 server 失败: %v", err)
+	}
+	for _, keyword := range []string{"CAFÉ", "café", "CAFÉ 大厅"} {
+		views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: keyword, PageSize: 20})
+		if err != nil || total != 1 || len(views) != 1 || views[0].ServerID != "café-01" {
+			t.Fatalf("Unicode 大小写应折叠匹配 keyword %q，total=%d views=%+v err=%v", keyword, total, views, err)
+		}
+	}
+}
+
+func TestListServersKeywordFoldsUnicodeZoneName(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	bc := &model.BCCluster{NamespaceID: ns.ID, Code: "bc1", Name: "BC1"}
+	if err := db.Create(bc).Error; err != nil {
+		t.Fatalf("创建 BC 集群失败: %v", err)
+	}
+	region := &model.Region{BCClusterID: bc.ID, Code: "r1", Name: "R1"}
+	if err := db.Create(region).Error; err != nil {
+		t.Fatalf("创建 region 失败: %v", err)
+	}
+	zone := &model.Zone{RegionID: region.ID, Code: "z1", Name: "Café 小区"}
+	if err := db.Create(zone).Error; err != nil {
+		t.Fatalf("创建 zone 失败: %v", err)
+	}
+	server := &model.Server{NamespaceID: ns.ID, ZoneID: &zone.ID, ServerID: "game-1", DisplayName: "一号服", Kind: model.ServerKindBackend}
+	if err := db.Create(server).Error; err != nil {
+		t.Fatalf("创建 server 失败: %v", err)
+	}
+	views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: "CAFÉ", PageSize: 20})
+	if err != nil || total != 1 || len(views) != 1 || views[0].ServerID != "game-1" {
+		t.Fatalf("大写 Unicode 输入应命中折叠后的大区名，total=%d views=%+v err=%v", total, views, err)
+	}
+}
+
+func TestListServersKeywordTreatsLikeWildcardsAsLiterals(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	for _, serverID := range []string{"game-01", "game_01"} {
+		server := &model.Server{NamespaceID: ns.ID, ServerID: serverID, DisplayName: serverID, Kind: model.ServerKindBackend}
+		if err := db.Create(server).Error; err != nil {
+			t.Fatalf("创建 server 失败: %v", err)
+		}
+	}
+	views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: "game_01", PageSize: 20})
+	if err != nil || total != 1 || len(views) != 1 || views[0].ServerID != "game_01" {
+		t.Fatalf("下划线必须按字面量匹配，total=%d views=%+v err=%v", total, views, err)
 	}
 }
 

@@ -145,7 +145,7 @@ agent 面：
 - **标识与展示名**：`code` 是稳定业务标识（创建后不可改），`displayName` 是可改展示名；`name` 为兼容旧调用方的历史字段，**取值必须与 `code` 完全相同**，展示名请用 `displayName`。只传 `code`（或只传 `name`）时以该值同时初始化 `code` 与 `displayName`；同时给 `name` 与 `code` 且不一致 → `400 AMBIGUOUS_IDENTIFIER`（错误信息直接说明 `name` 须等于 `code`、展示名改用 `displayName`）。
 
 | GET | `/admin/v2/zone-tree?namespaceId=` | 区服结构树只读聚合（BC 集群 → 大区 → 小区，各节点带计数，附未分配计数） |
-| GET | `/admin/v2/servers` | server 分页列表（富化视图：含归属名 / 默认入口 / 在线摘要；`assigned=false` 即未分配篮）；`lifecycleStatus=active\|archived\|all`，默认 `active` |
+| GET | `/admin/v2/servers` | server 分页列表（富化视图：含归属名 / 默认入口 / 在线摘要；`assigned=false` 即未分配篮；`zoneAssigned=true` 专筛小区成员）；`lifecycleStatus=active\|archived\|all`，默认 `active` |
 | GET | `/admin/v2/servers/{id}/lifecycle-impact?action=archive\|restore` | 读取有界脱敏影响预览；当前状态不满足动作前置条件返回 `409 server_not_active` 或 `server_not_archived`，不产生副作用 |
 | PATCH | `/admin/v2/servers/{id}` | 更新 server 展示名（唯一可写字段 `displayName`；serverId 仍由身份确认流程创建并确定） **【FR-205】** |
 | POST | `/admin/v2/server-assignments` | 批量分配申请（**经统一审批**：`202` + 票据 `{approvalRequestId,status,operationKey,secretReturned}`）。`target` 为对象即首次分配（仅未分配 server；`kind` 取 `zone` / `bc_cluster`，未分配→Zone 之外的组合仍走对应流程），`target` 显式 `null` 解除分配（原因必填）。**`target.kind=lobby_cluster` 直接受理大厅成员分配**：逐台转发到单服迁移入口（无需改调 `/server-placement-transfers`），响应为 `202` + `{approvalRequestId,status,operationKey,secretReturned,tickets:[{serverId,approvalRequestId,status,operationKey,secretReturned}]}`（`operationKey=topology.lobby_member.move`，`tickets` 按请求顺序逐台给票）；该路径 `isDefaultEntry` 必须为空/`false`（大厅成员不能是默认入口），`serverIds` 为空或含无效 id → `400 INVALID_PARAM` 并带修正指引。已分配服改归属须走换区工单 |

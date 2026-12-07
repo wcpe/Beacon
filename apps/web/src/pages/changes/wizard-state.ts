@@ -64,7 +64,7 @@ export interface ZoneCountEntry {
 
 /** 估算所需的最小结构树形状（与 ZoneTreeResponse 结构兼容） */
 interface ZoneTreeLike {
-  clusters: { regions: { id: number; zones: { id: number; serverCount: number }[] }[] }[]
+  clusters: { regions: { id: number; zones: { id: number; serverCount: number; activeServerCount?: number }[] }[] }[]
 }
 
 /** 内容类型是否含文件载荷 */
@@ -121,7 +121,7 @@ export function flattenZoneCounts(tree: ZoneTreeLike | undefined): ZoneCountEntr
   }
   return tree.clusters.flatMap((cluster) =>
     cluster.regions.flatMap((region) =>
-      region.zones.map((zone) => ({ zoneId: zone.id, regionId: region.id, serverCount: zone.serverCount })),
+      region.zones.map((zone) => ({ zoneId: zone.id, regionId: region.id, serverCount: zone.activeServerCount ?? zone.serverCount })),
     ),
   )
 }

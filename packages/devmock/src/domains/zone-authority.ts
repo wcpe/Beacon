@@ -136,6 +136,7 @@ export const zoneAuthorityHandlers: HttpHandler[] = [
                 displayName: zone.name,
                 description: zone.description,
                 serverCount: state.servers.filter((s) => s.zoneId === zone.id).length,
+                activeServerCount: state.servers.filter((s) => s.zoneId === zone.id && (s.lifecycle ?? 'active') === 'active').length,
                 defaultEntryCount: state.servers.filter((s) => s.zoneId === zone.id && s.isDefaultEntry).length,
               })),
           })),
@@ -224,13 +225,14 @@ export const zoneAuthorityHandlers: HttpHandler[] = [
     return HttpResponse.json(row, { status: 201 })
   }),
 
-  // server 分页列表：namespaceId / kind / assigned / zoneId / bcClusterId / keyword 组合筛选
+  // server 分页列表：namespaceId / kind / assigned / zoneAssigned / zoneId / bcClusterId / keyword 组合筛选
   mockGet('/admin/v2/servers', ({ request }) => {
     const url = new URL(request.url)
     const state = getClusterState()
     const namespaceId = queryStr(url, 'namespaceId')
     const kind = queryStr(url, 'kind')
     const assigned = queryStr(url, 'assigned')
+    const zoneAssigned = queryStr(url, 'zoneAssigned')
     const zoneId = queryStr(url, 'zoneId')
     const bcClusterId = queryStr(url, 'bcClusterId')
     const keyword = queryStr(url, 'keyword')?.toLowerCase() ?? null
@@ -254,14 +256,22 @@ export const zoneAuthorityHandlers: HttpHandler[] = [
         if (assigned !== null && String(isAssigned(row)) !== assigned) {
           return false
         }
+        if (zoneAssigned !== null && String(row.zoneId !== null) !== zoneAssigned) {
+          return false
+        }
         if (zoneId !== null && String(row.zoneId ?? '') !== zoneId) {
           return false
         }
         if (bcClusterId !== null && String(row.bcClusterId ?? '') !== bcClusterId) {
           return false
         }
-        if (keyword !== null && !row.serverId.toLowerCase().includes(keyword)) {
-          return false
+        if (keyword !== null) {
+          const zone = row.zoneId === null ? null : (state.zones.find((z) => z.id === row.zoneId) ?? null)
+          const region = zone === null ? null : (state.regions.find((r) => r.id === zone.regionId) ?? null)
+          const haystack = [row.serverId, zone?.name ?? '', region?.name ?? ''].join('\n').toLowerCase()
+          if (!haystack.includes(keyword)) {
+            return false
+          }
         }
         if (tagPairs.length > 0) {
           const tags = row.tags ?? []

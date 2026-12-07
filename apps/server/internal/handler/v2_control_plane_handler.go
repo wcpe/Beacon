@@ -1252,8 +1252,24 @@ func (h *V2ControlPlaneHandler) ListServers(w http.ResponseWriter, r *http.Reque
 		render.WriteError(w, r, err)
 		return
 	}
+	zoneAssigned, err := optionalBoolQuery(q.Get("zoneAssigned"))
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	zoneID, err := optionalUintQuery(q.Get("zoneId"))
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	bcClusterID, err := optionalUintQuery(q.Get("bcClusterId"))
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
 	items, total, err := h.svc.ListServers(service.ListServersParams{
-		NamespaceID: namespaceID, Kind: q.Get("kind"), Assigned: assigned, Keyword: q.Get("keyword"),
+		NamespaceID: namespaceID, Kind: q.Get("kind"), Assigned: assigned, ZoneAssigned: zoneAssigned,
+		ZoneID: zoneID, BCClusterID: bcClusterID, Keyword: q.Get("keyword"),
 		LifecycleStatus: q.Get("lifecycleStatus"), Lifecycle: q.Get("lifecycle"),
 		Tags: parseServerTagQuery(q["tag"]),
 		Page: intQuery(q.Get("page")), PageSize: intQuery(q.Get("pageSize")),

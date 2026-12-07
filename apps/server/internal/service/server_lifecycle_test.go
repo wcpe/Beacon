@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -95,6 +96,14 @@ func lifecyclePayload(serverID uint) map[string]any {
 		"operator":   "client-forged",
 		"clientIP":   "198.51.100.7",
 		"snapshot":   map[string]any{"lifecycle": "archived"},
+	}
+}
+
+func TestPermanentDeleteLifecycleUpdatesClearSharedPool(t *testing.T) {
+	updates := lifecycleUpdates(serverLifecyclePayload{}, authz.OperationServerPermanentDelete, time.Now().UTC())
+	value, ok := updates["shared_pool_id"]
+	if !ok || value != nil {
+		t.Fatalf("永久删除必须清空 shared_pool_id，ok=%v value=%v", ok, value)
 	}
 }
 
