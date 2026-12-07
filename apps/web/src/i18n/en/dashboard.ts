@@ -99,6 +99,7 @@ export const dashboard = {
     status: 'Status',
     score: 'Health score',
     headCount: '{{total}} total',
+    sampledAt: 'Sampled at {{time}}',
     headSchedulable: '{{schedulable}}/{{total}} schedulable',
     online: 'Online',
     degraded: 'Degraded',

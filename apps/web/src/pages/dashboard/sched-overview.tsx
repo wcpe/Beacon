@@ -10,6 +10,7 @@ import { CardActionLink, CardGridSkeleton, SectionHeader } from '@beacon/ui'
 import PageAsyncSection from '../../features/shared/page-async-section'
 
 import { fetchSchedSummary } from '../../api/metrics'
+import DistBars from './dist-bars'
 
 export default function SchedOverview() {
   const { t } = useTranslation()
@@ -21,7 +22,6 @@ export default function SchedOverview() {
 
   // 失败原因条：以最大计数为满宽基准。
   const failTop = data?.failReasonTop.slice(0, 3) ?? []
-  const failMax = failTop.length === 0 ? 1 : Math.max(...failTop.map((r) => r.count), 1)
   const successCount = data ? data.successCount : 0
   const failCount = data ? data.total - data.successCount : 0
 
@@ -89,25 +89,15 @@ export default function SchedOverview() {
                 <div className="text-[10.5px] font-semibold tracking-[0.5px] text-ink-4 uppercase">
                   {t('dashboard.sched.failTop')}
                 </div>
-                <div className="flex flex-col gap-2">
-                  {failTop.map((reason) => (
-                    // 每条失败原因可点：直达决策列表并按该原因筛选
-                    <Link
-                      key={reason.reason}
-                      to={`/service-analysis?view=decisions&result=failed&reason=${encodeURIComponent(reason.reason)}`}
-                      className="flex items-center gap-2.5 rounded-md px-1 text-[12px] hover:bg-surface-2"
-                    >
-                      <span className="w-28 shrink-0 text-ink-2">{reason.reason}</span>
-                      <span className="h-[7px] flex-1 overflow-hidden rounded-full bg-muted">
-                        <span
-                          className="block h-full rounded-full bg-gradient-to-r from-warn to-crit"
-                          style={{ width: `${String((reason.count / failMax) * 100)}%` }}
-                        />
-                      </span>
-                      <span className="w-7 text-right font-bold text-ink-1 tnum">{reason.count}</span>
-                    </Link>
-                  ))}
-                </div>
+                <DistBars
+                  items={failTop.map((reason) => ({
+                    key: reason.reason,
+                    label: reason.reason,
+                    count: reason.count,
+                    barClass: 'bg-gradient-to-r from-warn to-crit',
+                    hint: reason.reason,
+                  }))}
+                />
               </div>
             )}
           </div>

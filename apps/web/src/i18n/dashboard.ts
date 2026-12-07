@@ -98,6 +98,7 @@ export const dashboard = {
     status: '状态',
     score: '健康分',
     headCount: '共 {{total}} 台',
+    sampledAt: '采样于 {{time}}',
     headSchedulable: '可调度 {{schedulable}}/{{total}}',
     online: '在线',
     degraded: '降级',

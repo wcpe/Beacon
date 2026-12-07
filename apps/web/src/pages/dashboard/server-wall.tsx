@@ -27,6 +27,7 @@ import PageAsyncSection from '../../features/shared/page-async-section'
 import type { HealthItem } from '@beacon/contracts'
 
 import { fetchHealthList } from '../../api/metrics'
+import DistBars from './dist-bars'
 import { fetchPagedItemsByEnvScope, useEnvNamespaceScope, useEnvScopePending } from '../../features/env/use-env-scope'
 
 // 展示上限：状态墙只列前若干台，全量在 /servers。
@@ -75,6 +76,18 @@ export default function ServerWall() {
   // （只有 serverId/kind/zoneName/score/level/schedulable/reasons/sampledAtMs），
   // 而「几台可调度」正是这张墙要回答的问题，也与状态列的分级口径一致。
   const schedulableCount = useMemo(() => items.filter((i) => i.schedulable).length, [items])
+  // 按健康等级聚合：整体几台健康/降级/危急，逐行数字看不出来
+  const levelDist = useMemo(() => {
+    // 按**业务等级**遍历（healthy/degraded/unhealthy），不是视觉色阶：
+    // LEVEL_META 只登记这三种，按 ok/warn/danger/muted 遍历会让第四个值
+    // 匹配不到元数据、退回默认标签，于是出现两行「在线」。
+    const order: HealthItem['level'][] = ['healthy', 'degraded', 'unhealthy']
+    return order.map((lv) => ({
+      level: LEVEL_META[lv].level,
+      labelKey: LEVEL_META[lv].labelKey,
+      count: items.filter((i) => i.level === lv).length,
+    }))
+  }, [items])
 
   // 列表主体
   const body = (
@@ -87,10 +100,23 @@ export default function ServerWall() {
       {items.length === 0 ? (
         <p className="text-sm text-ink-3">{t('dashboard.wall.empty')}</p>
       ) : (
+        <>
+        {/* 等级分布图：表格本身只逐行给分数，看不出「整体几台健康、几台危急」。
+            这里按等级聚合，配合 DistBars 的悬停 tooltip（绝对数 + 占比）。 */}
+        <DistBars
+          items={levelDist.map((d) => ({
+            key: d.level,
+            label: t(d.labelKey),
+            count: d.count,
+            barClass: levelSolid(d.level),
+            hint: t(d.labelKey),
+          }))}
+          emptyText={t('dashboard.wall.empty')}
+        />
         <Table className="tnum">
           <TableHeader>
             <TableRow>
-              <TableHead>
+              <TableHead className="h-7">
                 <span className="flex items-baseline gap-2">
                   {t('dashboard.wall.server')}
                   {/* 计数进表头：表头原本只有四个短列名，右侧大片留白；
@@ -101,8 +127,8 @@ export default function ServerWall() {
                   </span>
                 </span>
               </TableHead>
-              <TableHead>{t('dashboard.wall.zone')}</TableHead>
-              <TableHead>
+              <TableHead className="h-7">{t('dashboard.wall.zone')}</TableHead>
+              <TableHead className="h-7">
                 <span className="flex items-baseline gap-2">
                   {t('dashboard.wall.status')}
                   <span className="text-[11px] font-normal text-ink-4">
@@ -112,19 +138,17 @@ export default function ServerWall() {
               </TableHead>
               {/*
                 健康分表头带刻度轴（横轴 0–100）。
-                行的分数条只有长度、没有参照，看不出「97 算好还是差」；
-                表头给出刻度后，行内条与刻度对齐即可读出档位。
+                行的分数条只有长度、没有参照，看不出「97 算好还是差」。
 
-                刻度必须与行内条**同起点**：原先把刻度放在「健康分」文字之后，
-                实测比条右偏 42px（正好是标签宽度），刻度等于没对上。
-                这里改成两行——标签在上、刻度在下，且刻度宽度与条共用
-                SCORE_BAR_W，上下严丝合缝。
+                刻度与标签**同一行**：先前做成「标签在上、刻度在下」两行，
+                表头被撑到 36px，比数据行还显重。压回单行后与其余列表头等高，
+                刻度仍与条严格同起点（实测偏移 0）。
               */}
-              <TableHead>
-                <span className="flex flex-col gap-0.5">
+              <TableHead className="h-7">
+                <span className="flex items-center gap-2">
                   <span>{t('dashboard.wall.score')}</span>
                   <span
-                    className="flex justify-between text-[10px] leading-none font-normal text-ink-4"
+                    className="flex justify-between text-[9px] leading-none font-normal text-ink-4"
                     style={{ width: SCORE_BAR_W }}
                     aria-hidden
                   >
@@ -176,7 +200,18 @@ export default function ServerWall() {
                     )}
                   </TableCell>
                   <TableCell>
-                    <Badge variant={meta.variant} className="gap-1.5">
+                    {/* title 作原生悬浮提示：给出采样时刻，避免「这个状态是刚采的还是旧的」无从判断 */}
+                    <Badge
+                      variant={meta.variant}
+                      className="gap-1.5"
+                      title={t('dashboard.wall.sampledAt', {
+                        time: new Intl.DateTimeFormat('zh-CN', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                        }).format(new Date(item.sampledAtMs)),
+                      })}
+                    >
                       <span className="size-1.5 rounded-full bg-current" />
                       {t(meta.labelKey)}
                     </Badge>
@@ -197,6 +232,7 @@ export default function ServerWall() {
             })}
           </TableBody>
         </Table>
+        </>
       )}
     </PageAsyncSection>
   )

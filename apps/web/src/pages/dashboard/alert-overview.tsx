@@ -12,6 +12,7 @@ import PageAsyncSection from '../../features/shared/page-async-section'
 import type { AlertEventItem } from '@beacon/contracts'
 
 import { fetchAlertEvents } from '../../api/observability'
+import DistBars from './dist-bars'
 import { fetchPagedItemsByEnvScope, useEnvNamespaceCodes, useEnvScopePending } from '../../features/env/use-env-scope'
 import { alertSubtitle } from '../../features/observability/alert-transition'
 
@@ -69,7 +70,6 @@ export default function AlertOverview() {
       count: openItems.filter((i) => i.type === type).length,
     }))
   }, [openItems])
-  const typeMax = Math.max(1, ...typeDist.map((d) => d.count))
 
   // 等级计数药丸（仅在计数 > 0 时出现）
   const sevBadges = (
@@ -113,40 +113,19 @@ export default function AlertOverview() {
           <p className="text-sm text-ink-3">{t('dashboard.alerts.empty')}</p>
         ) : (
           <div className="grid min-w-0 gap-2">
-            {/* 类型分布条：哪一类告警在反复发生，比单纯的总数更有指向性 */}
-            <div className="grid gap-1">
-              {typeDist.map((d) => (
-                // 整行可点：点「哪一类」即带着该类型收窄告警列表。
-                // 0 值行也保留链接（列表会是空的），但降低不透明度表示无内容可看。
-                <Link
-                  to={`/alert-events?type=${encodeURIComponent(d.type)}`}
-                  className={cn(
-                    'flex items-center gap-2 rounded-md px-1 py-0.5 hover:bg-surface-2',
-                    d.count === 0 && 'opacity-60',
-                  )}
-                  key={d.type}
-                >
-                  <span className="w-[7.5rem] shrink-0 truncate text-[11px] text-ink-3">
-                    {t(`observability.alertEvents.type.${d.type}`)}
-                  </span>
-                  <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
-                    <span
-                      className={cn(
-                        'block h-full rounded-full',
-                        d.count === 0 ? 'bg-off' : 'bg-brand',
-                      )}
-                      style={{
-                        // 至少留 2% 可见宽度：0 与「有但极少」在视觉上要能区分
-                        width: `${String(d.count === 0 ? 0 : Math.max(2, (d.count / typeMax) * 100))}%`,
-                      }}
-                    />
-                  </span>
-                  <span className="w-6 shrink-0 text-right text-[11px] font-semibold text-ink-2 tnum">
-                    {d.count}
-                  </span>
-                </Link>
-              ))}
-            </div>
+            {/* 类型分布条：哪一类告警在反复发生，比单纯的总数更有指向性。
+                用 DistBars 而非手写条列——它自带悬停 tooltip（绝对数 + 占比），
+                条长只表示相对大小，读者无从判断占比。 */}
+            <DistBars
+              items={typeDist.map((d) => ({
+                key: d.type,
+                label: t(`observability.alertEvents.type.${d.type}`),
+                count: d.count,
+                barClass: 'bg-brand',
+                hint: t(`observability.alertEvents.type.${d.type}`),
+              }))}
+              emptyText={t('dashboard.alerts.empty')}
+            />
             <ul className="flex max-h-[9.5rem] min-w-0 flex-col overflow-y-auto">
               {latest.map((item) => {
                 const meta = sevMeta(item.level)
