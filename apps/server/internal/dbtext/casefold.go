@@ -54,31 +54,36 @@ func FoldColumnSQL(dialect, column string) string {
 	return "LOWER(" + column + ")"
 }
 
-// MySQLFoldPattern 把 Go Unicode 简单大小写折叠编译成 MySQL REGEXP 字符类序列。
+// MySQLFoldPattern 把 Go Unicode 简单大小写折叠编译成 MySQL REGEXP 分支序列。
 // MySQL 排序规则受版本与 UCA 版本限制，无法完整表达 Go 的 Unicode case fold；
 // 这里逐个 rune 展开 SimpleFold 等价集合，避免关键字与列值依赖服务器排序规则。
+// 不能用字符类装多字节字符：MySQL 5.7 的 Spencer REGEXP 按字节解释字符类；
+// 分支中的完整 UTF-8 字面量在 5.7 与 8.x ICU 下都按字节序列精确匹配。
 func MySQLFoldPattern(value string) string {
-	if strings.ContainsAny(value, "\\[]^-") {
-		return ""
-	}
 	var out strings.Builder
 	for _, r := range value {
 		variants := []rune{r}
 		for folded := unicode.SimpleFold(r); folded != r; folded = unicode.SimpleFold(folded) {
 			variants = append(variants, folded)
 		}
-		out.WriteByte('[')
-		for _, variant := range variants {
-			writeMySQLRegexClassRune(&out, variant)
+		if len(variants) == 1 {
+			writeMySQLRegexLiteralRune(&out, variants[0])
+			continue
 		}
-		out.WriteByte(']')
+		out.WriteByte('(')
+		for index, variant := range variants {
+			if index != 0 {
+				out.WriteByte('|')
+			}
+			writeMySQLRegexLiteralRune(&out, variant)
+		}
+		out.WriteByte(')')
 	}
 	return out.String()
 }
 
-func writeMySQLRegexClassRune(out *strings.Builder, r rune) {
-	switch r {
-	case '\\', '[', ']', '-', '^':
+func writeMySQLRegexLiteralRune(out *strings.Builder, r rune) {
+	if strings.ContainsRune(`.^$*+?()[]{}|\`, r) {
 		out.WriteByte('\\')
 	}
 	out.WriteRune(r)

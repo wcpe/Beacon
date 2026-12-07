@@ -941,15 +941,20 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 		zoneConds := make([]string, 0, len(zoneColumnExprs)*len(needles))
 		serverArgs := make([]any, 0, len(columnExprs)*len(needles))
 		zoneArgs := make([]any, 0, len(zoneColumnExprs)*len(needles))
-		buildPredicate := func(column searchColumn, needle keywordNeedle, like, mysqlPattern string) (string, any) {
-			if mysqlPattern != "" {
-				return column.raw + " REGEXP ?", mysqlPattern
-			}
+		buildPredicate := func(column searchColumn, needle keywordNeedle, like, mysqlPattern string) (string, []any) {
 			expr := column.folded
 			if !needle.folded {
 				expr = column.raw
 			}
-			return expr + ` LIKE ? ESCAPE '!'`, like
+			condition := expr + ` LIKE ? ESCAPE '!'`
+			args := []any{like}
+			if mysqlPattern != "" {
+				// 排序规则分支保留 MySQL 既有的重音不敏感语义；REGEXP 只补排序规则缺失的
+				// Unicode 大小写等价（如 Cherokee），不能取而代之。
+				condition = "(" + condition + " OR " + column.raw + " REGEXP ?)"
+				args = append(args, mysqlPattern)
+			}
+			return condition, args
 		}
 		for _, needle := range needles {
 			mysqlPattern := ""
@@ -958,14 +963,14 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 			}
 			like := "%" + escapeSQLLikeKeyword(needle.value) + "%"
 			for _, column := range columnExprs {
-				condition, arg := buildPredicate(column, needle, like, mysqlPattern)
+				condition, predicateArgs := buildPredicate(column, needle, like, mysqlPattern)
 				serverConds = append(serverConds, condition)
-				serverArgs = append(serverArgs, arg)
+				serverArgs = append(serverArgs, predicateArgs...)
 			}
 			for _, column := range zoneColumnExprs {
-				condition, arg := buildPredicate(column, needle, like, mysqlPattern)
+				condition, predicateArgs := buildPredicate(column, needle, like, mysqlPattern)
 				zoneConds = append(zoneConds, condition)
-				zoneArgs = append(zoneArgs, arg)
+				zoneArgs = append(zoneArgs, predicateArgs...)
 			}
 		}
 		// SQL 先展开 server 字段再展开归属子查询；参数也必须分两段收集。

@@ -10,7 +10,7 @@ import (
 )
 
 // TestListServersKeywordCaseInsensitiveUnderBinaryCollationMySQL 用真 MySQL 验证：
-// 即使业务库把文本列落成 utf8mb4_bin，服务器搜索仍必须按产品语义忽略大小写。
+// 即使业务库把文本列落成 utf8mb4_bin，服务器搜索仍必须保持 MySQL 既有的大小写/重音不敏感语义。
 func TestListServersKeywordCaseInsensitiveUnderBinaryCollationMySQL(t *testing.T) {
 	db := testsupport.OpenTestDB(t, "v2cp_collation")
 
@@ -37,10 +37,15 @@ func TestListServersKeywordCaseInsensitiveUnderBinaryCollationMySQL(t *testing.T
 	}
 
 	svc := NewV2ControlPlaneService(db)
-	for _, keyword := range []string{"game", "CAFÉ", "straße", "ꭰ"} {
+	for _, keyword := range []string{"game", "CAFÉ", "cafe", "straße", "ꭰ"} {
 		views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: keyword, PageSize: 20})
 		if err != nil || total != 1 || len(views) != 1 || views[0].ServerID != "Game-01" {
 			t.Fatalf("utf8mb4_bin 下 keyword %q 仍应大小写不敏感命中，total=%d views=%+v err=%v", keyword, total, views, err)
 		}
+	}
+
+	views, total, err := svc.ListServers(ListServersParams{NamespaceID: ns.ID, Keyword: "game.01", PageSize: 20})
+	if err != nil || total != 0 || len(views) != 0 {
+		t.Fatalf("REGEXP 元字符必须按字面量匹配，total=%d views=%+v err=%v", total, views, err)
 	}
 }
