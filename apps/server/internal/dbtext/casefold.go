@@ -45,10 +45,10 @@ func FoldColumnSQL(dialect, column string) string {
 	}
 	if dialect == "mysql" {
 		// 不能依赖列自身排序规则：utf8mb4_bin 等二进制排序规则会把大小写差异当不同值。
-		// 显式转 utf8mb4 后套用 MySQL 8 的大小写不敏感排序规则；CONVERT 同时避免列继承
+		// 显式转 utf8mb4 后套用 unicode_520 大小写不敏感排序规则；CONVERT 同时避免列继承
 		// utf8mb3/utf8 时直接 COLLATE utf8mb4_* 的字符集不匹配。不能用旧的 unicode_ci：
-		// 它不覆盖 U+00DF/U+1E9E 等较新 Unicode 大小写对。查询仍保留原文精确分支兜底。
-		return "CONVERT(" + column + " USING utf8mb4) COLLATE utf8mb4_0900_ai_ci"
+		// 它不覆盖 U+00DF/U+1E9E 等较新 Unicode 大小写对；0900_ai_ci 又不兼容 MySQL 5.7。
+		return "CONVERT(" + column + " USING utf8mb4) COLLATE utf8mb4_unicode_520_ci"
 	}
 	return "LOWER(" + column + ")"
 }
