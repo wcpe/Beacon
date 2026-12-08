@@ -296,6 +296,9 @@ var (
 	ErrStreamingUnsupported = New(http.StatusInternalServerError, "STREAMING_UNSUPPORTED", "服务端不支持流式推送")
 	// ErrInternal 服务端内部错误（依赖未装配等编程/装配错误的兜底）。
 	ErrInternal = New(http.StatusInternalServerError, "INTERNAL", "服务端内部错误")
+	// ErrExportAuditUnavailable 导出审计落库失败——导出被失败关闭阻断，调用方可据此区分
+	// 「导出本身坏了」与「审计暂不可用」：后者数据未发出，修复审计存储后可安全重试。
+	ErrExportAuditUnavailable = New(http.StatusServiceUnavailable, "EXPORT_AUDIT_UNAVAILABLE", "导出审计暂不可用，导出未执行；请修复审计存储后重试")
 	// ErrInstanceNotFound 实例不存在。
 	ErrInstanceNotFound = New(http.StatusNotFound, "INSTANCE_NOT_FOUND", "实例不存在")
 	// ErrAssignmentNotFound zone 指派不存在。

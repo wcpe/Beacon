@@ -58,7 +58,7 @@ func (h *ConfigDeliveryExportHandler) Export(w http.ResponseWriter, r *http.Requ
 	}
 	// 先留痕再写出：见方法注释。审计写不进去即失败关闭——不发出含敏感原文的导出包。
 	if err := h.svc.RecordPrepared(meta, req, bundle); err != nil {
-		render.WriteError(w, r, apperr.ErrInternal)
+		render.WriteError(w, r, apperr.ErrExportAuditUnavailable)
 		return
 	}
 
