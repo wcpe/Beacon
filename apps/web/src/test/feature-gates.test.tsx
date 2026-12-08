@@ -7,6 +7,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import { http, HttpResponse } from 'msw'
+import { setupServer } from 'msw/node'
 import { describe, expect, it } from 'vitest'
 
 import type { SystemStatus } from '@beacon/contracts'
@@ -227,5 +229,48 @@ describe('门禁推导的互斥约束（FR-285）', () => {
 
   it('老控制面未返回 readOnly 字段时按 false（fail-closed）', () => {
     expect(featureGatesFromStatus(status({ configDeliveryEnabled: false })).configDeliveryReadOnly).toBe(false)
+  })
+})
+
+// BUG 回归（评审发现）：门禁加载期间兜底路由不得抢先重定向。
+//
+// 修复前：`path="*"` 的 Navigate 在门禁 fail-closed 默认值下立即生效——书签 / 刷新直开
+// /configs 时 URL 在状态请求返回前就被替换成 /dashboard，能力实际开启也永远回不去。
+// 修复后：isLoading 期间兜底渲染空内容等一拍，门禁到达后路由注册、自然命中真实页面。
+describe('门禁加载期不重定向（回归）', () => {
+  it('直开 /configs 时等待门禁返回，URL 不被替换，能力开启后正常进入页面', async () => {
+    // MSW 人为延迟 system/status 响应：划出一段确定的「门禁加载中」窗口。
+    // 其余请求 bypass——Shell 首屏其它查询失败与否不影响本用例的判定链路。
+    const server = setupServer(
+      http.get('*/admin/v1/system/status', async () => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 60)
+        })
+        return HttpResponse.json(status({ configDeliveryEnabled: true }))
+      }),
+    )
+    server.listen({ onUnhandledRequest: 'bypass' })
+    try {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/configs']}>
+            <DocumentTitle />
+            <AppShell />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      )
+      // 加载窗口内：不得被重定向到总览（修复前这里 title 已经是 运维总览）。
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+      expect(document.title).not.toBe('Beacon - 运维总览')
+      // 门禁返回后：路由注册、命中 /configs 真实页面。
+      await waitFor(() => {
+        expect(document.title).toBe('Beacon - 配置中心')
+      })
+    } finally {
+      server.close()
+    }
   })
 })

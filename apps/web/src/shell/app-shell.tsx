@@ -229,8 +229,11 @@ export default function AppShell() {
                 <Route element={<ApprovalsPage />} path="/approvals/:requestId" />
                 {/* FR-284：配置下发能力关闭时，配置 / 资产 / 变更单的路由不注册。
                     落在兜底的 `*` 上重定向回总览——比留在原地展示一个取数全失败的空白页友好，
-                    也不虚构一个「已下线」提示（那等于承认这里曾有东西，与 404 的取向一致）。 */}
-                <Route element={<Navigate replace to="/dashboard" />} path="*" />
+                    也不虚构一个「已下线」提示（那等于承认这里曾有东西，与 404 的取向一致）。
+                    门禁尚未返回（isLoading）时**不重定向**：fail-closed 默认值会让书签 / 刷新
+                    直开的配置页在状态请求返回前就被替换掉 URL，能力实际开启也回不去——
+                    此时渲染空内容等一拍，门禁到达后路由注册、自然命中真实页面。 */}
+                <Route element={gates.isLoading ? null : <Navigate replace to="/dashboard" />} path="*" />
               </Routes>
             </div>
           </div>
