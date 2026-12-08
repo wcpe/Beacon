@@ -72,9 +72,14 @@ func (h *ConfigDeliveryExportHandler) Export(w http.ResponseWriter, r *http.Requ
 
 // configDeliveryExportContentType 把导出格式映射为 Content-Type 与扩展名。
 // 不叫 exportContentType：本包已有一个审计导出用的同名函数，两者扩展名语义不同。
+//
+// 两种格式的响应体**都是 gzip 字节流**（ndjson 是单文件 gzip、bundle 是 tar.gz），
+// 故 Content-Type 一律 application/gzip：若按 x-ndjson 裸文本声明，按媒体类型直接
+// 解析的客户端会把 gzip 头当 ndjson 第一行而解析失败。扩展名保留 .ndjson.gz / .tar.gz
+// 以下载文件名提示内部结构。
 func configDeliveryExportContentType(format string) (contentType, ext string) {
 	if format == service.ExportFormatNDJSON {
-		return "application/x-ndjson; charset=utf-8", ".ndjson.gz"
+		return "application/gzip", ".ndjson.gz"
 	}
 	return "application/gzip", ".tar.gz"
 }
