@@ -14,6 +14,28 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 )
 
+// gateProbeAdapter 同时具备事务执行与终态回调能力，供门控分层测试观测两条路径。
+type gateProbeAdapter struct {
+	onExecute  func()
+	onTerminal func()
+}
+
+func (a gateProbeAdapter) Execute(ApprovalRequest, Permit) error { return apperr.ErrForbidden }
+
+func (a gateProbeAdapter) ExecuteInTx(_ *gorm.DB, _ ApprovalRequest, _ Permit) (func(), error) {
+	if a.onExecute != nil {
+		a.onExecute()
+	}
+	return func() {}, nil
+}
+
+func (a gateProbeAdapter) CompleteTerminalInTx(_ *gorm.DB, _ ApprovalRequest, _ string) error {
+	if a.onTerminal != nil {
+		a.onTerminal()
+	}
+	return nil
+}
+
 type terminalAdapterFunc func(tx *gorm.DB, req ApprovalRequest, status string) error
 
 func (terminalAdapterFunc) Execute(ApprovalRequest, Permit) error { return apperr.ErrForbidden }
@@ -175,12 +197,11 @@ func TestTerminalCallbackRejectsTamperedPayload(t *testing.T) {
 	}
 }
 
-// TestTerminalBookkeepingToleratesMissingAdapter 钉住终态簿记与执行面的分界（FR-284 回归）：
-// 能力开关关闭后领域适配器不再注册，存量待审批申请的驳回 / 撤回 / 过期仍必须能收尾——
-// 终态簿记不是危险操作的执行，拦截它只会让申请永远卡在僵死态；
-// 真正的执行面（ExecuteInTx）对未登记操作依然 fail-closed（由既有用例覆盖）。
-func TestTerminalBookkeepingToleratesMissingAdapter(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:approval_terminal_missing?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+// TestFeatureGateClosesExecutionButNotTerminalBookkeeping 钉住 FR-284 执行面门控的正确分层：
+// 描述命中能力开关的操作——适配器始终注册，开关关闭时 ExecuteInTx 失败关闭（executionAdapter
+// 装配许可前被 featureGateOpen 拦下），而终态簿记（驳回 / 撤回 / 过期）与善后回调不受影响。
+func TestFeatureGateClosesExecutionButNotTerminalBookkeeping(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:approval_feature_gate?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatalf("打开内存库失败：%v", err)
 	}
@@ -189,7 +210,7 @@ func TestTerminalBookkeepingToleratesMissingAdapter(t *testing.T) {
 	}
 	payload := []byte(`{"orderId":42}`)
 	req := model.ApprovalRequest{
-		RequestID: "apr_terminal_missing", OperationKind: OperationDeliveryApprove, OperationKey: OperationDeliveryApprove,
+		RequestID: "apr_gate", IdempotencyKey: "idem_gate_terminal", OperationKind: OperationDeliveryApprove, OperationKey: OperationDeliveryApprove,
 		SchemaVersion: 1, RequiredCapability: auth.CapabilityApprovalRequest,
 		Payload: string(payload), FrozenPayloadSHA256: frozenPayloadHash(payload),
 		Status: model.ApprovalStatusRejected, Version: 3,
@@ -197,36 +218,83 @@ func TestTerminalBookkeepingToleratesMissingAdapter(t *testing.T) {
 	if err := db.Create(&req).Error; err != nil {
 		t.Fatalf("写入审批行失败：%v", err)
 	}
+	called := false
+	executed := false
 	registry := NewApprovalRegistry()
-	// 只登记描述（目录事实仍在），刻意不注册适配器——模拟能力关闭后的运行态。
 	registry.RegisterDescriptor(OperationDescriptor{
 		Key: OperationDeliveryApprove, SchemaVersion: 1, Capability: auth.CapabilityApprovalRequest,
-		RiskLevel: "high", RequiresTerminalCallback: true,
-	}, terminalAdapterFunc(func(*gorm.DB, ApprovalRequest, string) error { return nil }))
-	// 把适配器从注册表摘掉以达到「描述在、适配器缺」的精确状态。
-	registry.UnregisterAdapterForTest(OperationDeliveryApprove)
+		RiskLevel: "high", RequiresTerminalCallback: true, FeatureGate: FeatureConfigDelivery,
+	}, gateProbeAdapter{
+		onExecute:  func() { executed = true },
+		onTerminal: func() { called = true },
+	})
+	// 开关通报为关闭：执行面应 fail-closed（featureGateOpen false）。
+	registry.SetFeatureGateEnabled(FeatureConfigDelivery, false)
+	descriptor, described := registry.Descriptor(OperationDeliveryApprove)
+	if !described {
+		t.Fatal("适配器注册后描述应可见——登记目录不受开关影响")
+	}
+	if registry.featureGateOpen(descriptor) {
+		t.Fatal("开关关闭时 featureGateOpen 应为 false")
+	}
+
+	// 端到端执行面断言：executing 状态的申请在开关关闭时 ExecuteInTx 必须失败关闭。
+	now := time.Now().UTC()
+	leaseUntil := now.Add(time.Minute)
+	executing := model.ApprovalRequest{
+		RequestID: "apr_gate_exec", IdempotencyKey: "idem_gate_exec", OperationKind: OperationDeliveryApprove, OperationKey: OperationDeliveryApprove,
+		SchemaVersion: 1, RequiredCapability: auth.CapabilityApprovalRequest,
+		Payload: string(payload), FrozenPayloadSHA256: frozenPayloadHash(payload),
+		Status: model.ApprovalStatusExecuting, LeaseOwner: "lease_gate", LeaseUntil: &leaseUntil,
+		DeciderType: auth.PrincipalKindHuman, DeciderID: "alice", ApprovedAt: &now, Version: 1,
+	}
+	if err := db.Create(&executing).Error; err != nil {
+		t.Fatalf("写入 executing 审批行失败：%v", err)
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		_, err := registry.ExecuteInTx(tx, executing.RequestID, executing.LeaseOwner)
+		return err
+	})
+	if !errors.Is(err, apperr.ErrForbidden) {
+		t.Fatalf("开关关闭时执行面应失败关闭，实际 %v", err)
+	}
+	// 终态簿记不受影响：适配器在册，善后回调照常执行。
 	err = db.Transaction(func(tx *gorm.DB) error {
 		return registry.ExecuteTerminalInTx(tx, req.RequestID, req.Version, model.ApprovalStatusRejected, "human:alice")
 	})
 	if err != nil {
-		t.Fatalf("适配器缺失不应阻断终态簿记，实际 %v", err)
+		t.Fatalf("开关关闭不应阻断终态簿记，实际 %v", err)
 	}
-
-	// 连描述也未登记的操作（能力关闭后整组描述 + 适配器都不注册的真实运行态）同样放行。
-	payload2 := []byte(`{"orderId":7}`)
-	req2 := model.ApprovalRequest{
-		RequestID: "apr_terminal_unregistered", OperationKind: "approval.config.publish", OperationKey: "approval.config.publish",
-		SchemaVersion: 1, RequiredCapability: auth.CapabilityApprovalRequest,
-		Payload: string(payload2), FrozenPayloadSHA256: frozenPayloadHash(payload2),
-		Status: model.ApprovalStatusWithdrawn, Version: 1,
+	if !called {
+		t.Fatal("终态善后回调应照常执行——跳过会让变更单成孤儿状态")
 	}
-	if err := db.Create(&req2).Error; err != nil {
-		t.Fatalf("写入审批行失败：%v", err)
+	// 开关开启后执行面恢复放行（featureGateOpen true），端到端执行成功。
+	registry.SetFeatureGateEnabled(FeatureConfigDelivery, true)
+	if !registry.featureGateOpen(descriptor) {
+		t.Fatal("开关开启后 featureGateOpen 应为 true")
 	}
-	err = db.Transaction(func(tx *gorm.DB) error {
-		return registry.ExecuteTerminalInTx(tx, req2.RequestID, req2.Version, model.ApprovalStatusWithdrawn, "human:bob")
-	})
-	if err != nil {
-		t.Fatalf("描述与适配器全缺不应阻断终态簿记，实际 %v", err)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		_, err := registry.ExecuteInTx(tx, executing.RequestID, executing.LeaseOwner)
+		return err
+	}); err != nil {
+		t.Fatalf("开关开启后执行面应放行，实际 %v", err)
+	}
+	if !executed {
+		t.Fatal("开关开启后执行适配器应被调用")
+	}
+	// 未通报过的开关按放行处理（开关是能力拨杆而非安全边界，生产装配无条件通报）。
+	registry2 := NewApprovalRegistry()
+	untagged := OperationDescriptor{Key: "x", FeatureGate: FeatureConfigDelivery}
+	if !registry2.featureGateOpen(untagged) {
+		t.Fatal("未通报的开关应按放行处理")
+	}
+	// 但通报关闭后必须失败关闭。
+	registry2.SetFeatureGateEnabled(FeatureConfigDelivery, false)
+	if registry2.featureGateOpen(untagged) {
+		t.Fatal("通报关闭后 featureGateOpen 应为 false")
+	}
+	// 未声明开关的操作恒放行。
+	if !registry2.featureGateOpen(OperationDescriptor{Key: "y"}) {
+		t.Fatal("未声明开关的操作应恒放行")
 	}
 }

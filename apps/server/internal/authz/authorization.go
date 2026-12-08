@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"log/slog"
 	"sync"
 	"time"
 
@@ -102,6 +101,34 @@ type OperationDescriptor struct {
 	Capability               string
 	RiskLevel                string
 	RequiresTerminalCallback bool
+	// FeatureGate 命中的能力开关标识（空=不受开关约束）。声明了开关的操作，
+	// 其执行面（ExecuteInTx）在开关关闭时失败关闭；登记目录与终态簿记不受开关影响——
+	// 适配器始终注册，存量审批的驳回 / 撤回 / 过期善后始终可完成，不会产生孤儿领域状态（FR-284）。
+	FeatureGate string
+}
+
+// FeatureConfigDelivery 是配置下发能力开关在审批注册表中的标识（FR-284）。
+const FeatureConfigDelivery = "configDelivery"
+
+// SetFeatureGateEnabled 向注册表通报某能力开关的状态；声明了该开关的操作在通报关闭时执行面失败关闭。
+// 未通报过的开关按放行处理（见 featureGateOpen 的取舍）——生产装配必须无条件通报真实值。
+func (r *ApprovalRegistry) SetFeatureGateEnabled(feature string, enabled bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.featureEnabled[feature] = enabled
+}
+
+// featureGateOpen 报告描述命中的开关是否放行执行；未声明开关的操作恒放行。
+// 未通报过的开关按放行处理：开关语义是部署能力拨杆而非安全边界，生产装配（main）
+// 无条件通报真实开关值——default-deny 只会误伤每一个忘记通报的测试装配，买不来防护。
+func (r *ApprovalRegistry) featureGateOpen(descriptor OperationDescriptor) bool {
+	if descriptor.FeatureGate == "" {
+		return true
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	enabled, reported := r.featureEnabled[descriptor.FeatureGate]
+	return !reported || enabled
 }
 
 // Operation 描述一次待授权 / 待审批的业务动作。
@@ -375,20 +402,32 @@ func RequireExecutionReceipt(adapter Adapter) Adapter {
 
 // ApprovalRegistry 保存已明确登记的危险操作与执行适配器。
 type ApprovalRegistry struct {
-	mu          sync.RWMutex
-	adapters    map[string]Adapter
-	descriptors map[string]OperationDescriptor
+	mu             sync.RWMutex
+	adapters       map[string]Adapter
+	descriptors    map[string]OperationDescriptor
+	featureEnabled map[string]bool
 }
 
 // NewApprovalRegistry 构造审批适配器注册表。
 func NewApprovalRegistry() *ApprovalRegistry {
-	return &ApprovalRegistry{adapters: map[string]Adapter{}, descriptors: map[string]OperationDescriptor{}}
+	return &ApprovalRegistry{adapters: map[string]Adapter{}, descriptors: map[string]OperationDescriptor{}, featureEnabled: map[string]bool{}}
 }
 
 // Register 注册一种已知危险操作的执行适配器。
 func (r *ApprovalRegistry) Register(kind string, adapter Adapter) {
 	descriptor := OperationDescriptor{
 		Key: kind, SchemaVersion: 1, Capability: capabilityFor(kind), RiskLevel: "high",
+	}
+	if descriptor.Capability == auth.CapabilityApprovalRequest {
+		r.RegisterDescriptor(descriptor, adapter)
+	}
+}
+
+// RegisterWithFeatureGate 同 Register，但给描述打上能力开关标记（FR-284）：
+// 开关关闭时该操作的执行面失败关闭，登记目录与终态簿记不受影响。
+func (r *ApprovalRegistry) RegisterWithFeatureGate(kind, featureGate string, adapter Adapter) {
+	descriptor := OperationDescriptor{
+		Key: kind, SchemaVersion: 1, Capability: capabilityFor(kind), RiskLevel: "high", FeatureGate: featureGate,
 	}
 	if descriptor.Capability == auth.CapabilityApprovalRequest {
 		r.RegisterDescriptor(descriptor, adapter)
@@ -404,14 +443,6 @@ func (r *ApprovalRegistry) RegisterDescriptor(descriptor OperationDescriptor, ad
 	defer r.mu.Unlock()
 	r.adapters[descriptor.Key] = adapter
 	r.descriptors[descriptor.Key] = descriptor
-}
-
-// UnregisterAdapterForTest 摘掉某操作的适配器而保留描述——测试专用，
-// 用于精确模拟「目录事实仍在、领域适配器因能力开关未注册」的运行态（FR-284）。
-func (r *ApprovalRegistry) UnregisterAdapterForTest(kind string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.adapters, kind)
 }
 
 // Descriptor 返回已登记操作描述。
@@ -479,15 +510,8 @@ func (r *ApprovalRegistry) ExecuteTerminalInTx(tx *gorm.DB, requestID string, ve
 	adapter := r.adapters[req.Operation.Kind]
 	descriptor, described := r.descriptors[req.Operation.Kind]
 	r.mu.RUnlock()
-	if adapter == nil || !described || descriptor.Key != req.Operation.Kind {
-		// 终态簿记（驳回 / 撤回 / 过期）不是危险操作的执行——它只是把申请的生命周期收尾。
-		// 描述或适配器缺失（典型：能力开关关闭后该领域不再注册描述与适配器，FR-284）时
-		// 若仍 fail-closed，存量待审批申请会永远卡在「无法驳回也无法撤回」的僵死态，
-		// 而拦截它并不保护任何东西：簿记不执行任何领域动作，回调本就只是善后通知；
-		// 真正的执行面（ExecuteInTx）对未登记操作依然 fail-closed，不受影响。
-		// 故跳过终态回调、放行簿记，并留痕以便排查「注册遗漏」与「能力关闭」两类成因。
-		slog.Warn("审批终态回调跳过：操作未登记或适配器未注册", "operation", req.Operation.Kind, "requestId", requestID, "status", status)
-		return nil
+	if !described || adapter == nil || descriptor.Key != req.Operation.Kind {
+		return apperr.ErrForbidden
 	}
 	if !descriptor.RequiresTerminalCallback {
 		return nil
@@ -554,6 +578,10 @@ func (r *ApprovalRegistry) executionAdapter(req ApprovalRequest, leaseToken stri
 	descriptor, described := r.descriptors[req.Operation.Kind]
 	r.mu.RUnlock()
 	if !registered || !described || adapter == nil || descriptor.SchemaVersion != req.SchemaVersion || descriptor.SchemaVersion < 1 {
+		return nil, Permit{}, apperr.ErrForbidden
+	}
+	if !r.featureGateOpen(descriptor) {
+		// 能力开关关闭：执行面失败关闭。登记目录与适配器保持注册，终态簿记不受影响。
 		return nil, Permit{}, apperr.ErrForbidden
 	}
 	if req.OperationKey != descriptor.Key || req.RequiredCapability != descriptor.Capability || req.PayloadHash == "" || req.LeaseOwner != leaseToken {

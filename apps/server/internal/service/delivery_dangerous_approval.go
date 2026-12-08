@@ -86,27 +86,27 @@ func RegisterDeliveryApprovalAdapter(registry *authz.ApprovalRegistry, orders *D
 	}
 	registry.RegisterDescriptor(authz.OperationDescriptor{
 		Key: authz.OperationDeliveryApprove, SchemaVersion: approvalSchemaVersion,
-		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high", RequiresTerminalCallback: true,
+		Capability: auth.CapabilityApprovalRequest, FeatureGate: authz.FeatureConfigDelivery, RiskLevel: "high", RequiresTerminalCallback: true,
 	}, deliveryApprovalAdapter{orders: orders, orchestrator: orchestrator})
 	registry.RegisterDescriptor(authz.OperationDescriptor{
 		Key: authz.OperationDeliveryRollbackFinish, SchemaVersion: approvalSchemaVersion,
-		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high",
+		Capability: auth.CapabilityApprovalRequest, FeatureGate: authz.FeatureConfigDelivery, RiskLevel: "high",
 	}, deliveryApprovalAdapter{orders: orders, orchestrator: orchestrator})
 	registry.RegisterDescriptor(authz.OperationDescriptor{
 		Key: authz.OperationDeliveryConfirmBatch, SchemaVersion: approvalSchemaVersion,
-		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high",
+		Capability: auth.CapabilityApprovalRequest, FeatureGate: authz.FeatureConfigDelivery, RiskLevel: "high",
 	}, deliveryApprovalAdapter{orders: orders, orchestrator: orchestrator})
 	registry.RegisterDescriptor(authz.OperationDescriptor{
 		Key: authz.OperationDeliveryRollback, SchemaVersion: approvalSchemaVersion,
-		Capability: auth.CapabilityApprovalRequest, RiskLevel: "critical",
+		Capability: auth.CapabilityApprovalRequest, FeatureGate: authz.FeatureConfigDelivery, RiskLevel: "critical",
 	}, deliveryApprovalAdapter{orders: orders, orchestrator: orchestrator})
 	registry.RegisterDescriptor(authz.OperationDescriptor{
 		Key: authz.OperationDeliveryResume, SchemaVersion: approvalSchemaVersion,
-		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high",
+		Capability: auth.CapabilityApprovalRequest, FeatureGate: authz.FeatureConfigDelivery, RiskLevel: "high",
 	}, deliveryApprovalAdapter{orders: orders, orchestrator: orchestrator})
 	registry.RegisterDescriptor(authz.OperationDescriptor{
 		Key: authz.OperationDeliveryDraftDelete, SchemaVersion: approvalSchemaVersion,
-		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high",
+		Capability: auth.CapabilityApprovalRequest, FeatureGate: authz.FeatureConfigDelivery, RiskLevel: "high",
 	}, deliveryApprovalAdapter{orders: orders, orchestrator: orchestrator})
 }
 

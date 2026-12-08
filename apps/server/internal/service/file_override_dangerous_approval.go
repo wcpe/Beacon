@@ -74,7 +74,7 @@ func RegisterFileOverrideApprovalAdapters(registry *authz.ApprovalRegistry, file
 	}
 	adapter := fileOverrideApprovalAdapter{files: files, sets: sets}
 	for _, kind := range []string{authz.OperationFilePublish, authz.OperationFileRollback, authz.OperationFileDelete, authz.OperationFileCreate, authz.OperationFileImport, authz.OperationFileBatchDelete, authz.OperationFileBatchDisable, authz.OperationFileBatchEnable, authz.OperationOverrideSetPublish, authz.OperationOverrideSetRollback, authz.OperationOverrideSetDelete} {
-		registry.RegisterDescriptor(authz.OperationDescriptor{Key: kind, SchemaVersion: approvalSchemaVersion, Capability: auth.CapabilityApprovalRequest, RiskLevel: "high", RequiresTerminalCallback: true}, authz.RequireExecutionReceipt(adapter))
+		registry.RegisterDescriptor(authz.OperationDescriptor{Key: kind, SchemaVersion: approvalSchemaVersion, Capability: auth.CapabilityApprovalRequest, RiskLevel: "high", RequiresTerminalCallback: true, FeatureGate: authz.FeatureConfigDelivery}, authz.RequireExecutionReceipt(adapter))
 	}
 }
 

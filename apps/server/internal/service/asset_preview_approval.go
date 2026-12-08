@@ -22,7 +22,7 @@ func RegisterAssetPreviewApprovalAdapter(registry *authz.ApprovalRegistry, previ
 	if registry == nil || previews == nil || grants == nil {
 		return
 	}
-	registry.Register(authz.OperationAgentCommandFSBrowse, authz.RequireExecutionReceipt(assetPreviewApprovalAdapter{previews: previews, grants: grants}))
+	registry.RegisterWithFeatureGate(authz.OperationAgentCommandFSBrowse, authz.FeatureConfigDelivery, authz.RequireExecutionReceipt(assetPreviewApprovalAdapter{previews: previews, grants: grants}))
 }
 
 type assetPreviewApprovalAdapter struct {

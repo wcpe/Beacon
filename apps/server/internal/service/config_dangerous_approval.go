@@ -60,7 +60,7 @@ func RegisterConfigApprovalAdapters(registry *authz.ApprovalRegistry, svc *Confi
 	}
 	adapter := configApprovalAdapter{svc: svc}
 	for _, kind := range []string{authz.OperationConfigPublish, authz.OperationConfigRollback, authz.OperationConfigGrayPublish, authz.OperationConfigGrayPromote, authz.OperationConfigDelete, authz.OperationConfigBatchDelete, authz.OperationConfigBatchDisable, authz.OperationConfigBatchEnable} {
-		registry.RegisterDescriptor(authz.OperationDescriptor{Key: kind, SchemaVersion: approvalSchemaVersion, Capability: auth.CapabilityApprovalRequest, RiskLevel: "high", RequiresTerminalCallback: true}, authz.RequireExecutionReceipt(adapter))
+		registry.RegisterDescriptor(authz.OperationDescriptor{Key: kind, SchemaVersion: approvalSchemaVersion, Capability: auth.CapabilityApprovalRequest, RiskLevel: "high", RequiresTerminalCallback: true, FeatureGate: authz.FeatureConfigDelivery}, authz.RequireExecutionReceipt(adapter))
 	}
 }
 

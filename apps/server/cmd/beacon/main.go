@@ -482,15 +482,15 @@ func run() error {
 	overrideSetService.SetApprovalService(approvalService)
 	apiKeyService.SetApprovalService(approvalService)
 	service.RegisterV2ControlPlaneApprovalAdapters(approvalRegistry, v2ControlPlaneService)
-	// 配置下发能力的审批执行适配器（FR-284）：总开关关闭时**不注册**——
-	// 关闭前已提交的配置发布 / 回滚 / 文件 / 覆盖集审批在执行期因适配器缺失而失败关闭，
-	// 不会在「能力已关闭」的部署上继续写入。请求创建方向（SetApprovalService）不受影响：
-	// 创建端点随路由一并消失，存量单据只读可查。
-	if cfg.Features.ConfigDelivery.Enabled {
-		service.RegisterConfigApprovalAdapters(approvalRegistry, configService)
-		service.RegisterSensitiveConfigApprovalAdapter(approvalRegistry, configService, sensitiveAccessGrants)
-		service.RegisterFileOverrideApprovalAdapters(approvalRegistry, fileService, overrideSetService)
-	}
+	// 配置下发能力的审批执行适配器（FR-284）：**始终注册**、执行面按开关失败关闭——
+	// 描述与适配器是登记目录事实，适配器缺失会让存量审批连驳回 / 撤回 / 过期都办不了，
+	// 跳过善后回调又会造成审批已终态、变更单却卡在待审批的孤儿状态。
+	// 门控因此下沉到执行期：描述命中的 FeatureGate 关闭时 ExecuteInTx 失败关闭，
+	// 不会在「能力已关闭」的部署上继续写入；终态簿记与善后回调则始终可用。
+	approvalRegistry.SetFeatureGateEnabled(authz.FeatureConfigDelivery, cfg.Features.ConfigDelivery.Enabled)
+	service.RegisterConfigApprovalAdapters(approvalRegistry, configService)
+	service.RegisterSensitiveConfigApprovalAdapter(approvalRegistry, configService, sensitiveAccessGrants)
+	service.RegisterFileOverrideApprovalAdapters(approvalRegistry, fileService, overrideSetService)
 	service.RegisterAPIKeyApprovalAdapters(approvalRegistry, apiKeyService)
 	// MCP OAuth 客户端的高危生命周期同样只能由审批 worker 应用；协议端点在受信反代配置完成前保持未挂载。
 	mcpOAuthService := service.NewMCPOAuthService(db, repository.NewMCPOAuthRepository(db), auditRepo)
@@ -571,9 +571,7 @@ func run() error {
 	assetPreviewService := service.NewAssetPreviewService(db, commandRepo, repository.NewFileAssetRepository(db),
 		repository.NewSettingRepository(db), auditRepo, assetHub, notifier, instanceService)
 	assetPreviewService.SetSensitiveAccessApproval(approvalService, sensitiveAccessGrants)
-	if cfg.Features.ConfigDelivery.Enabled {
-		service.RegisterAssetPreviewApprovalAdapter(approvalRegistry, assetPreviewService, sensitiveAccessGrants)
-	}
+	service.RegisterAssetPreviewApprovalAdapter(approvalRegistry, assetPreviewService, sensitiveAccessGrants)
 	mcpToolRegistry.SetSensitiveReadServices(assetPreviewService, nil)
 	assetHandler := handler.NewAssetHandler(assetPreviewService)
 
@@ -731,9 +729,7 @@ func run() error {
 	// （或给 tick 重新加锁），守卫在开启时就能指认调用点，而不是等它再次复现成生产事故。
 	// 生产形态的常规防护在 store 层（连接等待预算，把「无限挂起」变成「快速失败」）。
 	deliveryOrchestrator.AttachLockDBGuard()
-	if cfg.Features.ConfigDelivery.Enabled {
-		service.RegisterDeliveryApprovalAdapter(approvalRegistry, deliveryOrderService, deliveryOrchestrator)
-	}
+	service.RegisterDeliveryApprovalAdapter(approvalRegistry, deliveryOrderService, deliveryOrchestrator)
 	deliveryOrchestrator.SetApprovalService(approvalService)
 	mcpToolRegistry.SetDeliveryOrchestrator(deliveryOrchestrator)
 	mcpToolRegistry.SetDeliveryOrderService(deliveryOrderService)
