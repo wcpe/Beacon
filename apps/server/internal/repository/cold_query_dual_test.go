@@ -243,7 +243,7 @@ func TestHealthSnapshotColdUnionDedup(t *testing.T) {
 	seedSnapshot(t, arcDB, "s1", base+300)
 	seedSnapshot(t, arcDB, "s2", base+250) // 他服，serverId 过滤应排除
 
-	rows, err := repo.QueryRangeCold("s1", base-1000, base+1000)
+	rows, err := repo.QueryRangeCold("s1", base-1000, base+1000, nil)
 	if err != nil {
 		t.Fatalf("快照冷查询失败: %v", err)
 	}
@@ -274,7 +274,7 @@ func TestMetricSeriesColdUnionDedup(t *testing.T) {
 	if _, err := arc.FlushDaily([]model.MetricSampleV2{rowAt("s1", b2), rowAt("s1", b3), rowAt("s2", b2)}); err != nil {
 		t.Fatalf("造冷指标失败: %v", err)
 	}
-	rows, err := repo.QueryRangeCold([]string{"s1"}, b1-1000, b3+1000)
+	rows, err := repo.QueryRangeCold([]string{"s1"}, b1-1000, b3+1000, nil)
 	if err != nil {
 		t.Fatalf("指标冷查询失败: %v", err)
 	}
@@ -325,7 +325,7 @@ func TestColdQueryBindsLongBudgetOnArchiveSide(t *testing.T) {
 		t.Fatalf("造归档数据失败: %v", err)
 	}
 
-	if _, err := repo.QueryRangeCold("s1", base, base+1000); err != nil {
+	if _, err := repo.QueryRangeCold("s1", base, base+1000, nil); err != nil {
 		t.Fatalf("冷查询失败: %v", err)
 	}
 	if !captured {
@@ -335,5 +335,41 @@ func TestColdQueryBindsLongBudgetOnArchiveSide(t *testing.T) {
 	if gotDeadline < coldQueryArchiveTimeout/2 {
 		t.Fatalf("归档侧期限应接近 %v（长期限），实际仅 %v——秒级预算未豁免，冷查询会被掐断",
 			coldQueryArchiveTimeout, gotDeadline)
+	}
+}
+
+// TestSnapshotQueryRangeNamespaceFilter 回归（#193 审查）：快照日表同名跨 namespace 行按范围过滤。
+func TestSnapshotQueryRangeNamespaceFilter(t *testing.T) {
+	db := openRepoSQLite(t, "snapshot_nsfilter")
+	repo := NewHealthSnapshotRepository(db)
+	day := time.Date(2026, 7, 12, 12, 0, 0, 0, time.UTC)
+
+	prod := snapshotRowAtLite(day.UnixMilli(), "lobby-1", 1, 90)
+	test := snapshotRowAtLite(day.Add(5*time.Second).UnixMilli(), "lobby-1", 2, 10)
+	if _, err := repo.FlushDaily([]model.HealthSnapshot{prod, test}); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	fromMs, toMs := day.UnixMilli()-1000, day.UnixMilli()+60_000
+
+	rows, err := repo.QueryRange("lobby-1", fromMs, toMs, []uint{1})
+	if err != nil || len(rows) != 1 || rows[0].NamespaceID != 1 || rows[0].Score != 90 {
+		t.Fatalf("范围 [1] 应只返回生产快照，实际 %+v err=%v", rows, err)
+	}
+	rows, err = repo.QueryRange("lobby-1", fromMs, toMs, []uint{2})
+	if err != nil || len(rows) != 1 || rows[0].NamespaceID != 2 || rows[0].Score != 10 {
+		t.Fatalf("范围 [2] 应只返回测试快照，实际 %+v err=%v", rows, err)
+	}
+	rows, err = repo.QueryRange("lobby-1", fromMs, toMs, nil)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("不过滤应返回全部 2 行，实际 %d err=%v", len(rows), err)
+	}
+}
+
+// snapshotRowAtLite 构造一行快照（sqlite 单测用，可指定 namespace）。
+func snapshotRowAtLite(tsMs int64, serverID string, ns uint, score int) model.HealthSnapshot {
+	return model.HealthSnapshot{
+		TsMs: tsMs, NamespaceID: ns, ServerID: serverID, Kind: model.ServerKindBackend,
+		Score: score, Level: "healthy", Schedulable: true,
+		Reasons: "[]", Factors: "[]", WeightsRev: 1,
 	}
 }
