@@ -1189,6 +1189,23 @@ func changeNamespaceCode(db *gorm.DB, namespaceID uint) (string, error) {
 	return ns.Code, nil
 }
 
+// changeNamespaceCodeForAudit 解析 namespace code 仅供历史审计留痕：
+// 不要求环境处于启用状态——归档甚至墓碑（永久删除）环境的记录仍在，
+// 而终态善后（审批驳回/撤回/过期把变更单退回草稿）只是给既定事实补审计，
+// 若因环境生命周期卡住，审批与变更单会双双僵死在待审批，且永久删除不回收它们。
+// 正常交付操作的环境启用校验不受影响（仍走 changeNamespaceCode）。
+func changeNamespaceCodeForAudit(db *gorm.DB, namespaceID uint) (string, error) {
+	var ns model.Namespace
+	err := db.First(&ns, namespaceID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", changeInvalidParam("namespace 不存在")
+	}
+	if err != nil {
+		return "", err
+	}
+	return ns.Code, nil
+}
+
 // namespaceCode 解析 namespace code（服务内薄封装）。
 func (s *DeliveryOrderService) namespaceCode(namespaceID uint) (string, error) {
 	return changeNamespaceCode(s.db, namespaceID)

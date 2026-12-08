@@ -178,7 +178,9 @@ func (a deliveryApprovalAdapter) CompleteTerminalInTx(tx *gorm.DB, req authz.App
 		auditAction = model.ActionDeliveryOrderReject
 		detail["reason"] = req.DecisionReason
 	}
-	nsCode, err := orders.namespaceCode(order.NamespaceID)
+	// 审计用环境代码走容忍归档/墓碑的查询：终态善后是对既定事实收尾，
+	// 不是新交付动作——归档环境的存量审批也必须能驳回/撤回/过期（FR-284 复审）。
+	nsCode, err := changeNamespaceCodeForAudit(tx, order.NamespaceID)
 	if err != nil {
 		return err
 	}
