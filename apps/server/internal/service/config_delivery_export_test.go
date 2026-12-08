@@ -237,7 +237,9 @@ func TestExportRecordsAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("导出失败: %v", err)
 	}
-	svc.RecordPrepared(meta, req, bundle)
+	if err := svc.RecordPrepared(meta, req, bundle); err != nil {
+		t.Fatalf("审计可写时 RecordPrepared 不应失败: %v", err)
+	}
 
 	var logs []model.AuditLog
 	if err := db.Where("action = ?", "export.config-delivery").Find(&logs).Error; err != nil {
@@ -286,8 +288,10 @@ func TestExportRecordsFailureAudit(t *testing.T) {
 
 	// 第二段：收集阶段失败必须留痕（直接调 recordAudit 的 fail 分支——
 	// 真实收集失败只可能来自 DB 故障或撞上限，二者都不易在单测里稳定复现）
-	svc.recordAudit(ExportMeta{Operator: "ops-bob", ClientIP: "10.9.9.9"},
-		ExportRequest{Include: []string{ExportGroupConfig}}, nil, model.ResultFail, "读取 config_file 失败: boom")
+	if err := svc.recordAudit(ExportMeta{Operator: "ops-bob", ClientIP: "10.9.9.9"},
+		ExportRequest{Include: []string{ExportGroupConfig}}, nil, model.ResultFail, "读取 config_file 失败: boom"); err != nil {
+		t.Fatalf("失败路径审计落库不应失败: %v", err)
+	}
 	var logs []model.AuditLog
 	if err := db.Where("action = ? AND result = ?", "export.config-delivery", model.ResultFail).Find(&logs).Error; err != nil {
 		t.Fatalf("查失败审计失败: %v", err)
