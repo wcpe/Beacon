@@ -28,6 +28,7 @@ var (
 	// ErrInvalidParam 参数错误。
 	ErrInvalidParam = New(http.StatusBadRequest, "INVALID_PARAM", "参数错误")
 	// ErrMCPClientNotFound MCP OAuth 客户端不存在或已不可操作。
+	ErrNotFound          = New(http.StatusNotFound, "not_found", "资源不存在")
 	ErrMCPClientNotFound = New(http.StatusNotFound, "MCP_CLIENT_NOT_FOUND", "MCP 客户端不存在")
 	// ErrInvalidObservationScope 观测范围参数不是正整数。
 	ErrInvalidObservationScope = New(http.StatusBadRequest, "invalid_observation_scope", "观测范围参数不合法")

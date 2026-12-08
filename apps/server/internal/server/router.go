@@ -6,8 +6,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/auth"
 	"github.com/wcpe/Beacon/apps/server/internal/handler"
+	"github.com/wcpe/Beacon/apps/server/internal/render"
 )
 
 // Handlers 汇集各 HTTP 处理器，供路由装配（避免过长的位置参数）。
@@ -596,14 +598,43 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 		panic(err)
 	}
 
-	// 非 API、非静态文件的路径交给内嵌前端（含 SPA history 回退）
-	r.NotFound(h.Web.ServeHTTP)
+	// 非 API、非静态文件的路径交给内嵌前端（含 SPA history 回退）。
+	// API 前缀（/admin/、/beacon/）下的未匹配路径**不得**落 SPA：后者回 200 + index.html，
+	// API 调用方会把 HTML 当成功响应解析（配置下发关闭后未注册的写端点正是经这里暴露过该缺陷，
+	// FR-284/285 spec 要求的是 404 语义）。对 API 前缀一律回真正的 404 JSON。
+	r.NotFound(apiAwareNotFound(h.Web))
 	// 关闭态只读网关的方法不匹配必须回 404 而不是 chi 默认的 405（FR-285，spec §9.3）。
 	// 详见 readOnlyGatewayMethodNotAllowed 的说明——这是本改动里最容易被忽略的一处语义细节。
 	if configDeliveryReadOnly {
-		r.MethodNotAllowed(readOnlyGatewayMethodNotAllowed(h.Web))
+		r.MethodNotAllowed(readOnlyGatewayMethodNotAllowed(apiAwareNotFound(h.Web)))
 	}
 	return r
+}
+
+// apiAwareNotFound 包装 SPA 回退：API 前缀路径回 404 JSON，其余维持 SPA history 回退。
+//
+// 为什么按前缀而不是按 Accept 头区分：浏览器导航与 API 客户端都可能带任意 Accept，
+// 而路径前缀是本服务路由结构的稳定事实（/admin/v1、/admin/v2、/beacon/ 全是 API），
+// 按前缀判定没有误判面。段边界匹配防止误吞 /administrator 这类非 API 路径。
+func apiAwareNotFound(web http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if isAPIPath(r.URL.Path) {
+			render.WriteError(w, r, apperr.ErrNotFound)
+			return
+		}
+		web.ServeHTTP(w, r)
+	}
+}
+
+// isAPIPath 判定路径是否落在本服务的 API 前缀内（段边界匹配）。
+func isAPIPath(path string) bool {
+	for _, prefix := range []string{"/admin/", "/beacon/"} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	// 无前缀的精确 API 根（当前不存在，防御未来注册 /admin 裸根）
+	return path == "/admin" || path == "/beacon"
 }
 
 // configDeliveryReadOnlyPathPrefixes 是关闭态只读网关覆盖的路径前缀（FR-285）。

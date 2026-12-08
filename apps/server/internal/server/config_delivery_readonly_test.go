@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/wcpe/Beacon/apps/server/internal/auth"
@@ -292,4 +293,63 @@ func TestExportRouteNeedsFullRole(t *testing.T) {
 	if readOnly.HasCapability(descriptor.Capability) {
 		t.Error("observer 主体不应具备导出能力")
 	}
+}
+
+// TestAPIPathsNeverHitSPAFallback 钉住 FR-284 修复后的语义：API 前缀（/admin/、/beacon/）下的
+// 未匹配路径一律回 404 JSON，**不得**落入 SPA 回退——即使内嵌前端对任意路径都回 200 + HTML
+// （生产 embedweb 的真实行为）。回归背景：配置下发关闭后未注册的写端点曾拿到 200 + index.html，
+// API 调用方会把 HTML 当成功响应解析。
+func TestAPIPathsNeverHitSPAFallback(t *testing.T) {
+	withConfigDelivery(t, false, func() {
+		withReadOnlyGateway(t, true, func() {
+			authn := debugTestAuth(t)
+			token, err := authn.Login("admin", "test-pass")
+			if err != nil {
+				t.Fatalf("签发测试令牌失败: %v", err)
+			}
+			handlers := configDeliveryTestHandlers()
+			// 模拟生产 embedweb：任何路径都回 200 + HTML。若 API 路径落进这里即回归。
+			handlers.Web = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("<html>spa</html>"))
+			})
+			router := NewRouter(handlers, "", authn, debugRejectAllKeys{}, nil)
+
+			// API 前缀的未匹配路径：必须 404，且响应不是 SPA 的 HTML
+			for _, c := range []struct{ method, path string }{
+				{http.MethodPost, "/admin/v1/configs"},
+				{http.MethodGet, "/admin/v1/definitely-not-a-route"},
+				{http.MethodGet, "/admin/v2/definitely-not-a-route"},
+			} {
+				req := httptest.NewRequest(c.method, c.path, nil)
+				req.Header.Set("Authorization", "Bearer "+token)
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				if rec.Code != http.StatusNotFound {
+					t.Errorf("%s %s API 前缀未匹配路径应回 404，实际 %d", c.method, c.path, rec.Code)
+				}
+				if strings.Contains(rec.Body.String(), "<html>") {
+					t.Errorf("%s %s API 前缀路径不得拿到 SPA HTML", c.method, c.path)
+				}
+			}
+
+			// agent 数据面前缀：鉴权中间件先于路由存在性判定，未认证即 401——
+			// 分层正确且同样不触 SPA；断言核心只有一条：永远拿不到 200 + HTML。
+			agentReq := httptest.NewRequest(http.MethodGet, "/beacon/v1/agent/definitely-not-a-route", nil)
+			agentRec := httptest.NewRecorder()
+			router.ServeHTTP(agentRec, agentReq)
+			if agentRec.Code == http.StatusOK || strings.Contains(agentRec.Body.String(), "<html>") {
+				t.Errorf("agent 前缀未匹配路径不得拿到 SPA HTML，实际 %d", agentRec.Code)
+			}
+
+			// 非 API 路径：仍走 SPA 回退（200 + HTML），前端 history 路由不受影响
+			req := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<html>") {
+				t.Errorf("非 API 路径应走 SPA 回退，实际 %d", rec.Code)
+			}
+		})
+	})
 }
