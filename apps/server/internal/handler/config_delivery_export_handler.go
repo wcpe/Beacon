@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/auth"
 	"github.com/wcpe/Beacon/apps/server/internal/render"
 	"github.com/wcpe/Beacon/apps/server/internal/service"
@@ -55,8 +56,11 @@ func (h *ConfigDeliveryExportHandler) Export(w http.ResponseWriter, r *http.Requ
 		render.WriteError(w, r, err)
 		return
 	}
-	// 先留痕再写出：见方法注释。
-	h.svc.RecordPrepared(meta, req, bundle)
+	// 先留痕再写出：见方法注释。审计写不进去即失败关闭——不发出含敏感原文的导出包。
+	if err := h.svc.RecordPrepared(meta, req, bundle); err != nil {
+		render.WriteError(w, r, apperr.ErrInternal)
+		return
+	}
 
 	normalizedFormat := bundle.Manifest.Format
 	contentType, ext := configDeliveryExportContentType(normalizedFormat)

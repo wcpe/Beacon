@@ -264,7 +264,8 @@ func (s *ConfigDeliveryExportService) Prepare(ctx context.Context, req ExportReq
 
 	bundle, err := s.collect(snapshot, normalized)
 	if err != nil {
-		s.recordAudit(meta, normalized, nil, model.ResultFail, err.Error())
+		// 失败路径审计尽力而为：此时敏感数据尚未发出，留痕失败不改变已拒绝的事实。
+		_ = s.recordAudit(meta, normalized, nil, model.ResultFail, err.Error())
 		return nil, err
 	}
 	bundle.Manifest.ExportedAt = s.now()
@@ -553,10 +554,12 @@ func writeTarNDJSON(tw *tar.Writer, name string, rows []map[string]any) error {
 //
 // 记录内容刻意包含「导了哪几组、多少行、多少字节」，但不含任何配置正文：
 // 审计的用途是回答「谁在什么时候把哪些数据带走了」，而不是再存一份敏感内容。
-// 落库失败只记 WARN、不阻断导出——审计是旁路事实，不该成为迁移的阻塞点（与既有兜底审计同范式）。
-func (s *ConfigDeliveryExportService) recordAudit(meta ExportMeta, req ExportRequest, bundle *ExportBundle, result, failure string) {
+// 返回值语义分层：成功路径（RecordPrepared，敏感原文即将发出）由 handler 失败关闭——
+// 审计写不进去就不发导出包；失败路径（Prepare 内）尽力而为、忽略返回值，
+// 因为那时数据尚未发出，留痕失败不改变已拒绝的事实。
+func (s *ConfigDeliveryExportService) recordAudit(meta ExportMeta, req ExportRequest, bundle *ExportBundle, result, failure string) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
 	detail := map[string]any{
 		"include": req.Include,
@@ -576,7 +579,7 @@ func (s *ConfigDeliveryExportService) recordAudit(meta ExportMeta, req ExportReq
 	raw, err := json.Marshal(detail)
 	if err != nil {
 		slog.Warn("导出审计 detail 序列化失败", "原因", err)
-		return
+		return err
 	}
 	entry := &model.AuditLog{
 		Operator:   operatorOrSystem(meta.Operator),
@@ -589,16 +592,23 @@ func (s *ConfigDeliveryExportService) recordAudit(meta ExportMeta, req ExportReq
 	}
 	if err := s.audit.Create(entry); err != nil {
 		slog.Warn("导出审计落库失败", "原因", err)
+		return err
 	}
+	return nil
 }
 
 // RecordPrepared 在收集成功后写一条成功审计（handler 在写出前调用，保证「下载已开始」必有留痕）。
-func (s *ConfigDeliveryExportService) RecordPrepared(meta ExportMeta, req ExportRequest, bundle *ExportBundle) {
+//
+// 审计写不进去就**失败关闭**（返回错误、handler 不发出导出包）：
+// 「先留痕再下载」的设计意图恰恰是敏感数据被带走的那次必须有痕——
+// 若审计落库失败仍放行导出（例如超长来源头被严格模式 MySQL 拒写），
+// 最需要留痕的那次下载反而无痕，设计就完全落空。
+func (s *ConfigDeliveryExportService) RecordPrepared(meta ExportMeta, req ExportRequest, bundle *ExportBundle) error {
 	normalized, err := normalizeExportRequest(req)
 	if err != nil {
-		return
+		return err
 	}
-	s.recordAudit(meta, normalized, bundle, model.ResultOK, "")
+	return s.recordAudit(meta, normalized, bundle, model.ResultOK, "")
 }
 
 // tableStats 把 manifest 的分组统计压成 {表名: 行数}，供审计 detail 使用。

@@ -460,3 +460,25 @@ func toString(v any) string {
 		return string(raw)
 	}
 }
+
+// TestExportAuditFailureClosesExport 是 CWE-778 复审回归钉：
+// 审计落库失败（例如严格模式 MySQL 拒写）时 RecordPrepared 必须返回错误——
+// handler 据此失败关闭、不发出含敏感原文的导出包；否则最需要留痕的那次下载反而无痕。
+func TestExportAuditFailureClosesExport(t *testing.T) {
+	svc, db := newExportTestStack(t)
+	seedConfigChain(t, db)
+
+	meta := ExportMeta{Operator: "ops-alice", ClientIP: "10.1.2.3"}
+	req := ExportRequest{Include: []string{ExportGroupConfig}}
+	bundle, err := svc.Prepare(context.Background(), req, meta)
+	if err != nil {
+		t.Fatalf("导出失败: %v", err)
+	}
+	// 拆掉审计表模拟落库失败（严格模式拒写 / 库不可用同构）。
+	if err := db.Migrator().DropTable(&model.AuditLog{}); err != nil {
+		t.Fatalf("拆审计表失败: %v", err)
+	}
+	if err := svc.RecordPrepared(meta, req, bundle); err == nil {
+		t.Fatal("审计不可写时 RecordPrepared 必须返回错误（handler 失败关闭），实际为 nil")
+	}
+}
