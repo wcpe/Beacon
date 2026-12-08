@@ -5,17 +5,38 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import type { SystemStatus } from '@beacon/contracts'
+
 import licenseData from '../data/third-party-licenses.json'
 import { MIT_LICENSE_TEXT } from '../pages/license'
 import AppShell from '../shell/app-shell'
 import DocumentTitle from '../shell/document-title'
+import { CONTROL_PLANE_RESOURCES_QUERY_KEY } from '../shell/use-control-plane-resources'
 import { useShellStore } from '../store'
 import '../i18n'
+
+// Shell 渲染会读 /admin/v1/system/status 拿功能门禁（FR-284）；本文件不关心
+// 开关语义，预置一份开启状态的缓存即可，避免发一个注定失败的请求把门禁留在关闭态。
+function enabledFeatureStatus(): SystemStatus {
+  return {
+    version: 'v0.0.0-test',
+    startedAt: '2026-01-01T00:00:00Z',
+    uptimeSeconds: 1,
+    db: { connected: true },
+    onlineInstances: 0,
+    samplerEnabled: true,
+    runtime: { goroutines: 1, heapAlloc: 1, heapSys: 1 },
+    cpuAvailable: true,
+    cpuPercent: 0,
+    configDeliveryEnabled: true,
+  }
+}
 
 function renderAt(path: string) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  queryClient.setQueryData(CONTROL_PLANE_RESOURCES_QUERY_KEY, enabledFeatureStatus())
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>

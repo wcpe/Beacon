@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 )
@@ -73,15 +74,29 @@ func clientIP(r *http.Request) string {
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		// 多级代理时取第一跳（最初客户端）
 		if i := strings.IndexByte(xff, ','); i >= 0 {
-			return strings.TrimSpace(xff[:i])
+			return clampClientIP(strings.TrimSpace(xff[:i]))
 		}
-		return strings.TrimSpace(xff)
+		return clampClientIP(strings.TrimSpace(xff))
 	}
 	if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); xrip != "" {
-		return xrip
+		return clampClientIP(xrip)
 	}
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		return host
 	}
 	return r.RemoteAddr
+}
+
+// clampClientIP 把来源头截到 client_ip 列宽（64）以内：来源头是调用方可控输入，
+// 不截断时长头会让严格模式 MySQL 拒写审计行——审计被静默吞掉而操作照常完成（CWE-778）。
+func clampClientIP(ip string) string {
+	// 先落有效 UTF-8：来源头是攻击方可控的任意字节，非法 UTF-8 本身就会被
+	// utf8mb4 严格模式拒写；再按 rune 截断——直接按字节切会把多字节字符拦腰
+	// 切断，同样产出非法 UTF-8，两个坑都踩了审计就还是落不了库。
+	ip = strings.ToValidUTF8(ip, "")
+	if utf8.RuneCountInString(ip) > 64 {
+		r := []rune(ip)
+		return string(r[:64])
+	}
+	return ip
 }

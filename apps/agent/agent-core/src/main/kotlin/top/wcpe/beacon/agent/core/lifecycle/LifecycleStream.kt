@@ -58,6 +58,10 @@ internal fun AgentLifecycle.dispatchStreamEvent(
     when (event.type) {
         StreamEventTypes.READY -> {
             adapter.info("SSE 连接即对账完成，转入直播推送")
+            // READY 本身即是连接健康证明：流已建立且对账完成，无论本轮是否有内容通道 diff。
+            // 若把恢复 RUNNING 只绑在内容拉取成功上，稳态（md5 全对齐、无 diff）下重连会永远卡在
+            // DEGRADED——配置下发能力关闭（FR-284，三通道静默）时更是必然如此。
+            markRunningAfterStreamSuccess()
             // 兜住断连期间排进来的命令：READY 后主动拉一次待办命令（与 command-pending 事件单飞去重）。
             triggerReverseFetch()
         }

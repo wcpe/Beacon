@@ -228,6 +228,12 @@ func mcpToolDiscoverable(name string) bool {
 	if auth.MCPProductionModeEnabled() && spec.RiskLevel == MCPRiskCritical {
 		return false
 	}
+	// FR-284：配置下发能力总开关关闭时，四组配置工具的发现与注册一并收敛。
+	// 在此判定而非逐注册函数过滤，是为了让「清单声明」与「真实注册」继续共用同一真源
+	// （两者都经 mcpAddTool / MCPToolNames 走本函数），不会出现一侧关一侧开。
+	if !ConfigDeliveryFeatureEnabled() && isConfigDeliveryMCPTool(name) {
+		return false
+	}
 	return true
 }
 

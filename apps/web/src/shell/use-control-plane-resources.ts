@@ -6,9 +6,17 @@ import { fetchSystemStatus } from '../api/system'
 /** 控制面资源指标轮询间隔（ms）。 */
 export const CONTROL_PLANE_RESOURCES_REFETCH_MS = 8_000
 
+/**
+ * 控制面状态查询键。
+ *
+ * 导出供功能门禁（use-feature-gates）复用同一份缓存，也供测试预置桩数据——
+ * 预置时用同一个键，测试里就不必为「Shell 渲染需要 system/status」再造一套网络桩。
+ */
+export const CONTROL_PLANE_RESOURCES_QUERY_KEY = ['shell', 'control-plane-resources'] as const
+
 export function useControlPlaneResources() {
   const query = useQuery({
-    queryKey: ['shell', 'control-plane-resources'],
+    queryKey: CONTROL_PLANE_RESOURCES_QUERY_KEY,
     queryFn: fetchSystemStatus,
     refetchInterval: CONTROL_PLANE_RESOURCES_REFETCH_MS,
     retry: 1,

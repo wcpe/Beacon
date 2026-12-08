@@ -86,27 +86,27 @@ func RegisterDeliveryApprovalAdapter(registry *authz.ApprovalRegistry, orders *D
 	}
 	registry.RegisterDescriptor(authz.OperationDescriptor{
 		Key: authz.OperationDeliveryApprove, SchemaVersion: approvalSchemaVersion,
-		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high", RequiresTerminalCallback: true,
+		Capability: auth.CapabilityApprovalRequest, FeatureGate: authz.FeatureConfigDelivery, RiskLevel: "high", RequiresTerminalCallback: true,
 	}, deliveryApprovalAdapter{orders: orders, orchestrator: orchestrator})
 	registry.RegisterDescriptor(authz.OperationDescriptor{
 		Key: authz.OperationDeliveryRollbackFinish, SchemaVersion: approvalSchemaVersion,
-		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high",
+		Capability: auth.CapabilityApprovalRequest, FeatureGate: authz.FeatureConfigDelivery, RiskLevel: "high",
 	}, deliveryApprovalAdapter{orders: orders, orchestrator: orchestrator})
 	registry.RegisterDescriptor(authz.OperationDescriptor{
 		Key: authz.OperationDeliveryConfirmBatch, SchemaVersion: approvalSchemaVersion,
-		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high",
+		Capability: auth.CapabilityApprovalRequest, FeatureGate: authz.FeatureConfigDelivery, RiskLevel: "high",
 	}, deliveryApprovalAdapter{orders: orders, orchestrator: orchestrator})
 	registry.RegisterDescriptor(authz.OperationDescriptor{
 		Key: authz.OperationDeliveryRollback, SchemaVersion: approvalSchemaVersion,
-		Capability: auth.CapabilityApprovalRequest, RiskLevel: "critical",
+		Capability: auth.CapabilityApprovalRequest, FeatureGate: authz.FeatureConfigDelivery, RiskLevel: "critical",
 	}, deliveryApprovalAdapter{orders: orders, orchestrator: orchestrator})
 	registry.RegisterDescriptor(authz.OperationDescriptor{
 		Key: authz.OperationDeliveryResume, SchemaVersion: approvalSchemaVersion,
-		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high",
+		Capability: auth.CapabilityApprovalRequest, FeatureGate: authz.FeatureConfigDelivery, RiskLevel: "high",
 	}, deliveryApprovalAdapter{orders: orders, orchestrator: orchestrator})
 	registry.RegisterDescriptor(authz.OperationDescriptor{
 		Key: authz.OperationDeliveryDraftDelete, SchemaVersion: approvalSchemaVersion,
-		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high",
+		Capability: auth.CapabilityApprovalRequest, FeatureGate: authz.FeatureConfigDelivery, RiskLevel: "high",
 	}, deliveryApprovalAdapter{orders: orders, orchestrator: orchestrator})
 }
 
@@ -178,7 +178,9 @@ func (a deliveryApprovalAdapter) CompleteTerminalInTx(tx *gorm.DB, req authz.App
 		auditAction = model.ActionDeliveryOrderReject
 		detail["reason"] = req.DecisionReason
 	}
-	nsCode, err := orders.namespaceCode(order.NamespaceID)
+	// 审计用环境代码走容忍归档/墓碑的查询：终态善后是对既定事实收尾，
+	// 不是新交付动作——归档环境的存量审批也必须能驳回/撤回/过期（FR-284 复审）。
+	nsCode, err := changeNamespaceCodeForAudit(tx, order.NamespaceID)
 	if err != nil {
 		return err
 	}

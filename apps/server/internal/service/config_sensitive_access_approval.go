@@ -32,7 +32,7 @@ func RegisterSensitiveConfigApprovalAdapter(registry *authz.ApprovalRegistry, co
 	if registry == nil || configs == nil || grants == nil {
 		return
 	}
-	registry.Register(authz.OperationSensitiveConfigPlaintextRead, authz.RequireExecutionReceipt(sensitiveConfigPlaintextAdapter{configs: configs, grants: grants}))
+	registry.RegisterWithFeatureGate(authz.OperationSensitiveConfigPlaintextRead, authz.FeatureConfigDelivery, authz.RequireExecutionReceipt(sensitiveConfigPlaintextAdapter{configs: configs, grants: grants}))
 }
 
 type sensitiveConfigPlaintextAdapter struct {

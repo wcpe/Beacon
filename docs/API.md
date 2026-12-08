@@ -431,6 +431,36 @@ agent 面 `/beacon/v2/agent/delivery`（命令经既有长轮询通道下发）�
 
 > 命令历史与后续状态查询复用 Legacy `GET /admin/v1/commands?namespace=&serverId=&type=bc-directory-resync&status=`（[API-v1-legacy](API-v1-legacy.md)），响应投影不含 `payload`。
 
+### 配置下发数据导出与只读网关（FR-285，真源 [config-delivery-feature-gate](specs/config-delivery-feature-gate/spec.md) §9）
+
+配置下发能力关闭后（`features.config-delivery.enabled=false`，默认），四组业务路由不注册。此时仍有两个面可用：
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| POST | `/admin/v1/export/config-delivery` | 全量数据导出（**不随开关消失**）：`{include?: ["config","file-assets","delivery","override-sets"], format?: "bundle"\|"ndjson"}` → 流式 `tar.gz`（或 `ndjson.gz`）。含全部历史版本、内容按 sha256 寻址去重、保留 `created_by`/`created_at`；敏感值**原样导出**（迁移用途）。要求 `management.direct` 能力，写审计 `export.config-delivery`（detail 含分组 / 行数 / 字节数，**不含正文**）。收集阶段在单个只读快照事务内完成，失败回正常 JSON 错误体；写出阶段失败只记日志。 |
+| GET | 配置下发四组的只读子集 | 关闭态且 `features.config-delivery.read-only-gateway=true`（默认）时注册，用于审计追溯：`/admin/v1/configs*`、`/admin/v1/files*`、`/admin/v1/override-sets*`、`/admin/v2/config-files*`、`/admin/v2/config-versions/{id}`、`/admin/v2/assets`（搜索 / 扫描概要 / 比对）、`/admin/v2/change-orders*`（单据 / 影响 / 目标 / 观察窗 / 事件 / 回滚记录 / 已交付版本）、`/admin/v2/assets/sensitive-rules`。**所有 `POST`/`PUT`/`PATCH`/`DELETE` 在这些前缀上一律 404**（不是 403，也不是 chi 默认的 405）。 |
+
+导出包结构（`format=bundle`，`manifest.json` 置于 tar 首位以便流式读取先拿到元信息）：
+
+```
+manifest.json                     # formatVersion / exportedAt / beaconVersion / include / format /
+                                  # groups[].tables[]（表名·路径·行数）/ contents[]（sha256·路径·字节数）/
+                                  # contentCount / contentBytes / rowCount / note
+config/config_file.ndjson
+config/config_layer_version.ndjson
+config/contents/<sha256>           # 原始内容，按内容自身 sha256 命名，天然去重
+file-assets/file_asset.ndjson
+delivery/change_order.ndjson
+delivery/change_order_item.ndjson
+delivery/delivery_config_artifact.ndjson
+override-sets/file_override_set.ndjson
+override-sets/file_override_set_revision.ndjson
+```
+
+行一律按主键升序、tar 条目 `ModTime` 固定为零值，故同内容两次导出可逐字节比对。`format=ndjson` 时每条记录自带 `kind`（`manifest`/`row`/`content`）与 `group`/`table`，`gzcat | head` 即可检视。
+
+> 覆盖边界（spec §9.1 未列出，故本实现**不**导出）：Legacy v1 配置源层 `config_item` / `config_revision` 与文件树 `file_object` / `file_revision`。它们与 V2 配置中心是两代不同真源；若需迁移这部分历史，须先在 spec 补明包结构，否则 JM 侧导入器会拿到未定义数据。
+
 ## 契约治理
 
 - **P0 冻结**：本章通用约定 + 各 v2 规格 §5 端点表构成第二版契约草案基线，随 P0 出口冻结（[ROADMAP](ROADMAP.md) §3 / §5）。

@@ -185,3 +185,46 @@ mcp:
   # 不可逆（永久删除）、影响控制面自身（自更新 / 系统设置）与可提权（凭据签发轮换、机器自批审批）。
   # 生产部署建议开启；关闭时行为与既有完全一致（逐工具零差异）。
   production-mode: false
+
+# 分功能开关（FR-284，见 docs/specs/config-delivery-feature-gate/spec.md）。
+#
+# 分层定位（2026-10 定案）：Beacon = 集群路由控制面。唯一职责是回答「玩家该去哪个服」，
+# 包含拓扑权威 / 调度决策 / 跨服消息 / 健康 / agent 身份 / 审计 / 告警；配置下发已迁入
+# JianManager（配置真源在 JM）。本段即这两者之间的开关。
+features:
+  config-delivery:
+    # 是否启用 Beacon 自带的**配置下发能力**（默认 false）。
+    #
+    # 开启后恢复的四组能力：
+    #   1) 配置中心：/admin/v1/configs/*、/admin/v2/config-files/*——文件 / 版本链 / 灰度 / 回滚
+    #   2) 文件资产：/admin/v1/files/*、/admin/v2/assets/*、beacon.files.*——文件树托管 / 清单索引 / 预览 diff
+    #   3) 交付变更单：/admin/v2/change-orders/*、/beacon/v2/stream/delivery/*——灰度编排 / 回滚 / 观察窗
+    #   4) 覆盖集：/admin/v1/override-sets/*——三方插件文件覆盖
+    # 以及上述四组对应的 agent 侧下发通道（配置 / 文件树 / 覆盖集清单拉取、资产上报、交付清单）与全部
+    # beacon.config.* / beacon.files.* / beacon.assets.* / beacon.delivery.* / beacon.override-sets.* MCP 工具。
+    #
+    # 关闭后（默认）：上述路由**根本不注册**（请求落 404，不是 403——403 会暴露"这里曾有东西"）、
+    # MCP 工具不出现在工具列表里、管理台菜单与路由不渲染。
+    # **不影响**六项核心能力：拓扑 / 调度 / 消息 / 健康 / 身份 / 审计 / 告警，以及 agent 运行参数下发（/beacon/v2/agent/settings）。
+    #
+    # 何时开启：只有"只用 Beacon、没有 JM"的部署才需要开启。两者都用的团队应保持关闭，
+    # 让配置只有一个真源（JM），避免双写。
+    #
+    # 【启动项，非热改】路由挂载与前端资源在启动期确定，改本项**必须重启**控制面才生效；
+    # 运行期改这条配置不会产生任何效果，也不会给出提示。也可用环境变量
+    # BEACON_FEATURE_CONFIG_DELIVERY_ENABLED=true 覆盖（env 优先）。
+    enabled: false
+    # 关闭态只读网关（FR-285）：enabled=false 时是否仍提供一组**只读**端点供审计追溯。
+    # 默认 true —— 迁移半年后仍要能查"这个配置当时是谁改的"。
+    #
+    # 开启（默认）时关闭态下：
+    #   - GET 类端点仍在：/admin/v1/configs*、/admin/v1/files*、/admin/v1/override-sets*、
+    #     /admin/v2/config-files*、/admin/v2/assets（搜索 / 扫描概要 / 比对）、
+    #     /admin/v2/change-orders*（单据 / 目标 / 事件 / 回滚记录）等——均可查历史版本
+    #   - 所有 POST / PUT / PATCH / DELETE 一律 404（不是 403）
+    #   - 数据导出端点 POST /admin/v1/export/config-delivery 始终可用（它是搬迁通道）
+    # 关闭时：连历史查询也不提供，表现为"配置能力从未存在过"（某些合规场景需要这一档）。
+    #
+    # 本项**不影响** enabled=true 的情形：能力整体开启时全部端点本来就在。
+    # 同样可用环境变量 BEACON_FEATURE_CONFIG_DELIVERY_READ_ONLY_GATEWAY=false 覆盖。
+    read-only-gateway: true

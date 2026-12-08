@@ -410,3 +410,41 @@ func TestDeliveryDraftDeleteApprovalWorker(t *testing.T) {
 }
 
 func ptrTime(value time.Time) *time.Time { return &value }
+
+// TestDeliveryTerminalCallbackToleratesArchivedNamespace 是归档环境复审回归钉：
+// 存量审批的终态善后（驳回/撤回/过期）只是把变更单退回草稿并补审计——
+// 审计用环境代码走容忍归档/墓碑的查询，正常交付动作的启用校验不受影响。
+// 若回调要求环境启用，归档/永久删除环境的审批会双双僵死在待审批。
+func TestDeliveryTerminalCallbackToleratesArchivedNamespace(t *testing.T) {
+	h := newOrchestratorHarness(t)
+	if err := h.env.db.AutoMigrate(&model.ApprovalRequest{}, &model.ApprovalExecutionReceipt{}); err != nil {
+		t.Fatalf("迁移审批表失败: %v", err)
+	}
+	registry := authz.NewApprovalRegistry()
+	RegisterDeliveryApprovalAdapter(registry, h.env.orders, h.orch)
+	approval := NewApprovalService(h.env.db, repository.NewApprovalRequestRepository(h.env.db),
+		repository.NewAuditLogRepository(h.env.db), registry)
+	h.env.orders.SetApprovalService(approval)
+	order := createDraftOrder(t, h.f)
+	seedConfigItem(t, h.env.db, order.ID)
+	if _, err := h.env.orders.applySubmit(order.ID, "ops-chen", ""); err != nil {
+		t.Fatalf("提交失败: %v", err)
+	}
+	ticket, err := h.env.orders.requestApprovePending(order.ID, "需要审批", auth.HumanPrincipal("ops-chen"),
+		"delivery-archived-ns", "ops-chen", "")
+	if err != nil {
+		t.Fatalf("创建审批申请失败: %v", err)
+	}
+	// 审批悬置期间环境被归档（永久删除同构——墓碑记录在、生命周期非 active）。
+	if err := h.env.db.Model(&model.Namespace{}).Where("id = ?", order.NamespaceID).
+		Update("lifecycle", model.NamespaceLifecycleArchived).Error; err != nil {
+		t.Fatalf("归档环境失败: %v", err)
+	}
+	if _, err := approval.Reject(ticket.ApprovalRequestID, auth.HumanPrincipal("admin"), "", "风险过高"); err != nil {
+		t.Fatalf("归档环境的存量审批驳回必须可收尾，实际 %v", err)
+	}
+	got, err := h.env.orders.Get(order.ID)
+	if err != nil || got.Status != model.ChangeOrderStatusDraft {
+		t.Fatalf("审批终态应同步回草稿: %v / %+v", err, got)
+	}
+}

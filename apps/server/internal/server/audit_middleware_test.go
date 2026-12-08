@@ -301,6 +301,8 @@ func TestAuditCoveredRoutesMatchRegisteredWriteRoutes(t *testing.T) {
 		V2Assets:       &handler.V2AssetsHandler{},
 		Delivery:       &handler.DeliveryAdminHandler{},
 		Approval:       &handler.ApprovalHandler{},
+		// 配置下发数据导出（FR-285）：写方法、专项审计在 service 内自记，故必须在对账里被枚举到。
+		ConfigDeliveryExport: &handler.ConfigDeliveryExportHandler{},
 	}
 	routes, ok := NewRouter(h, "", nil, nil, nil).(chi.Routes)
 	if !ok {

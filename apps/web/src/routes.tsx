@@ -4,6 +4,7 @@
 import type { ComponentType } from 'react'
 import {
   Activity,
+  Archive,
   BellRing,
   Bot,
   Boxes,
@@ -45,6 +46,7 @@ import AuditsPage from './pages/audits'
 import ChangesPage from './pages/changes'
 import ChangesHistoryPage from './pages/changes-history'
 import CommandsPage from './pages/commands'
+import ConfigHistoryPage from './pages/config-history'
 import ConnectionsPage from './pages/connections'
 import MessagesPage from './pages/messages'
 import ConfigsPage from './pages/configs'
@@ -72,6 +74,21 @@ export interface NavPage {
   Component: ComponentType
   // 可选：侧栏项右侧徽标组件（如身份冲突红点计数，FR-177）；无则不渲染
   Badge?: ComponentType
+  // 可选：本页属于「配置下发能力」域（FR-284）。为 true 时页面入口随
+  // features.config-delivery.enabled 开关收敛：关闭时侧栏不渲染、路由不注册、
+  // 命令面板不列出（见 use-feature-gates.ts 与 app-shell.tsx）。
+  //   - 配置中心 /configs
+  //   - 文件资产 /assets
+  //   - 变更单 /changes 与 /changes/history
+  // 刻意**不含** /approvals（审批是全局闸门，配置能力关闭后仍需处理其它域的历史审批）
+  // 与 /servers、/topology 等六项核心能力页面。
+  configDelivery?: true
+  // 可选：本页是「关闭态只读历史视图」（FR-285，spec §9.3）。
+  //
+  // 只有配置能力关闭、且 features.config-delivery.read-only-gateway=true 时才出现；
+  // 能力开启时它**反而是隐藏的**（那时 /configs 等页面更好用）。
+  // 与 configDelivery 互斥：一个是「完整能力下的写页面」，一个是「关闭态下的读页面」。
+  readOnlyHistory?: true
 }
 
 export interface NavGroup {
@@ -136,15 +153,45 @@ export const NAV_GROUPS: NavGroup[] = [
     titleKey: 'nav.groups.delivery',
     pages: [
       // 审批是交付动作的闸门，置于交付域首位（UX.md §2）
+      // 注意：审批**不**标记 configDelivery——配置能力关闭后仍需处理拓扑 / 身份等域的历史审批。
       APPROVALS_PAGE,
-      { path: '/assets', titleKey: 'nav.assets', icon: FolderArchive, Component: AssetsPage },
-      { path: '/configs', titleKey: 'nav.configs', icon: FileSliders, Component: ConfigsPage },
-      { path: '/changes', titleKey: 'nav.changes', icon: GitPullRequestArrow, Component: ChangesPage },
+      // 以下三页（+ 交付历史子页）属配置下发能力（FR-284），关闭时整组从侧栏与路由消失。
+      {
+        path: '/assets',
+        titleKey: 'nav.assets',
+        icon: FolderArchive,
+        Component: AssetsPage,
+        configDelivery: true,
+      },
+      {
+        path: '/configs',
+        titleKey: 'nav.configs',
+        icon: FileSliders,
+        Component: ConfigsPage,
+        configDelivery: true,
+      },
+      {
+        path: '/changes',
+        titleKey: 'nav.changes',
+        icon: GitPullRequestArrow,
+        Component: ChangesPage,
+        configDelivery: true,
+      },
       {
         path: '/changes/history',
         titleKey: 'nav.changesHistory',
         icon: History,
         Component: ChangesHistoryPage,
+        configDelivery: true,
+      },
+      // 关闭态只读历史（FR-285，spec §9.3）：只在「配置能力关闭 + read-only-gateway 开启」时出现。
+      // 能力开启时它反而隐藏——那时上面几页已覆盖同样的信息且功能更全。
+      {
+        path: '/config-history',
+        titleKey: 'nav.configHistory',
+        icon: Archive,
+        Component: ConfigHistoryPage,
+        readOnlyHistory: true,
       },
     ],
   },

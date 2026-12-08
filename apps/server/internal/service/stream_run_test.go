@@ -182,3 +182,60 @@ func probeCurrentConfigMD5(t *testing.T, stream *service.StreamService) string {
 	}
 	return evt.MD5
 }
+
+// TestStreamRunConfigDeliveryOffSilencesChannels 是 FR-284 的回归钉：
+// 配置下发能力关闭时，推送流对 config/file/override 三通道完全静默——即使库里有配置、
+// agent 上报的 md5 为空（本地无快照），连接即对账也不得补发 config-changed，
+// 否则 agent 会被触发去拉已 404 的配置端点并把 404 误读成身份失效、反复重新注册。
+// 拓扑与命令通道是核心能力，不受开关影响（本用例隐式覆盖：流本身仍建立并发 ready）。
+func TestStreamRunConfigDeliveryOffSilencesChannels(t *testing.T) {
+	cfg, stream, _, _ := streamSqliteStack(t)
+	stream.SetConfigDeliveryFeature(func() bool { return false })
+	firstID := createGlobalConfig(t, cfg, "k: 1\n")
+
+	sink := newRecordingSink()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = stream.Run(ctx, "prod", "s1", "", service.ChannelMD5{}, sink) }()
+
+	// 对账期间不得补发三通道事件（开启态下这里会先出 config-changed）；
+	// topology-changed 属核心能力通道，允许出现——收集到 ready 为止逐条检查。
+	for {
+		e := sink.waitFor(t, 2*time.Second, func(ev sse.Event) bool {
+			return ev.Type == sse.EventConfigChanged || ev.Type == sse.EventFileChanged ||
+				ev.Type == sse.EventOverrideChanged || ev.Type == sse.EventReady
+		})
+		if e.Type == sse.EventReady {
+			break
+		}
+		t.Fatalf("关闭态下不应补发 %q 事件", e.Type)
+	}
+
+	// 直播阶段发布配置也不应推出 config-changed：用一小段窗口断言静默（对照组由既有用例覆盖开启态）。
+	if _, err := service.ApplyConfigPublishForTest(cfg, firstID, "k: 3\n", "admin", "改", ""); err != nil {
+		t.Fatalf("发布失败: %v", err)
+	}
+	select {
+	case e := <-sink.ch:
+		if e.Type == sse.EventConfigChanged || e.Type == sse.EventFileChanged || e.Type == sse.EventOverrideChanged {
+			t.Fatalf("关闭态下不应收到 %q 事件", e.Type)
+		}
+	case <-time.After(500 * time.Millisecond):
+		// 静默符合预期
+	}
+}
+
+// TestStreamRunConfigDeliveryOnEmitsAsBefore 是上一条的对照：显式开启时行为与旧一致（对账补发）。
+func TestStreamRunConfigDeliveryOnEmitsAsBefore(t *testing.T) {
+	cfg, stream, _, _ := streamSqliteStack(t)
+	stream.SetConfigDeliveryFeature(func() bool { return true })
+	createGlobalConfig(t, cfg, "k: 1\n")
+
+	sink := newRecordingSink()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = stream.Run(ctx, "prod", "s1", "", service.ChannelMD5{}, sink) }()
+
+	sink.waitFor(t, 2*time.Second, func(e sse.Event) bool { return e.Type == sse.EventConfigChanged })
+	sink.waitFor(t, 2*time.Second, func(e sse.Event) bool { return e.Type == sse.EventReady })
+}

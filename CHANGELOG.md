@@ -6,10 +6,44 @@
 
 ### 新增
 
+- **配置下发功能总开关（FR-284）**：分层定位调整后，Beacon 只做集群路由控制面（拓扑 / 调度 / 消息 / 健康 / agent 身份 / 审计 / 告警），配置下发迁入 JianManager。但「只用 Beacon」的部署仍需自带配置能力，故不删代码，改为一个**默认关闭**的开关统一收敛。
+  - **新增配置项 `features.config-delivery.enabled`，默认 `false`**；也可用环境变量 `BEACON_FEATURE_CONFIG_DELIVERY_ENABLED=true` 打开（env 优先）。属**启动项、非热改**，改后须重启才生效。
+  - **关闭时的收敛范围**（四组能力）：配置中心（`/admin/v1/configs/*`、`/admin/v2/config-files/*`）、文件资产（`/admin/v1/files/*`、`/admin/v2/assets/*`）、交付变更单（`/admin/v2/change-orders/*`、`/beacon/v2/stream/delivery/*`）、覆盖集（`/admin/v1/override-sets/*`），以及它们对应的 agent 侧下发通道（`/beacon/v1/agent/config/effective`、`/files/manifest`、`/files/content`、`/override-sets*`、`/beacon/v2/agent/assets/*`、`/beacon/v2/agent/delivery/*`）。
+  - **路由层**：这些端点在关闭时**根本不注册**，请求落 404 —— 刻意不是 403，因为 403 会暴露「这里曾有东西」。实现上把四组路由整体搬进两个注册函数（`registerV1ConfigDeliveryRoutes` / `registerV2ConfigDeliveryAdminRoutes`），由 `NewRouter` 按开关条件调用；开启时内容与改动前逐字相同。
+  - **MCP 工具层**：关闭时 `beacon.config.*` / `beacon.files.*` / `beacon.assets.*` / `beacon.delivery.*` / `beacon.override-sets.*` 五族工具从工具列表与真实注册两侧同时消失（判定加在 `mcpToolDiscoverable`，清单与注册共用同一真源，不会一侧关一侧开）。用前缀而非逐条名单：新增同域工具只要命名守约定就自动被开关覆盖。
+  - **前端收敛**：`GET /admin/v1/system/status` 新增 `configDeliveryEnabled` 字段；前端 `NavPage` 增加 `configDelivery` 域标记，配置中心 / 文件资产 / 变更单 / 交付历史四页随开关收敛——侧栏不渲染、路由不注册（直接访问其 URL 会被兜底重定向回总览）、命令面板也搜不到。**审批页刻意不收敛**：配置能力关闭后仍需处理其它域的历史审批。
+  - **不影响**六项核心能力（拓扑 / 调度 / 消息 / 健康 / 身份 / 审计 / 告警），也不影响 agent 运行参数下发（`/beacon/v2/agent/settings`，返的是 agent 自身心跳间隔 / 并发位等运行参数，不是游戏服配置内容），以及反向抓取 / 文件同步 / 命令通道（搬运文件与下发运维命令，不产出配置真源）。
+  - **开关状态单一真源**：HTTP 路由挂载与 MCP 工具过滤都读同一个包级开关（`server.SetConfigDeliveryFeature` / `ConfigDeliveryFeatureEnabled`），不接受两处各传一份——否则漏传一处就是「管理面关了、MCP 还能调」的半开状态，而这类半开最难在评审里发现。
+  - **测试**：新增关闭态四组路由 404 / 核心能力仍在（拓扑 / 调度 / 消息 / 健康 / 身份 / 审计 / 告警各取代表端点）、开启态与现状一致、MCP 工具两侧一致性、前缀归属守护、配置项默认值与 yaml 嵌套键生效、前端门禁纯函数与关闭态 Sidebar/路由收敛等 20 余条用例；既有 server 包用例经 `TestMain` 统一跑在「开关打开」前提上（它们验证的是能力装配后的语义，不是开关本身）。
+
+- **配置数据导出与关闭态只读保留（FR-285）**：FR-284 关掉配置能力后**不删表**（保留审计追溯能力），但运维需要一条把历史搬到 JianManager 的单向通道。补齐两个面：
+
+  - **导出端点 `POST /admin/v1/export/config-delivery`**（要求 `management.direct` 能力）：`{include?: ["config","file-assets","delivery","override-sets"], format?: "bundle"|"ndjson"}`，响应为流式 `tar.gz`（或 `ndjson.gz`）。**它独立于业务路由注册，不随配置下发开关消失**——关闭后才是它的主要用途。
+    - **完整版本链**：不只当前 head，`config_layer_version` 全表按主键升序导出，撤销版本（`is_removal=true`）虽无内容但作为链上事实保留。
+    - **内容寻址去重**：原始内容按**重算的** sha256 命名落 `config/contents/<sha256>`。用重算而非行上 `content_hash` 列：后者一旦哪次写入路径漏算，按它命名就会让两份不同内容挤进同一路径（后写覆盖前写，静默丢数据）。重算让「每个 sha256 恰好等于其内容的 sha256」成为结构事实。
+    - **审计引用保留**：`created_by` / `created_at` 随行原样导出；**敏感值原样导出**（这是迁移不是展示）。
+    - **一致性**：全部读在单个只读快照事务内完成（MySQL `REPEATABLE READ + ReadOnly`；sqlite 在该选项不可用时回退普通事务，其 WAL 读一致性仍成立）。用数据库快照而非进程内读写锁——同一份数据也可能被另一个进程实例或运维工具改，进程内锁拦不住；且只读快照不会把一次导出变成一次全站写冻结。
+    - **审计**：成功路径在**写出响应前**记 `export.config-delivery`（含分组 / 行数 / 内容条数 / 字节数 / 逐表行数，**不含任何配置正文**）——下载可能被中途掐断，若只在成功后记，恰恰是「数据已被带走」的那次没有留痕。收集阶段失败记 `fail`；参数错误（400）不记，避免噪声。
+    - **两段式实现**（`Prepare` → 写头 → `WriteTo`）：收集阶段的错误还能回正常 JSON 错误体；一旦开始写 tar 字节，错误只能表现为下载流中断。
+    - **输出稳定**：行按主键升序、tar 条目 `ModTime` 固定零值，故同内容两次导出可逐字节比对。manifest 置于 tar 首位，流式读取先拿元信息。
+  - **关闭态只读网关 `features.config-delivery.read-only-gateway`（新增配置项，默认 `true`，env `BEACON_FEATURE_CONFIG_DELIVERY_READ_ONLY_GATEWAY`）**：`enabled=false` 时是否仍提供一组 GET 端点供审计追溯。
+    - **读留、写绝**：只注册 GET（`/admin/v1/configs*`、`/admin/v1/files*`、`/admin/v1/override-sets*`、`/admin/v2/config-files*`、`/admin/v2/config-versions/{id}`、`/admin/v2/assets` 搜索 / 扫描概要 / 比对、`/admin/v2/change-orders*` 单据 / 影响 / 目标 / 观察窗 / 事件 / 回滚记录 / 已交付版本、`/admin/v2/assets/sensitive-rules`）。逐条列 GET 而不是「注册全组再拦写方法」：后者依赖中间件判定永远正确，一旦新增写方法或调整 `isWriteMethod` 就会漏；逐条列的代价是两份清单，收益是「只读」成为**结构事实**。
+    - **405 也要变成 404**：chi 在「路径存在但方法不匹配」时回 405 + `Allow: GET`，比 403 更露骨地承认资源存在。关闭态下对这些前缀的写方法显式转交 SPA 回退（去掉 `Allow` 头），与「路由从未注册」观感一致；判定按**段边界**匹配，避免 `/admin/v1/files` 把 `/admin/v1/file-sync/tasks`（有真实写端点、且不属配置域）一起吞掉。非本前缀的 405（如 MCP 端点只接受 POST）语义保留。
+    - **刻意不含任何有写副作用的 GET**：如 `/change-orders/{id}/items/{itemId}/file-diff`（会建 asset-read 命令并唤醒 agent）。
+  - **前端**：`system/status` 新增 `configDeliveryReadOnly`；新增只读历史页 `/config-history`（`NavPage.readOnlyHistory` 标记）——它**结构上没有任何写操作**（不复用 `/configs`，那页有十几处写入口，「按钮禁灰」漏禁一个就会真的发请求并拿到 404）。只在「关闭 + 网关开启」时出现，能力开启时反而隐藏（那时 `/configs` 更好用）。门禁推导把 `enabled=true` 时的 `readOnly` 强制压成 false，不让自相矛盾的状态流入下游。
+  - **测试**：导出完整版本链（同链 v1/v2/v3 全在，不只 head）、sha256 去重（三份同内容压成 1 个条目且字节数按去重后计）、审计写入与「detail 不含正文」、失败路径留痕、包内目录结构与 manifest 路径一致性、ndjson 格式、请求校验、只读网关三种形态（GET 保留 / 写路由全消失 / 网关关掉时连 GET 都消失）、开启态与网关无关、写请求回 404 而非 403/405、导出端点两侧均存在、组合语义真值表、导出要求 `management.direct`（observer 无此能力）、前端门禁与只读历史页渲染。
 - **管理台支持暗色主题**：页眉新增亮色 / 暗色 / 跟随系统三态切换，偏好存 `localStorage`，`system` 档实时跟随操作系统配色变化。`index.html` 内联脚本在首帧渲染前预置主题类，避免「先亮后暗」的闪烁；同时声明 `color-scheme`，让滚动条、`<select>`、日期选择器、`<dialog>` 背板等原生控件跟随主题。
   - 顺带修掉一批此前**静默失效**的设计令牌：`brand-200/300/700` 与 `surface-1/3` 只有消费方引用、未在 `@theme` 注册，Tailwind v4 不为未注册令牌生成工具类（无报错、无样式），导致骨架屏底色、hover 边框、选中态 ring 等 19 处效果实际未生效。
   - 修正暗色品牌梯度方向：原先暗色下 `brand-50` 变深、`brand-600` 仍偏暗，「浅底深字」语义被破坏，`bg-brand-50 text-brand-600` 对比度仅 **2.65:1**（低于 WCAG AA 的 4.5:1）。现重建梯度，该组合提升至 **10.44:1**、`bg-brand-100` 组合 8.83:1，亮色 7.17:1 保持不变。
   - 控件博物馆（ui-wiki）新增亮 / 暗切换，使「每个 UI 包导出都有展示页」这条覆盖率门禁对暗色变体真正生效（此前暗色从未被渲染验证）。
+
+### 变更
+
+- **分层边界文档化（FR-286）**：多系统并存时「这个功能该放哪」必须有标准答案，否则会缓慢长出两套并行真源。补齐三处：
+  - **`docs/ARCHITECTURE.md` 新增 §1.1「职责边界」**：给出四个系统的唯一职责与包含 / 不含项（Beacon = 集群路由控制面；JianManager = 基础设施 + 通道层 + 配置中心；ServerProbe = 数据面中介；业务台 = 业务语义持有者），并给出**一句话判定规则**：「需要知道玩家 / 区服 / 路由 → Beacon；需要知道文件 / 进程 / 配置内容 → JM；需要知道业务规则 → 业务台」。附三个易混场景的举证表（选服 / 某服插件配置内容 / 限时双倍经验），使规则可被对照检验而不是只靠记忆。
+  - **`README.md`**：「配置与交付」特性组标注**（可选，默认关闭）**，并说明该组与 JM 的关系；新增「与 JianManager 的关系」一章，含职责对照表、判定规则、以及三种部署形态（只用 Beacon / 只用 JM / 两者都用）各自的开关取向与迁移路径（导出端点 + 只读保留）。
+  - **`docs/API.md`**：新增「配置下发数据导出与只读网关」一节，登记导出端点与关闭态只读子集，并明写覆盖边界——Legacy v1 的 `config_item` / `file_object` 两代源层表**不在** spec §9.1 的包结构内，故本实现不导出（避免 JM 侧导入器拿到未定义数据）。
+  - 前端 IA 收敛随 FR-284 / FR-285 落地：默认配置下主导航无配置 / 资产 / 变更单入口；只在关闭 + 只读网关开启时出现一个只读历史入口。
 
 ### 修复
 

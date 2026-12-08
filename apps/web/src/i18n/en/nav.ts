@@ -25,6 +25,8 @@ export const nav = {
   configs: 'Config center',
   changes: 'Change orders',
   changesHistory: 'Delivery history',
+  // Read-only history when config delivery is off (FR-285)
+  configHistory: 'Config history',
   settings: 'Ops settings',
   system: 'Control plane health',
   systemVersion: 'Version & updates',

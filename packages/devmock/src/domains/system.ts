@@ -152,6 +152,12 @@ export const systemHandlers: HttpHandler[] = [
       runtime: { goroutines: 42 + online, heapAlloc: 134_217_728, heapSys: 268_435_456 },
       cpuAvailable: true,
       cpuPercent: 23.4,
+      // 演示模式展示完整 IA（含配置 / 资产 / 交付三页），故门禁置为开启（FR-284）。
+      // 真实部署默认关闭，由控制面按 features.config-delivery.enabled 决定。
+      configDeliveryEnabled: true,
+      // 只读网关（FR-285）：能力开启时它恒 false（完整能力下「只读网关」是多余概念），
+      // 与后端 SystemService.Status 的取值口径一致。
+      configDeliveryReadOnly: false,
     }
     return HttpResponse.json(status)
   }),

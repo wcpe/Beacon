@@ -123,6 +123,36 @@ func mcpProductionModeEnabled(cfg config.MCPConfig) bool {
 	return cfg.Enabled && cfg.ProductionMode
 }
 
+// logConfigDeliveryFeature 在能力关闭时打一行启动提示（FR-284 / FR-285）。
+//
+// 抽成独立函数而不是写在 run 里：run 的分支数已到 gocyclo 上限，
+// 再内联一个「关闭时说什么」的分支就会越过门禁，而这段提示本身与装配逻辑无关。
+// 开启时**不打日志**：那是既有行为，启动横幅不需要为默认情形多一行噪声。
+func logConfigDeliveryFeature(feature config.ConfigDeliveryFeature) {
+	if feature.Enabled {
+		return
+	}
+	readOnlyNote := "同时不提供历史只读查询（read-only-gateway=false）"
+	if feature.ReadOnlyGateway {
+		readOnlyNote = "历史只读查询仍可用（read-only-gateway=true），所有写端点一律 404"
+	}
+	slog.Info("配置下发能力已关闭（features.config-delivery.enabled=false）：" +
+		"配置中心 / 文件资产 / 交付变更单 / 覆盖集四组能力的写路由、MCP 工具与前端入口均不提供；" +
+		readOnlyNote + "；数据导出端点 POST /admin/v1/export/config-delivery 仍可用；" +
+		"拓扑 / 调度 / 消息 / 健康 / 身份 / 审计 / 告警不受影响")
+}
+
+// startDeliveryOrchestrator 按总开关决定是否启动交付灰度编排推进器（FR-284）。
+//
+// FR-284：总开关关闭时编排器不启动——在途变更单原地冻结（不写库、不推进、不向 agent 下发），
+// 重新开启并重启后由启动恢复逻辑按库内状态续跑。否则「关闭」会在执行面漏出一个
+// 仍能推动子服关机 / 回写的写路径，与路由 / MCP / 前端三面的关闭语义矛盾。
+func startDeliveryOrchestrator(ctx context.Context, enabled bool, orchestrator *service.DeliveryOrchestrator) {
+	if enabled {
+		go orchestrator.Run(ctx)
+	}
+}
+
 func runApprovalWorker(ctx context.Context, worker *service.ApprovalWorker) {
 	if err := worker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		slog.Error("审批执行器异常退出", "错误", err)
@@ -352,8 +382,24 @@ func run() error {
 	// 而本端点恰是排障时最需要可用的——事故症状会在这里原样复现。经 store.NewBoundedPinger
 	// 拿到包装层（继承 call 预算），拿不到时它自行回退到原生池的 PingContext（仍可被 ctx 中断）。
 	// 采样器启用状态从设置 store 读、热生效（FR-61）：metric.enabled 改了页眉即反映新值。
+	// 配置下发能力总开关（FR-284，见 docs/specs/config-delivery-feature-gate/spec.md）：
+	// 启动项、非热改。**必须在使用之前**写入，有两处消费方：
+	//  1) MCP 工具可发现性（server.mcpToolDiscoverable 经 server.SetConfigDeliveryFeature 读包级开关）；
+	//  2) 前端入口与 system-status 报告（下面 systemService.SetConfigDeliveryFeature）。
+	// 路由挂载走 NewRouter 的 Handlers.Features，在装配末尾一次性读取同一个值。
+	server.SetConfigDeliveryFeature(cfg.Features.ConfigDelivery.Enabled)
+	// 关闭态只读网关（FR-285，spec §9.3）：同样启动项，同样在路由装配前写入。
+	// 只在 enabled=false 时有意义；enabled=true 时全部端点本来就在，网关判定直接跳过它。
+	server.SetConfigDeliveryReadOnlyGateway(cfg.Features.ConfigDelivery.ReadOnlyGateway)
+	logConfigDeliveryFeature(cfg.Features.ConfigDelivery)
+
 	systemService := service.NewSystemService(version.Version, startedAt, store.NewBoundedPinger(db), registry,
 		func() bool { return settingsService.GetBool(service.SettingMetricEnabled) }, cpuSampler)
+	// 把开关报告给前端（FR-284）：菜单与路由据此收敛，避免同一二进制要两套构建产物。
+	systemService.SetConfigDeliveryFeature(func() bool { return cfg.Features.ConfigDelivery.Enabled })
+	// 关闭态只读网关（FR-285，spec §9.3）：前端据此渲染「历史查看」入口，
+	// 而不是把整组菜单藏起来——历史可查是审计追溯的前提。
+	systemService.SetConfigDeliveryReadOnlyGateway(func() bool { return cfg.Features.ConfigDelivery.ReadOnlyGateway })
 	systemHandler := handler.NewSystemHandler(systemService)
 
 	// 流量调度（FR-10）：drain 标记落 DB + 落位建议（query-only），控制面只给决策不执行玩家连接（ADR-0017）
@@ -399,6 +445,9 @@ func run() error {
 	// 单条 SSE 推送流（FR-24）：合并配置/文件树/覆盖集三条长轮询 + 拓扑 watch（FR-29），复用同源唤醒集合 + 连接即对账。
 	// 保活间隔取长轮询挂起上限（longpoll.max-hold-ms）：从设置 store 读、热生效（FR-61）。
 	streamService := service.NewStreamService(effectiveService, fileEffectiveService, overrideEffectiveService, registry, hub, fileHub, topologyHub, commandHub, settingsService)
+	// FR-284：配置下发关闭时推送流对 config/file/override 三通道完全静默（拓扑与命令不受影响）——
+	// 否则关闭态的连接即对账会把 agent 本地旧快照误判成内容变更，触发它去拉已 404 的端点。
+	streamService.SetConfigDeliveryFeature(func() bool { return cfg.Features.ConfigDelivery.Enabled })
 
 	// agent / file 长轮询挂起点的挂起上限从设置 store 读、热生效（FR-61）。
 	agentHandler := handler.NewAgentHandler(instanceService, effectiveService, settingsService)
@@ -444,6 +493,12 @@ func run() error {
 	overrideSetService.SetApprovalService(approvalService)
 	apiKeyService.SetApprovalService(approvalService)
 	service.RegisterV2ControlPlaneApprovalAdapters(approvalRegistry, v2ControlPlaneService)
+	// 配置下发能力的审批执行适配器（FR-284）：**始终注册**、执行面按开关失败关闭——
+	// 描述与适配器是登记目录事实，适配器缺失会让存量审批连驳回 / 撤回 / 过期都办不了，
+	// 跳过善后回调又会造成审批已终态、变更单却卡在待审批的孤儿状态。
+	// 门控因此下沉到执行期：描述命中的 FeatureGate 关闭时 ExecuteInTx 失败关闭，
+	// 不会在「能力已关闭」的部署上继续写入；终态簿记与善后回调则始终可用。
+	approvalRegistry.SetFeatureGateEnabled(authz.FeatureConfigDelivery, cfg.Features.ConfigDelivery.Enabled)
 	service.RegisterConfigApprovalAdapters(approvalRegistry, configService)
 	service.RegisterSensitiveConfigApprovalAdapter(approvalRegistry, configService, sensitiveAccessGrants)
 	service.RegisterFileOverrideApprovalAdapters(approvalRegistry, fileService, overrideSetService)
@@ -512,6 +567,12 @@ func run() error {
 		repository.NewFileAssetRepository(db), repository.NewFileAssetScanRepository(db), commandRepo, auditRepo)
 	assetService.SetNotifier(notifier)
 	v2AssetsHandler := handler.NewV2AssetsHandler(assetService)
+
+	// 配置下发数据导出（FR-285，spec §9.1）：把配置 / 文件资产 / 交付 / 覆盖集四组表连同全部历史版本
+	// 打成 tar.gz 供 JM 导入。**不随 FR-284 开关消失**——关闭配置能力后它才是主要通道。
+	// 直读原表行（含敏感内容原文），导出操作本身入审计。
+	configDeliveryExportHandler := handler.NewConfigDeliveryExportHandler(
+		service.NewConfigDeliveryExportService(db, auditRepo, version.Version))
 
 	// 文件资产内容预览 / diff / 敏感规则（FR-164，见 spec §4.5/§4.6/§4.7）：控制面不存文件内容，
 	// 经 asset-read 命令下发向 agent 现取 + 内存中继同步透传。复用 commandRepo（命令生命周期）/ notifier（唤醒 agent）/
@@ -887,7 +948,7 @@ func run() error {
 	router := server.NewRouter(server.Handlers{
 		Namespace: nsHandler, Env: envHandler, V2: v2ControlPlaneHandler, V2Metrics: v2MetricsHandler, V2Health: v2HealthHandler, V2Sched: v2SchedHandler, V2Connection: v2ConnectionHandler, V2Message: v2MessageHandler, V2Roster: v2RosterHandler, V2ConnectionAdmin: v2ConnectionAdminHandler, V2MessageAdmin: v2MessageAdminHandler, V2Archive: v2ArchiveHandler, V2ConfigCenter: v2ConfigCenterHandler, V2Assets: v2AssetsHandler, V2AgentSettings: v2AgentSettingsHandler, AgentSettings: agentSettingsHandler, Delivery: deliveryHandler, DeliveryStream: deliveryStreamHandler, DeliveryAgent: deliveryAgentHandler, SchedDecision: schedDecisionAdminHandler, Config: configHandler, File: fileHandler, OverrideSet: overrideSetHandler,
 		Agent: agentHandler, Stream: streamHandler, Instance: instanceHandler, Topology: topologyHandler, Zone: zoneHandler, Scheduling: schedulingHandler,
-		Audit: auditHandler, Alert: alertHandler, AlertEvent: alertEventHandler, Metric: metricHandler, System: systemHandler, Observability: observabilityHandler, CommandObserve: commandObserveHandler, Update: updateHandler, Auth: authHandler, APIKey: apiKeyHandler, MCPOAuth: mcpOAuthHandler, MCPConfig: mcpConfigHandler, MCPProtocol: mcpProtocolHandler, MCPInvocation: mcpInvocationHandler, Approval: approvalHandler, Command: commandHandler, Browse: browseHandler, Asset: assetHandler, FileSync: fileSyncHandler, AgentLog: agentLogHandler, ReverseFetchTask: reverseFetchTaskHandler, ReverseFetchRule: reverseFetchIgnoreRuleHandler, Settings: settingsHandler, ReversibleOp: reversibleOpHandler, HTTPMetrics: metricsSet, Web: embedweb.Handler(dist),
+		Audit: auditHandler, Alert: alertHandler, AlertEvent: alertEventHandler, Metric: metricHandler, System: systemHandler, Observability: observabilityHandler, CommandObserve: commandObserveHandler, Update: updateHandler, Auth: authHandler, APIKey: apiKeyHandler, MCPOAuth: mcpOAuthHandler, MCPConfig: mcpConfigHandler, MCPProtocol: mcpProtocolHandler, MCPInvocation: mcpInvocationHandler, Approval: approvalHandler, Command: commandHandler, Browse: browseHandler, Asset: assetHandler, FileSync: fileSyncHandler, AgentLog: agentLogHandler, ReverseFetchTask: reverseFetchTaskHandler, ReverseFetchRule: reverseFetchIgnoreRuleHandler, Settings: settingsHandler, ReversibleOp: reversibleOpHandler, ConfigDeliveryExport: configDeliveryExportHandler, HTTPMetrics: metricsSet, Web: embedweb.Handler(dist),
 	}, cfg.AgentToken, authn, apiKeyService, auditRepo)
 
 	srv := &http.Server{
@@ -965,7 +1026,7 @@ func run() error {
 	// P9 M2：交付中转 blob 清理器（FR-165，spec §4.5.4）：周期清终态超保留期 blob 与上传残留。
 	go deliveryBlobCleaner.Run(ctx)
 	// P9 M3：交付灰度编排推进器（FR-166，spec §4.1）：启动先按库内状态恢复 rolling / paused 单，再 ticker + 回执唤醒双驱动推进。
-	go deliveryOrchestrator.Run(ctx)
+	startDeliveryOrchestrator(ctx, cfg.Features.ConfigDelivery.Enabled, deliveryOrchestrator)
 
 	// 容量 2 而非 1：有两个监听器（业务主服务 + 抓取端点）各自可能上报错误。
 	// 容量 1 时若两者同时失败，第二个发送方会阻塞在 channel 上——进程仍会因读到首个错误而

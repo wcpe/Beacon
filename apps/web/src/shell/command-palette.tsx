@@ -21,6 +21,8 @@ import {
   type CommandItem,
 } from '../features/command-palette/items'
 import { auditActionLabel } from '../features/observability/audit-action-label'
+import { NAV_GROUPS } from '../routes'
+import { useFeatureGates, visibleNavGroups } from './use-feature-gates'
 
 interface CommandPaletteProps {
   open: boolean
@@ -59,10 +61,15 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
     return item.title ?? item.id
   }
 
+  // 功能门禁（FR-284）：配置下发能力关闭时，命令面板里也不应出现配置 / 资产 / 变更单，
+  // 否则搜索能搜到、点进去却被重定向回总览。
+  const gates = useFeatureGates()
+  const navGroups = useMemo(() => visibleNavGroups(NAV_GROUPS, gates), [gates])
+
   const flatItems = useMemo(
-    () => buildPaletteItems(query, resolveTitle),
-    // resolveTitle 依赖 t；query / 语言变化时重建
-    [query, t],
+    () => buildPaletteItems(query, resolveTitle, navGroups),
+    // resolveTitle 依赖 t；query / 语言 / 门禁变化时重建
+    [query, t, navGroups],
   )
   const groups = useMemo(() => groupItems(flatItems), [flatItems])
 

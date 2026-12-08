@@ -44,6 +44,13 @@ type systemStatusView struct {
 	// CPUAvailable=false 表示进程 CPU% 采集失败、不可用；为 true 时 CPUPercent（[0,100]）才有意义。
 	CPUAvailable bool    `json:"cpuAvailable"`
 	CPUPercent   float64 `json:"cpuPercent"`
+	// ConfigDeliveryEnabled 报告配置下发能力是否开启（FR-284，启动项）。
+	// 前端据此收敛菜单与路由：false 时不渲染配置 / 资产 / 交付入口。
+	ConfigDeliveryEnabled bool `json:"configDeliveryEnabled"`
+	// ConfigDeliveryReadOnly 报告关闭态是否保留只读历史查询（FR-285，启动项）。
+	// 仅当 configDeliveryEnabled=false 且 read-only-gateway=true 时为 true；
+	// 前端据此渲染「历史查看」只读入口，而不是把整组菜单藏起来。
+	ConfigDeliveryReadOnly bool `json:"configDeliveryReadOnly"`
 }
 
 // Status 处理 GET /admin/v1/system/status：返回控制面自身状态快照。
@@ -63,5 +70,9 @@ func (h *SystemHandler) Status(w http.ResponseWriter, _ *http.Request) {
 		},
 		CPUAvailable: st.CPUAvailable,
 		CPUPercent:   st.CPUPercent, // 不可用时 service 已置 0；CPUAvailable=false 时前端展示「不可用」
+		// 配置下发开关（FR-284）：前端据此项决定是否渲染配置 / 资产 / 交付入口。
+		ConfigDeliveryEnabled: st.ConfigDeliveryEnabled,
+		// 关闭态只读保留（FR-285）：前端据此渲染「历史查看」入口（只读历史视图）。
+		ConfigDeliveryReadOnly: st.ConfigDeliveryReadOnly,
 	})
 }
