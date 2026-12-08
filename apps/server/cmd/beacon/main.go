@@ -434,6 +434,9 @@ func run() error {
 	// 单条 SSE 推送流（FR-24）：合并配置/文件树/覆盖集三条长轮询 + 拓扑 watch（FR-29），复用同源唤醒集合 + 连接即对账。
 	// 保活间隔取长轮询挂起上限（longpoll.max-hold-ms）：从设置 store 读、热生效（FR-61）。
 	streamService := service.NewStreamService(effectiveService, fileEffectiveService, overrideEffectiveService, registry, hub, fileHub, topologyHub, commandHub, settingsService)
+	// FR-284：配置下发关闭时推送流对 config/file/override 三通道完全静默（拓扑与命令不受影响）——
+	// 否则关闭态的连接即对账会把 agent 本地旧快照误判成内容变更，触发它去拉已 404 的端点。
+	streamService.SetConfigDeliveryFeature(func() bool { return cfg.Features.ConfigDelivery.Enabled })
 
 	// agent / file 长轮询挂起点的挂起上限从设置 store 读、热生效（FR-61）。
 	agentHandler := handler.NewAgentHandler(instanceService, effectiveService, settingsService)

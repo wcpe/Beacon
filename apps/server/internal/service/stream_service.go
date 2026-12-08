@@ -34,6 +34,8 @@ type StreamService struct {
 	topologyHub *longpoll.Hub
 	commandHub  *longpoll.Hub
 	settings    *SettingsService // 保活间隔取长轮询挂起上限，从设置 store 读、热生效（FR-61）
+	// configDeliveryEnabled 报告配置下发能力是否开启（FR-284）；nil 视为开启（零装配旧行为）。
+	configDeliveryEnabled func() bool
 }
 
 // NewStreamService 构造推送编排器。
@@ -52,6 +54,23 @@ func NewStreamService(
 		effSvc: effSvc, fileEffSvc: fileEffSvc, ovrEffSvc: ovrEffSvc, registry: registry,
 		configHub: configHub, fileHub: fileHub, topologyHub: topologyHub, commandHub: commandHub, settings: settings,
 	}
+}
+
+// SetConfigDeliveryFeature 注入配置下发能力开关（FR-284）。
+//
+// 关闭时推送流对这三通道**完全静默**：对账与直播都不发 config/file/override 变更——
+// 否则关闭态下 agent 仍会被「连接即对账」触发去拉已 404 的配置端点，
+// 并把 404 误读成「身份失效」而反复重新注册。拓扑与命令通道是核心能力，不受此开关影响。
+func (s *StreamService) SetConfigDeliveryFeature(enabled func() bool) {
+	s.configDeliveryEnabled = enabled
+}
+
+// configDeliveryOn 报告配置下发能力是否开启；未注入时按开启（旧装配零行为变化）。
+func (s *StreamService) configDeliveryOn() bool {
+	if s.configDeliveryEnabled == nil {
+		return true
+	}
+	return s.configDeliveryEnabled()
 }
 
 // pingEvery 取当前保活间隔（长轮询挂起上限，从设置 store 读、热生效）。
@@ -79,10 +98,16 @@ func (s *StreamService) currentMD5(ns, serverID, groupHint string) (ChannelMD5, 
 	if err != nil {
 		return ChannelMD5{}, err
 	}
-	return ChannelMD5{
+	out := ChannelMD5{
 		Config: eff.MD5, File: tree.FileTreeMD5, Override: ovr.OverrideMD5,
 		Topology: s.topologyDigest(ns),
-	}, nil
+	}
+	if !s.configDeliveryOn() {
+		// FR-284：能力关闭时三通道按「无内容」归一——与 Run 入口对 reported 的归一配对，
+		// 两侧同为空串即无 diff，对账与直播都不会发这三通道的事件。
+		out.Config, out.File, out.Override = "", "", ""
+	}
+	return out, nil
 }
 
 // topologyDigest 算某 namespace "可用集合"（online+degraded）的拓扑摘要（FR-29）。
@@ -135,6 +160,13 @@ func (s *StreamService) Run(ctx context.Context, ns, serverID, groupHint string,
 
 	// 已发往 agent 的各通道 md5：对账与直播都据此判"真变才发"，避免重复通知。
 	sent := reported
+	if !s.configDeliveryOn() {
+		// FR-284：与 currentMD5 的归一配对——agent 本地可能仍持有能力关闭前同步的
+		// 配置快照（md5 非空），若不归一，连接即对账会把「关闭」误判成「内容变更」
+		// 而补发 config-changed，agent 随即去拉已 404 的端点并误判身份失效。
+		// 关闭态下 agent 的本地快照原地冻结（fail-static），控制面不再对其内容表态。
+		sent.Config, sent.File, sent.Override = "", "", ""
+	}
 	if err := s.reconcileAndSend(ns, serverID, groupHint, &sent, sink); err != nil {
 		return err
 	}
