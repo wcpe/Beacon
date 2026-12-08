@@ -174,3 +174,41 @@ func TestTerminalCallbackRejectsTamperedPayload(t *testing.T) {
 		t.Fatal("篡改载荷不应触发终态回调")
 	}
 }
+
+// TestTerminalBookkeepingToleratesMissingAdapter 钉住终态簿记与执行面的分界（FR-284 回归）：
+// 能力开关关闭后领域适配器不再注册，存量待审批申请的驳回 / 撤回 / 过期仍必须能收尾——
+// 终态簿记不是危险操作的执行，拦截它只会让申请永远卡在僵死态；
+// 真正的执行面（ExecuteInTx）对未登记操作依然 fail-closed（由既有用例覆盖）。
+func TestTerminalBookkeepingToleratesMissingAdapter(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:approval_terminal_missing?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatalf("打开内存库失败：%v", err)
+	}
+	if err := db.AutoMigrate(&model.ApprovalRequest{}); err != nil {
+		t.Fatalf("迁移审批表失败：%v", err)
+	}
+	payload := []byte(`{"orderId":42}`)
+	req := model.ApprovalRequest{
+		RequestID: "apr_terminal_missing", OperationKind: OperationDeliveryApprove, OperationKey: OperationDeliveryApprove,
+		SchemaVersion: 1, RequiredCapability: auth.CapabilityApprovalRequest,
+		Payload: string(payload), FrozenPayloadSHA256: frozenPayloadHash(payload),
+		Status: model.ApprovalStatusRejected, Version: 3,
+	}
+	if err := db.Create(&req).Error; err != nil {
+		t.Fatalf("写入审批行失败：%v", err)
+	}
+	registry := NewApprovalRegistry()
+	// 只登记描述（目录事实仍在），刻意不注册适配器——模拟能力关闭后的运行态。
+	registry.RegisterDescriptor(OperationDescriptor{
+		Key: OperationDeliveryApprove, SchemaVersion: 1, Capability: auth.CapabilityApprovalRequest,
+		RiskLevel: "high", RequiresTerminalCallback: true,
+	}, terminalAdapterFunc(func(*gorm.DB, ApprovalRequest, string) error { return nil }))
+	// 把适配器从注册表摘掉以达到「描述在、适配器缺」的精确状态。
+	registry.UnregisterAdapterForTest(OperationDeliveryApprove)
+	err = db.Transaction(func(tx *gorm.DB) error {
+		return registry.ExecuteTerminalInTx(tx, req.RequestID, req.Version, model.ApprovalStatusRejected, "human:alice")
+	})
+	if err != nil {
+		t.Fatalf("适配器缺失不应阻断终态簿记，实际 %v", err)
+	}
+}
