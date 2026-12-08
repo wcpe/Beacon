@@ -73,15 +73,24 @@ func clientIP(r *http.Request) string {
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		// 多级代理时取第一跳（最初客户端）
 		if i := strings.IndexByte(xff, ','); i >= 0 {
-			return strings.TrimSpace(xff[:i])
+			return clampClientIP(strings.TrimSpace(xff[:i]))
 		}
-		return strings.TrimSpace(xff)
+		return clampClientIP(strings.TrimSpace(xff))
 	}
 	if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); xrip != "" {
-		return xrip
+		return clampClientIP(xrip)
 	}
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		return host
 	}
 	return r.RemoteAddr
+}
+
+// clampClientIP 把来源头截到 client_ip 列宽（64）以内：来源头是调用方可控输入，
+// 不截断时长头会让严格模式 MySQL 拒写审计行——审计被静默吞掉而操作照常完成（CWE-778）。
+func clampClientIP(ip string) string {
+	if len(ip) > 64 {
+		return ip[:64]
+	}
+	return ip
 }
