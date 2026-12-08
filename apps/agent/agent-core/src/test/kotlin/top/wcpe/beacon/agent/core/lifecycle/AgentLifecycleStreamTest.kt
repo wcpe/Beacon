@@ -166,6 +166,27 @@ class AgentLifecycleStreamTest {
         assertTrue(stream.openCalls.get() > before, "流断后应退避重连再次 open，实际仍为 $before")
     }
 
+    @Test
+    fun `断连重连后 READY 即恢复 RUNNING 无需内容通道事件`() {
+        val lifecycle = newLifecycle()
+        lifecycle.bootstrapWithSnapshotThenConnect()
+        waitUntil(2000) { stream.openCalls.get() >= 1 }
+
+        // 模拟 SSE 断线 → 生命周期进 DEGRADED。
+        stream.closeStream(null)
+        waitUntil(2000) { lifecycle.currentState() == AgentState.DEGRADED }
+        assertTrue(lifecycle.currentState() == AgentState.DEGRADED, "流断后应进 DEGRADED")
+
+        // 退避重连成功，对账无任何内容通道 diff（稳态，或 FR-284 三通道静默）——只推 READY。
+        waitUntil(2000) { stream.openCalls.get() >= 2 }
+        stream.pushEvent(StreamEventTypes.READY, "")
+        waitUntil(2000) { lifecycle.currentState() == AgentState.RUNNING }
+        assertTrue(
+            lifecycle.currentState() == AgentState.RUNNING,
+            "READY 即连接健康证明，无内容事件也应恢复 RUNNING，实际 ${lifecycle.currentState()}",
+        )
+    }
+
     private fun waitUntil(
         timeoutMs: Long,
         cond: () -> Boolean,
