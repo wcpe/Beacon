@@ -211,4 +211,22 @@ func TestTerminalBookkeepingToleratesMissingAdapter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("适配器缺失不应阻断终态簿记，实际 %v", err)
 	}
+
+	// 连描述也未登记的操作（能力关闭后整组描述 + 适配器都不注册的真实运行态）同样放行。
+	payload2 := []byte(`{"orderId":7}`)
+	req2 := model.ApprovalRequest{
+		RequestID: "apr_terminal_unregistered", OperationKind: "approval.config.publish", OperationKey: "approval.config.publish",
+		SchemaVersion: 1, RequiredCapability: auth.CapabilityApprovalRequest,
+		Payload: string(payload2), FrozenPayloadSHA256: frozenPayloadHash(payload2),
+		Status: model.ApprovalStatusWithdrawn, Version: 1,
+	}
+	if err := db.Create(&req2).Error; err != nil {
+		t.Fatalf("写入审批行失败：%v", err)
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		return registry.ExecuteTerminalInTx(tx, req2.RequestID, req2.Version, model.ApprovalStatusWithdrawn, "human:bob")
+	})
+	if err != nil {
+		t.Fatalf("描述与适配器全缺不应阻断终态簿记，实际 %v", err)
+	}
 }

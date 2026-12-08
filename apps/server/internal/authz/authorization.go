@@ -406,7 +406,6 @@ func (r *ApprovalRegistry) RegisterDescriptor(descriptor OperationDescriptor, ad
 	r.descriptors[descriptor.Key] = descriptor
 }
 
-// Descriptor 返回已登记操作描述。
 // UnregisterAdapterForTest 摘掉某操作的适配器而保留描述——测试专用，
 // 用于精确模拟「目录事实仍在、领域适配器因能力开关未注册」的运行态（FR-284）。
 func (r *ApprovalRegistry) UnregisterAdapterForTest(kind string) {
@@ -415,6 +414,7 @@ func (r *ApprovalRegistry) UnregisterAdapterForTest(kind string) {
 	delete(r.adapters, kind)
 }
 
+// Descriptor 返回已登记操作描述。
 func (r *ApprovalRegistry) Descriptor(kind string) (OperationDescriptor, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -479,16 +479,14 @@ func (r *ApprovalRegistry) ExecuteTerminalInTx(tx *gorm.DB, requestID string, ve
 	adapter := r.adapters[req.Operation.Kind]
 	descriptor, described := r.descriptors[req.Operation.Kind]
 	r.mu.RUnlock()
-	if !described || descriptor.Key != req.Operation.Kind {
-		return apperr.ErrForbidden
-	}
-	if adapter == nil {
+	if adapter == nil || !described || descriptor.Key != req.Operation.Kind {
 		// 终态簿记（驳回 / 撤回 / 过期）不是危险操作的执行——它只是把申请的生命周期收尾。
-		// 适配器缺失（典型：能力开关关闭后不再注册该领域适配器，FR-284）时若仍 fail-closed，
-		// 存量待审批申请会永远卡在「无法驳回也无法撤回」的僵死态，而拦截它并不保护任何东西：
-		// 真正的执行面（ExecuteInTx）依然 fail-closed。故跳过终态回调、放行簿记，
-		// 并留痕以便排查「注册遗漏」与「能力关闭」两类成因。
-		slog.Warn("审批终态回调跳过：适配器未注册", "operation", req.Operation.Kind, "requestId", requestID, "status", status)
+		// 描述或适配器缺失（典型：能力开关关闭后该领域不再注册描述与适配器，FR-284）时
+		// 若仍 fail-closed，存量待审批申请会永远卡在「无法驳回也无法撤回」的僵死态，
+		// 而拦截它并不保护任何东西：簿记不执行任何领域动作，回调本就只是善后通知；
+		// 真正的执行面（ExecuteInTx）对未登记操作依然 fail-closed，不受影响。
+		// 故跳过终态回调、放行簿记，并留痕以便排查「注册遗漏」与「能力关闭」两类成因。
+		slog.Warn("审批终态回调跳过：操作未登记或适配器未注册", "operation", req.Operation.Kind, "requestId", requestID, "status", status)
 		return nil
 	}
 	if !descriptor.RequiresTerminalCallback {
