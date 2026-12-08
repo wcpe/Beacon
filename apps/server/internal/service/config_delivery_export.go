@@ -277,9 +277,14 @@ func (s *ConfigDeliveryExportService) Prepare(ctx context.Context, req ExportReq
 // sqlite（glebarez/modernc）对 ReadOnly 事务选项支持不完整，故在**开启失败**时回退到普通事务：
 // 单连接的 sqlite 部署下写与读本就串行，快照语义由 WAL 的读一致性保证。
 // MySQL 走 REPEATABLE READ + ReadOnly，这是本文件真正的并发一致性来源。
+//
+// 隔离级别必须**显式**给 REPEATABLE READ 而不是依赖默认：MySQL 的默认虽是这个，
+// 但会话 / 全局可改成 READ COMMITTED——那种级别下事务内每次 SELECT 看到的是各自时刻的
+// 已提交快照，并发清理（如回收站清扫）会让迁移包里文件行与版本链行来自不同时间点，
+// 「一致性导出」的承诺就静默失效了。
 func (s *ConfigDeliveryExportService) beginSnapshot(ctx context.Context) (*gorm.DB, func(), error) {
 	base := s.db.WithContext(ctx)
-	tx := base.Begin(&sql.TxOptions{ReadOnly: true})
+	tx := base.Begin(&sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if tx.Error == nil {
 		return tx, func() { _ = tx.Rollback().Error }, nil
 	}
