@@ -142,6 +142,17 @@ func logConfigDeliveryFeature(feature config.ConfigDeliveryFeature) {
 		"拓扑 / 调度 / 消息 / 健康 / 身份 / 审计 / 告警不受影响")
 }
 
+// startDeliveryOrchestrator 按总开关决定是否启动交付灰度编排推进器（FR-284）。
+//
+// FR-284：总开关关闭时编排器不启动——在途变更单原地冻结（不写库、不推进、不向 agent 下发），
+// 重新开启并重启后由启动恢复逻辑按库内状态续跑。否则「关闭」会在执行面漏出一个
+// 仍能推动子服关机 / 回写的写路径，与路由 / MCP / 前端三面的关闭语义矛盾。
+func startDeliveryOrchestrator(ctx context.Context, enabled bool, orchestrator *service.DeliveryOrchestrator) {
+	if enabled {
+		go orchestrator.Run(ctx)
+	}
+}
+
 func runApprovalWorker(ctx context.Context, worker *service.ApprovalWorker) {
 	if err := worker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		slog.Error("审批执行器异常退出", "错误", err)
@@ -1015,12 +1026,7 @@ func run() error {
 	// P9 M2：交付中转 blob 清理器（FR-165，spec §4.5.4）：周期清终态超保留期 blob 与上传残留。
 	go deliveryBlobCleaner.Run(ctx)
 	// P9 M3：交付灰度编排推进器（FR-166，spec §4.1）：启动先按库内状态恢复 rolling / paused 单，再 ticker + 回执唤醒双驱动推进。
-	// FR-284：总开关关闭时编排器不启动——在途变更单原地冻结（不写库、不推进、不向 agent 下发），
-	// 重新开启并重启后由启动恢复逻辑按库内状态续跑。否则「关闭」会在执行面漏出一个
-	// 仍能推动子服关机 / 回写的写路径，与路由 / MCP / 前端三面的关闭语义矛盾。
-	if cfg.Features.ConfigDelivery.Enabled {
-		go deliveryOrchestrator.Run(ctx)
-	}
+	startDeliveryOrchestrator(ctx, cfg.Features.ConfigDelivery.Enabled, deliveryOrchestrator)
 
 	// 容量 2 而非 1：有两个监听器（业务主服务 + 抓取端点）各自可能上报错误。
 	// 容量 1 时若两者同时失败，第二个发送方会阻塞在 channel 上——进程仍会因读到首个错误而
