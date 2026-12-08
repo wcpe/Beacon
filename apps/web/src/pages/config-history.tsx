@@ -185,7 +185,7 @@ export default function ConfigHistoryPage() {
                   setPage(1)
                   setSelectedFile(null)
                 }}
-                placeholder={t('delivery.configs.list.searchPlaceholder')}
+                placeholder={t('delivery.configs.list.keyword')}
                 className="h-8"
               />
               {scope.pending ? <span className="text-xs text-ink-3">{t('common.loading')}</span> : null}
