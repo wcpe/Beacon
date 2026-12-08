@@ -11,7 +11,7 @@
 // 能看到什么：配置文件清单 → 该文件的各层贡献概览 → 每层版本链（版本号 / 备注 / 创建人 / 时间）
 // → 单个版本的脱敏内容。这套链路恰好是审计追溯要回答的问题：
 // 「这个配置当时是谁改的、改成了什么」。
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Archive, History } from 'lucide-react'
@@ -49,6 +49,20 @@ export default function ConfigHistoryPage() {
   const [page, setPage] = useState(1)
   const [selectedFile, setSelectedFile] = useState<ConfigFileItem | null>(null)
   const [viewVersionId, setViewVersionId] = useState<number | null>(null)
+  const [versionsPage, setVersionsPage] = useState(1)
+  const [activeScope, setActiveScope] = useState<string>('')
+
+  // 切换观测 namespace 后全部选中态归零：文件列表已是新 namespace 的数据，
+  // 保留旧选中文件 / 页码会让右侧继续展示上一个 namespace 的版本链（跨边界串数据）。
+  // 只依赖 namespaceId：这是「输入源变化 → 派生选中态归零」的重置语义，
+  // 把各 setter 或其 state 列入依赖反而会让每次选中都触发重置。
+  useEffect(() => {
+    setPage(1)
+    setSelectedFile(null)
+    setActiveScope('')
+    setVersionsPage(1)
+    setViewVersionId(null)
+  }, [namespaceId])
 
   const filesQuery = useQuery({
     queryKey: ['config-history', 'files', namespaceId, keyword, page],
@@ -69,7 +83,6 @@ export default function ConfigHistoryPage() {
     enabled: selectedFile !== null,
   })
 
-  const [activeScope, setActiveScope] = useState<string>('')
   const scopes: ConfigScopeSummary[] = scopesQuery.data?.scopes ?? []
   // 选中的层失效时（切换文件后）退回首层，避免版本链查询参数悬空。
   const effectiveScope = scopes.some((item) => scopeKey(item) === activeScope)
@@ -80,14 +93,15 @@ export default function ConfigHistoryPage() {
   const [level, refId] = splitScopeKey(effectiveScope)
 
   const versionsQuery = useQuery({
-    queryKey: ['config-history', 'versions', selectedFile?.id ?? 0, level, refId, 1],
+    queryKey: ['config-history', 'versions', selectedFile?.id ?? 0, level, refId, versionsPage],
     queryFn: () =>
       fetchConfigVersions(selectedFile?.id ?? 0, {
         scopeLevel: level as ConfigScopeLevel,
         scopeRefId: refId,
-        page: 1,
+        page: versionsPage,
         pageSize: PAGE_SIZE,
       }),
+    placeholderData: keepPreviousData,
     enabled: selectedFile !== null && effectiveScope !== '',
   })
 
@@ -198,6 +212,7 @@ export default function ConfigHistoryPage() {
                   onRowClick={(row) => {
                     setSelectedFile(row)
                     setActiveScope('')
+                    setVersionsPage(1)
                   }}
                 />
               )}
@@ -217,6 +232,7 @@ export default function ConfigHistoryPage() {
                     value={effectiveScope}
                     onChange={(value) => {
                       setActiveScope(value)
+                      setVersionsPage(1)
                     }}
                     options={scopes.map((item) => ({
                       value: scopeKey(item),
@@ -237,6 +253,12 @@ export default function ConfigHistoryPage() {
                     columns={versionColumns}
                     rows={versionsQuery.data?.items ?? []}
                     rowKey={(row) => String(row.versionId)}
+                  />
+                  <Pager
+                    page={versionsPage}
+                    pageSize={PAGE_SIZE}
+                    total={versionsQuery.data?.total ?? 0}
+                    onPageChange={setVersionsPage}
                   />
                 </PageAsyncSection>
               </>
