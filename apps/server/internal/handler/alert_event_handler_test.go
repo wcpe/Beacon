@@ -251,3 +251,88 @@ func TestAlertEventListViewFiltersByStatus(t *testing.T) {
 		t.Fatalf("命中的应是 s-open/open，实际 %+v", resp.Items[0])
 	}
 }
+
+// TestAlertEventListFiltersByServerID 锁定 `?serverId=` 真正下推到持久层过滤：
+// 运维总览告警行携带 serverId 下钻，若 handler 丢掉该参数，目标页会混入其他服务器告警。
+func TestAlertEventListFiltersByServerID(t *testing.T) {
+	h, svc, _ := newAlertEventHandler(t)
+	for _, serverID := range []string{"s-target", "s-other"} {
+		e := &model.AlertEvent{
+			Type: model.AlertEventTypeHealthTransition, Level: model.AlertLevelWarning,
+			Namespace: "prod", ServerID: serverID, Message: serverID + " degraded", Status: model.AlertEventStatusOpen,
+		}
+		if err := svc.Record(e); err != nil {
+			t.Fatalf("落库失败: %v", err)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	h.List(rec, httptest.NewRequest(http.MethodGet, "/admin/v1/alert-events?serverId=s-target", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("List 应 200，实际 %d", rec.Code)
+	}
+	var resp struct {
+		Total int `json:"total"`
+		Items []struct {
+			ServerID string `json:"serverId"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("解析响应失败: %v", err)
+	}
+	if resp.Total != 1 || len(resp.Items) != 1 || resp.Items[0].ServerID != "s-target" {
+		t.Fatalf("serverId=s-target 应只命中目标服，实际 total=%d items=%+v", resp.Total, resp.Items)
+	}
+}
+
+// TestAlertEventBatchFiltersByServerID 锁定批量处理的 serverId 过滤：
+// 下钻页「全部标记已处理」只应处理目标服命中集，不能扩散到同范围其他服。
+func TestAlertEventBatchFiltersByServerID(t *testing.T) {
+	h, svc, db := newAlertEventHandler(t)
+	for _, row := range []struct {
+		namespace string
+		serverID  string
+	}{
+		{namespace: "prod", serverID: "s-target"},
+		{namespace: "prod", serverID: "s-other"},
+		{namespace: "beta", serverID: "s-target"},
+	} {
+		e := &model.AlertEvent{
+			Type: model.AlertEventTypeHealthTransition, Level: model.AlertLevelWarning,
+			Namespace: row.namespace, ServerID: row.serverID, Message: row.serverID + " degraded", Status: model.AlertEventStatusOpen,
+		}
+		if err := svc.Record(e); err != nil {
+			t.Fatalf("落库失败: %v", err)
+		}
+	}
+
+	r := httptest.NewRequest(http.MethodPost, "/admin/v1/alert-events/handle", strings.NewReader(`{"status":"resolved","filter":{"namespace":"prod","serverId":"s-target"}}`))
+	r = r.WithContext(auth.WithOperator(r.Context(), "alice"))
+	rec := httptest.NewRecorder()
+	h.HandleBatch(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("批量处理应 200，实际 %d 体 %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Affected int `json:"affected"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("解析响应失败: %v", err)
+	}
+	if resp.Affected != 1 {
+		t.Fatalf("只应处理目标服 1 条，实际 %d", resp.Affected)
+	}
+	statusByKey := map[string]string{}
+	var rows []model.AlertEvent
+	if err := db.Find(&rows).Error; err != nil {
+		t.Fatalf("读取告警失败: %v", err)
+	}
+	for _, row := range rows {
+		statusByKey[row.Namespace+"/"+row.ServerID] = row.Status
+	}
+	if statusByKey["prod/s-target"] != model.AlertEventStatusResolved ||
+		statusByKey["prod/s-other"] != model.AlertEventStatusOpen ||
+		statusByKey["beta/s-target"] != model.AlertEventStatusOpen {
+		t.Fatalf("目标 namespace+server 应 resolved、其他命中应保持 open，实际 %+v", statusByKey)
+	}
+}

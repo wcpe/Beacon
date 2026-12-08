@@ -38,6 +38,7 @@ import {
 import { getClusterState, type ClusterState, type ServerRow } from '../data/cluster'
 import type { MockScenario } from '../scenario'
 import { defineScenarioStore } from '../store'
+import { scopedNamespaceIds } from './observation-scope'
 import { BASE_MS, createRng, hashString, isoOffset, pickOne, uuidFrom } from '../support'
 
 const DEFAULT_WEIGHTS: HealthWeightsConfig = {
@@ -136,7 +137,7 @@ function reasonsOf(state: ClusterState, server: ServerRow, level: HealthLevel): 
   return reasons
 }
 
-function healthItemOf(state: ClusterState, server: ServerRow): HealthItem {
+export function healthItemOf(state: ClusterState, server: ServerRow): HealthItem {
   const config = currentWeights().config
   const score = baseScoreOf(server)
   const level = server.online ? levelOf(score, config) : 'unhealthy'
@@ -266,9 +267,10 @@ function seriesPoints(serverId: string, fromMs: number, toMs: number, stepSec: n
 
 export const metricsHealthHandlers: HttpHandler[] = [
   // 集群聚合概览（/dashboard）
-  mockGet('/admin/v2/metrics/summary', () => {
+  mockGet('/admin/v2/metrics/summary', ({ request }) => {
     const state = getClusterState()
-    const servers = state.servers
+    const scoped = scopedNamespaceIds(new URL(request.url))
+    const servers = scoped === null ? state.servers : state.servers.filter((server) => scoped.has(server.namespaceId))
     const items = servers.map((s) => healthItemOf(state, s))
     const backendItems = items.filter((i) => i.kind === 'backend')
     const summary: MetricsSummary = {
@@ -315,7 +317,16 @@ export const metricsHealthHandlers: HttpHandler[] = [
     const stepSec = queryInt(url, 'step', 60)
     const toMs = queryTimeMs(url, 'to') ?? BASE_MS
     const fromMs = queryTimeMs(url, 'from') ?? toMs - 3_600_000
-    const serverIds = serverIdRaw.split(',').filter((s) => s !== '')
+    const state = getClusterState()
+    const scoped = scopedNamespaceIds(url)
+    const serverIds = serverIdRaw
+      .split(',')
+      .filter((s) => s !== '')
+      .filter((serverId) => {
+        if (scoped === null) return true
+        const server = state.servers.find((item) => item.serverId === serverId)
+        return server !== undefined && scoped.has(server.namespaceId)
+      })
     const response: MetricsSeriesResponse = {
       stepSec,
       series: serverIds.map((serverId) => ({ serverId, points: seriesPoints(serverId, fromMs, toMs, stepSec) })),
@@ -367,18 +378,16 @@ export const metricsHealthHandlers: HttpHandler[] = [
   mockGet('/admin/v2/health', ({ request }) => {
     const url = new URL(request.url)
     const state = getClusterState()
-    const namespaceId = queryStr(url, 'namespaceId')
     const zone = queryStr(url, 'zone')
     const level = queryStr(url, 'level')
     const schedulable = queryStr(url, 'schedulable')
     const keyword = queryStr(url, 'keyword')?.toLowerCase() ?? null
+    const scoped = scopedNamespaceIds(url)
     const rows = state.servers
+      .filter((server) => scoped === null || scoped.has(server.namespaceId))
       .map((s) => healthItemOf(state, s))
       .filter((item) => {
-        // 与真后端对齐：namespaceId 缺省或 0 = 全量
-        if (namespaceId !== null && namespaceId !== '0' && String(item.namespaceId) !== namespaceId) {
-          return false
-        }
+        // namespaceId/envId 已由统一观测范围解析；兼容显式 namespaceId=0 的全量语义。
         if (zone !== null && item.zoneName !== zone) {
           return false
         }
@@ -401,7 +410,8 @@ export const metricsHealthHandlers: HttpHandler[] = [
   mockGet('/admin/v2/health/:serverId', (info) => {
     const serverId = pathParam(info, 'serverId')
     const state = getClusterState()
-    const server = state.servers.find((s) => s.serverId === serverId)
+    const scoped = scopedNamespaceIds(new URL(info.request.url))
+    const server = state.servers.find((s) => s.serverId === serverId && (scoped === null || scoped.has(s.namespaceId)))
     if (!server) {
       return jsonError(404, 'server_not_found', `server ${serverId} 不存在`)
     }
@@ -418,7 +428,8 @@ export const metricsHealthHandlers: HttpHandler[] = [
   mockGet('/admin/v2/sched-decisions/summary', ({ request }) => {
     const url = new URL(request.url)
     const window = queryStr(url, 'window') ?? '1h'
-    const decisions = getDecisionState().decisions
+    const scoped = scopedNamespaceIds(url)
+    const decisions = scoped === null ? getDecisionState().decisions : getDecisionState().decisions.filter((d) => scoped.has(d.namespaceId))
     const total = decisions.length
     const successCount = decisions.filter((d) => d.failReason === null).length
     const failCounts = new Map<string, number>()
@@ -451,16 +462,16 @@ export const metricsHealthHandlers: HttpHandler[] = [
         return rangeError
       }
     }
-    const namespaceId = queryStr(url, 'namespaceId')
+    const scoped = scopedNamespaceIds(url)
     const zone = queryStr(url, 'zone')
     const serverId = queryStr(url, 'serverId')
     const result = queryStr(url, 'result')
+    const reason = queryStr(url, 'reason')
     const fromMs = queryTimeMs(url, 'from')
     const toMs = queryTimeMs(url, 'to')
     const rows = getDecisionState()
       .decisions.filter((d) => {
-        // 与真后端对齐：namespaceId 缺省或 0 = 全量
-        if (namespaceId !== null && namespaceId !== '0' && String(d.namespaceId) !== namespaceId) {
+        if (scoped !== null && !scoped.has(d.namespaceId)) {
           return false
         }
         if (zone !== null && d.zoneName !== zone) {
@@ -473,6 +484,10 @@ export const metricsHealthHandlers: HttpHandler[] = [
           return false
         }
         if (result === 'failed' && d.failReason === null) {
+          return false
+        }
+        // reason 精确匹配（FR 审查）：失败原因下钻只应见该原因的记录
+        if (reason !== null && d.failReason !== reason) {
           return false
         }
         if (fromMs !== null && d.tsMs < fromMs) {

@@ -14,7 +14,7 @@ import type {
   Paged,
 } from '@beacon/contracts'
 
-import { buildQuery, request, type ColdListResult } from './http'
+import { buildQuery, fetchAllPagedItems, request, type ColdListResult } from './http'
 
 // ---- 命令观测（/commands）----
 
@@ -141,13 +141,22 @@ export async function exportAudits(format: 'csv' | 'json', query: AuditQuery = {
 export interface AlertEventQuery {
   type?: string
   level?: string
+  status?: string
+  serverId?: string
   namespace?: string
+  envId?: number
+  namespaceId?: number
   page?: number
   size?: number
 }
 
 export function fetchAlertEvents(query: AlertEventQuery): Promise<Paged<AlertEventItem>> {
   return request('GET', `/admin/v1/alert-events${buildQuery({ ...query })}`)
+}
+
+/** 拉齐当前筛选下的全部告警事件；仪表盘类型分布需要真实全量，不能用首页样本冒充。 */
+export function fetchAllAlertEvents(query: AlertEventQuery): Promise<AlertEventItem[]> {
+  return fetchAllPagedItems(200, (page, size) => fetchAlertEvents({ ...query, page, size }))
 }
 
 export interface HandleAlertBody {
@@ -165,6 +174,8 @@ export interface HandleAlertBatchBody {
   filter: {
     type?: string
     level?: string
+    namespace?: string
+    serverId?: string
     from?: string
     to?: string
   }

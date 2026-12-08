@@ -22,7 +22,7 @@ import {
 } from '@beacon/ui'
 import PageAsyncSection from '../../features/shared/page-async-section'
 
-import { fetchHealthDetail } from '../../api/cluster'
+import { fetchHealthDetail } from '../../api/metrics'
 import { fetchDeliveredVersions } from '../../api/delivery-changes'
 import { formatTime } from '../../features/delivery/format'
 import { inapplicableReasonOf } from './health-factor-reason'
@@ -31,20 +31,22 @@ import { LEVEL_META, badgeOf } from './health-level'
 interface HealthSheetProps {
   // 打开的 serverId；null 表示关闭
   serverId: string | null
+  // serverId 仅 namespace 内唯一；深链与列表行都应携带 namespace，避免跨 namespace 同名串详情。
+  namespaceId?: number | null
   onOpenChange: (open: boolean) => void
 }
 
-export default function HealthSheet({ serverId, onOpenChange }: HealthSheetProps) {
+export default function HealthSheet({ serverId, namespaceId, onOpenChange }: HealthSheetProps) {
   const { t } = useTranslation()
   const query = useQuery({
-    queryKey: ['health-detail', serverId],
-    queryFn: () => fetchHealthDetail(serverId ?? ''),
+    queryKey: ['health-detail', serverId, namespaceId],
+    queryFn: () => fetchHealthDetail(serverId ?? '', { namespaceId: namespaceId ?? undefined }),
     enabled: serverId !== null,
   })
   // 当前交付版本（FR-271）：该服最近一条 activated 且未被回滚的交付记录；与变更单目标列表同源取值。
   const deliveredQuery = useQuery({
-    queryKey: ['delivered-versions', serverId],
-    queryFn: () => fetchDeliveredVersions([serverId ?? '']),
+    queryKey: ['delivered-versions', serverId, namespaceId],
+    queryFn: () => fetchDeliveredVersions([serverId ?? ''], namespaceId ?? undefined),
     enabled: serverId !== null,
   })
   const detail = query.data

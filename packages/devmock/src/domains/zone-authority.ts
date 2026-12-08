@@ -30,6 +30,7 @@ import {
   type ServerRow,
 } from '../data/cluster'
 import { isoOffset } from '../support'
+import { healthItemOf } from './metrics-health'
 
 function zoneName(state: ClusterState, zoneId: number | null): string | null {
   if (zoneId === null) {
@@ -236,6 +237,8 @@ export const zoneAuthorityHandlers: HttpHandler[] = [
     const zoneId = queryStr(url, 'zoneId')
     const bcClusterId = queryStr(url, 'bcClusterId')
     const keyword = queryStr(url, 'keyword')?.toLowerCase() ?? null
+    const serverIds = new Set((queryStr(url, 'serverIds') ?? '').split(',').filter((id) => id !== ''))
+    const healthLevel = queryStr(url, 'healthLevel')
     // FR-227：重复 tag=k:v 交集筛选（与真后端 parseServerTagQuery 对齐）
     const tagPairs = url.searchParams
       .getAll('tag')
@@ -248,6 +251,12 @@ export const zoneAuthorityHandlers: HttpHandler[] = [
       .filter((row) => {
         // 与真后端 ListServers 对齐：namespaceId 缺省或 0 = 全量（不按 ns 过滤）
         if (namespaceId !== null && namespaceId !== '0' && String(row.namespaceId) !== namespaceId) {
+          return false
+        }
+        if (serverIds.size > 0 && !serverIds.has(row.serverId)) {
+          return false
+        }
+        if (healthLevel !== null && healthItemOf(state, row).level !== healthLevel) {
           return false
         }
         if (kind !== null && row.kind !== kind) {

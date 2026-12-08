@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import {
   Activity,
   AlertTriangle,
@@ -43,6 +44,7 @@ import {
   Button,
   buttonVariants,
   Card,
+  CardActionLink,
   CardContent,
   CardDescription,
   CardFooter,
@@ -74,6 +76,7 @@ import {
   Input,
   JumpValue,
   KpiCard,
+  KpiTrendCard,
   Label,
   MarkdownLite,
   MiniSparkline,
@@ -560,6 +563,7 @@ function FeedbackPreview() {
 function DashboardPreview() {
   return (
     <ComponentShell>
+      <MemoryRouter>
       {/* B 版 KPI 卡：图标角标 + 26px 大数值 + 趋势 + 底部可视化槽 */}
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <KpiCard
@@ -622,6 +626,76 @@ function DashboardPreview() {
           </div>
         </div>
       </div>
+
+      {/* 卡片下钻入口：胶囊按钮，静止态就有边界，hover 箭头位移。
+          这些组件内部用 react-router 的 Link，必须处于 Router 上下文内，
+          否则 useContext 拿到 null 会直接抛错——博物馆本身没有路由。 */}
+      <div className="mt-4 flex flex-wrap items-center gap-3 rounded-md border p-4">
+        <CardActionLink to="/servers">查看全部</CardActionLink>
+        <CardActionLink to="/alert-events">告警事件</CardActionLink>
+        <CardActionLink to="/connections?window=1h">连接明细</CardActionLink>
+      </div>
+
+      {/* 趋势卡：悬停浮出近 1h sparkline（带横纵轴）+ 最新/均值/峰值，点时间点可下钻。
+          静态截图里看不到浮层，交互需在浏览器中悬停验证。 */}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <KpiTrendCard
+          to="/service-analysis"
+          ariaLabel="平均 TPS"
+          title="最近 1 小时 TPS 走势"
+          points={[
+            { tsMs: 1_700_000_000_000, value: 19.2 },
+            { tsMs: 1_700_000_300_000, value: 19.6 },
+            { tsMs: 1_700_000_600_000, value: 19.1 },
+            { tsMs: 1_700_000_900_000, value: 19.8 },
+            { tsMs: 1_700_001_200_000, value: 19.7 },
+          ]}
+          rows={[
+            { label: '最新', value: '19.7' },
+            { label: '均值', value: '19.5' },
+            { label: '峰值', value: '19.8' },
+          ]}
+          noDataText="最近 1 小时没有该指标的采样点。"
+          formatValue={(v) => v.toFixed(1)}
+          unit="TPS"
+          pointHref={(p) => `/service-analysis?at=${String(p.tsMs)}`}
+          hintText="悬停查看某一时刻，点击可带该时间点下钻"
+        >
+          <KpiCard
+            label="平均 TPS"
+            value="19.7"
+            icon={<Gauge className="size-4" />}
+            tone="ok"
+            meta="目标 20.0 · 平均 CPU 42%"
+          />
+        </KpiTrendCard>
+
+        {/* 无时序点的形态：只给构成明细（如待审批按风险拆分） */}
+        <KpiTrendCard
+          to="/approvals"
+          ariaLabel="待审批"
+          title="待办构成（按风险）"
+          points={[]}
+          rows={[
+            { label: '严重', value: '1' },
+            { label: '警告', value: '4' },
+            { label: '提示', value: '2' },
+          ]}
+          noDataText="按风险等级拆分的待办数量；点击进入审批中心逐条处置。"
+          color="var(--crit)"
+          hintText="点击进入审批中心"
+          pointHref={() => '/approvals'}
+        >
+          <KpiCard
+            label="待审批"
+            value="7"
+            icon={<Gauge className="size-4" />}
+            tone="crit"
+            meta="点击前往处理"
+          />
+        </KpiTrendCard>
+      </div>
+      </MemoryRouter>
     </ComponentShell>
   )
 }
@@ -788,6 +862,8 @@ const items: MuseumItem[] = [
       'CardTitle',
       'CardDescription',
       'CardAction',
+      'CardActionLink',
+      'CardActionLinkProps',
       'Tabs',
       'TabsList',
       'TabsTrigger',
@@ -825,6 +901,10 @@ const items: MuseumItem[] = [
       'KpiCard',
       'KpiTone',
       'KpiTrend',
+      'KpiTrendCard',
+      'KpiTrendPoint',
+      'KpiTrendProps',
+      'KpiTrendSummaryRow',
       'MiniSparkline',
       'HealthLevel',
       'levelSolid',

@@ -100,6 +100,7 @@ type SchedDecisionQuery struct {
 	Zone         string
 	ServerID     string // 匹配 requester 或 chosen 任一（对齐 devmock 语义）
 	Result       string // "" 全部 / success（fail_reason 空）/ failed（fail_reason 非空）
+	FailReason   string // "" 不按原因；非空按 fail_reason 精确匹配（失败原因下钻）
 	FromMs       int64
 	ToMs         int64
 	Offset       int
@@ -152,7 +153,7 @@ func (r *SchedDecisionV2Repository) QueryRangeCold(q SchedDecisionQuery, cursorT
 	apply := func(db *gorm.DB) *gorm.DB {
 		db = applySchedFilters(db, q)
 		if !cursor.isZero() {
-			db = db.Where("ts_ms < ? OR (ts_ms = ? AND trace_id < ?)", cursor.TimeMs, cursor.TimeMs, cursor.ID)
+			db = db.Where("(ts_ms < ? OR (ts_ms = ? AND trace_id < ?))", cursor.TimeMs, cursor.TimeMs, cursor.ID)
 		}
 		return db
 	}
@@ -271,7 +272,8 @@ func applySchedFilters(q *gorm.DB, p SchedDecisionQuery) *gorm.DB {
 		if len(p.NamespaceIDs) == 0 {
 			return q.Where("1 = 0")
 		}
-		return q.Where("namespace_id IN ?", p.NamespaceIDs)
+		// 注意不能在此提前 return：zone / serverId / result / reason 等后续过滤必须继续叠加。
+		q = q.Where("namespace_id IN ?", p.NamespaceIDs)
 	}
 	if p.NamespaceID != 0 {
 		q = q.Where("namespace_id = ?", p.NamespaceID)
@@ -280,13 +282,17 @@ func applySchedFilters(q *gorm.DB, p SchedDecisionQuery) *gorm.DB {
 		q = q.Where("zone_name = ?", p.Zone)
 	}
 	if p.ServerID != "" {
-		q = q.Where("requester_server_id = ? OR chosen_server_id = ?", p.ServerID, p.ServerID)
+		// OR 必须显式加括号：否则与前面的 AND 过滤混排时 chosen_server_id 单条件会脱出范围约束。
+		q = q.Where("(requester_server_id = ? OR chosen_server_id = ?)", p.ServerID, p.ServerID)
 	}
 	switch p.Result {
 	case "success":
 		q = q.Where("fail_reason = ''")
 	case "failed":
 		q = q.Where("fail_reason <> ''")
+	}
+	if p.FailReason != "" {
+		q = q.Where("fail_reason = ?", p.FailReason)
 	}
 	return q
 }

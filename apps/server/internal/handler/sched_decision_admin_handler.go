@@ -79,13 +79,14 @@ func (h *SchedDecisionAdminHandler) List(w http.ResponseWriter, r *http.Request)
 	}
 	rows, total, err := h.svc.List(service.ListSchedDecisionsParams{
 		NamespaceIDs: scope.NamespaceIDs, Scoped: !scope.All,
-		Zone:     q.Get("zone"),
-		ServerID: q.Get("serverId"),
-		Result:   q.Get("result"),
-		FromMs:   fromMs,
-		ToMs:     toMs,
-		Page:     intQuery(q.Get("page")),
-		PageSize: intQuery(q.Get("pageSize")),
+		Zone:       q.Get("zone"),
+		ServerID:   q.Get("serverId"),
+		Result:     q.Get("result"),
+		FailReason: q.Get("reason"),
+		FromMs:     fromMs,
+		ToMs:       toMs,
+		Page:       intQuery(q.Get("page")),
+		PageSize:   intQuery(q.Get("pageSize")),
 	})
 	if err != nil {
 		render.WriteError(w, r, err)
@@ -110,6 +111,7 @@ func (h *SchedDecisionAdminHandler) listCold(w http.ResponseWriter, r *http.Requ
 		Zone:       q.Get("zone"),
 		ServerID:   q.Get("serverId"),
 		Result:     q.Get("result"),
+		FailReason: q.Get("reason"),
 		FromMs:     fromMs,
 		ToMs:       toMs,
 		PageSize:   intQuery(q.Get("pageSize")),

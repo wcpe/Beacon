@@ -24,6 +24,7 @@ export const cluster = {
       keyword: '搜索服务器 ID 或显示名称',
       filterKind: '类型',
       filterAssigned: '分配状态',
+      filterHealth: '健康等级',
       filterIdentity: '身份',
       filterZone: '小区',
       assignedYes: '已分配',

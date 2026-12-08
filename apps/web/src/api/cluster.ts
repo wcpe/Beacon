@@ -5,7 +5,6 @@ import type {
   AgentIdentityDetail,
   AgentEndpoint,
   AgentIdentityListResponse,
-  HealthDetail,
   LobbyClusterDetail,
   LobbyClusterListResponse,
   ServerPlacementTarget,
@@ -200,6 +199,10 @@ export interface ServerQuery {
   zoneId?: number
   bcClusterId?: number
   keyword?: string
+  /** 业务 serverId 精确集合（逗号分隔下发）；用于小规模精确选择。 */
+  serverIds?: string
+  /** 健康等级筛选；由服务端在分页前按内存健康视图下推，避免超长 serverIds URL 与跨 namespace 串名。 */
+  healthLevel?: 'healthy' | 'degraded' | 'unhealthy'
   lifecycleStatus?: 'active' | 'archived' | 'tombstoned' | 'all'
   /** 键值标签交集筛选（FR-227），如 ['env:beta', 'tier:core']；多 tag 取交集。 */
   tags?: string[]
@@ -369,12 +372,6 @@ export function setServerTags(serverId: string, tags: Record<string, string>): P
 /** 删除 server 单个标签（幂等）；返回更新后的 server 视图。 */
 export function deleteServerTag(serverId: string, key: string): Promise<ServerItem> {
   return request('DELETE', `/admin/v2/servers/${encodeURIComponent(serverId)}/tags/${encodeURIComponent(key)}`)
-}
-
-// ---- 指标健康域（健康详情）----
-
-export function fetchHealthDetail(serverId: string): Promise<HealthDetail> {
-  return request('GET', `/admin/v2/health/${serverId}`)
 }
 
 // ---- 连接消息域（拓扑异常链路 / 类型汇总）----

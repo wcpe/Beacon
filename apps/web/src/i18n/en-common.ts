@@ -46,7 +46,8 @@ export const enCommon = {
     },
   },
   combobox: {
-    noMatch: 'No matching options',
+    noMatch: 'No matching option',
+    clear: 'Clear selection',
   },
   envFilter: {
     label: 'Environment filter',

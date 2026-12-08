@@ -30,6 +30,7 @@ import PayloadDialog from '../features/observability/payload-dialog'
 import ListCard from '../features/shared/list-card'
 import MasterDetail from '../features/shared/master-detail'
 import PageTitle from '../shell/page-title'
+import ServerFilterSelect from '../features/shared/server-filter-select'
 
 const PAGE_SIZE = 20
 const STATUSES = ['accepted', 'dispatched', 'delivered', 'failed', 'expired'] as const
@@ -40,6 +41,8 @@ interface Committed {
   messageId?: string
   correlationId?: string
   serverId?: string
+  /** 点选候选带回的精确 namespace；手输 / 清空为 undefined（保持裸 serverId 查询） */
+  serverNamespaceId?: number
   playerUuid?: string
   status?: string
   targetKind?: string
@@ -66,6 +69,9 @@ export default function MessagesPage() {
   const [messageId, setMessageId] = useState('')
   const [correlationId, setCorrelationId] = useState('')
   const [serverId, setServerId] = useState('')
+  // 点选下拉候选时带回的 namespaceId：serverId 仅 namespace 内唯一，
+  // 跨 namespace 同名服只有提交复合身份才不会混查两台服的记录。
+  const [serverNamespaceId, setServerNamespaceId] = useState<number | null>(null)
   const [playerUuid, setPlayerUuid] = useState('')
   const [status, setStatus] = useState('all')
   const [targetKind, setTargetKind] = useState('all')
@@ -88,6 +94,7 @@ export default function MessagesPage() {
       messageId: messageId.trim() || undefined,
       correlationId: correlationId.trim() || undefined,
       serverId: serverId.trim() || undefined,
+      serverNamespaceId: serverNamespaceId ?? undefined,
       playerUuid: playerUuid.trim() || undefined,
       status: status === 'all' ? undefined : status,
       targetKind: targetKind === 'all' ? undefined : targetKind,
@@ -104,6 +111,7 @@ export default function MessagesPage() {
         messageId: c.messageId,
         correlationId: c.correlationId,
         serverId: c.serverId,
+        namespaceId: c.serverNamespaceId,
         playerUuid: c.playerUuid,
         status: c.status,
         targetKind: c.targetKind,
@@ -209,14 +217,15 @@ export default function MessagesPage() {
           />
         </QueryField>
         <QueryField label={t('observability.messages.filterServer')}>
-          <Input
-            aria-label={t('observability.messages.filterServer')}
-            placeholder={t('observability.messages.filterServer')}
+          {/* 下拉 + 关键字搜索取代手输 */}
+          <ServerFilterSelect
             value={serverId}
-            onChange={(e) => {
-              setServerId(e.target.value)
+            onChange={setServerId}
+            onPickComposite={(sel) => {
+              setServerNamespaceId(sel.namespaceId)
             }}
-            className="w-44"
+            label={t('observability.messages.filterServer')}
+            className="w-52"
             disabled={exactMode}
           />
         </QueryField>

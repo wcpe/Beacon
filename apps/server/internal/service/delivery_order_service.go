@@ -712,7 +712,7 @@ func (s *DeliveryOrderService) Targets(id uint, q repository.ChangeTargetQuery) 
 	for i := range targets {
 		serverIDs = append(serverIDs, targets[i].ServerID)
 	}
-	versions, err := s.repo.FindCurrentDeliveredVersions(serverIDs)
+	versions, err := s.repo.FindCurrentDeliveredVersions(serverIDs, order.NamespaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -729,12 +729,14 @@ func (s *DeliveryOrderService) Targets(id uint, q repository.ChangeTargetQuery) 
 
 // DeliveredVersions 批量查各服当前交付版本（GET .../delivered-versions，FR-271）：
 // 服务器详情与目标列表同源取值。serverIds 去重后上限 100，避免一次查询无界放大。
-func (s *DeliveryOrderService) DeliveredVersions(serverIDs []string) (*DeliveredVersionListResponse, error) {
+// namespaceID 非 0 时按变更单归属 namespace 过滤：serverId 仅 namespace 内唯一，
+// 跨 namespace 同名服必须靠复合标识区分，否则详情会混入另一 namespace 同名服的版本。
+func (s *DeliveryOrderService) DeliveredVersions(serverIDs []string, namespaceID uint) (*DeliveredVersionListResponse, error) {
 	unique, err := normalizeServerIDs(serverIDs, deliveredVersionQueryLimit, deliveredVersionScope)
 	if err != nil {
 		return nil, err
 	}
-	versions, err := s.repo.FindCurrentDeliveredVersions(unique)
+	versions, err := s.repo.FindCurrentDeliveredVersions(unique, namespaceID)
 	if err != nil {
 		return nil, err
 	}

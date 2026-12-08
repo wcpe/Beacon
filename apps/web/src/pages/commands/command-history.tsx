@@ -12,7 +12,6 @@ import { History } from 'lucide-react'
 
 import {
   Badge,
-  Input,
   TableSkeleton,
   type DataTableColumn,
 } from '@beacon/ui'
@@ -31,6 +30,7 @@ import FilterSelect from '../../features/observability/filter-select'
 import ListCard from '../../features/shared/list-card'
 import Pager from '../../features/observability/pager'
 import { WINDOW_MS, type WindowKey } from '../../features/observability/window-select'
+import ServerFilterSelect from '../../features/shared/server-filter-select'
 
 const PAGE_SIZE = 15
 const COMMAND_STATUSES = ['pending', 'fetched', 'done', 'failed', 'expired'] as const
@@ -153,14 +153,14 @@ export default function CommandHistory({ onView, selectedId }: CommandHistoryPro
         {total > 0 && <span className="text-xs text-ink-3">{t('observability.common.total', { count: total })}</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Input
-          aria-label={t('observability.commands.filterServer')}
-          placeholder={t('observability.commands.filterServer')}
+        {/* 服务器筛选走下拉 + 关键字：手输完整 serverId 容易拼错，且错了只会得到空结果 */}
+        <ServerFilterSelect
           value={keyword}
-          onChange={(e) => {
-            setKeyword(e.target.value)
+          onChange={(value) => {
+            setKeyword(value)
             setPage(1)
           }}
+          label={t('observability.commands.filterServer')}
           className="w-52"
         />
         <FilterSelect

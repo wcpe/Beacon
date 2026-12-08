@@ -281,11 +281,12 @@ export function fetchRollbackRecords(id: number): Promise<ChangeRollbackRecordLi
   return request('GET', `/admin/v2/change-orders/${String(id)}/rollback-records`)
 }
 
-/** 批量查各服当前交付版本：serverIds 上限 100，无记录的服不回行（由调用方展示「无交付记录」） */
-export function fetchDeliveredVersions(serverIds: string[]): Promise<DeliveredVersionListResponse> {
+/** 批量查各服当前交付版本：serverIds 上限 100，无记录的服不回行（由调用方展示「无交付记录」）。
+ *  serverId 仅 namespace 内唯一——跨 namespace 同名服必须带 namespaceId，否则会混入另一 namespace 同名服的版本。 */
+export function fetchDeliveredVersions(serverIds: string[], namespaceId?: number): Promise<DeliveredVersionListResponse> {
   return request(
     'GET',
-    `/admin/v2/change-orders/delivered-versions${buildQuery({ serverIds: serverIds.join(',') })}`,
+    `/admin/v2/change-orders/delivered-versions${buildQuery({ serverIds: serverIds.join(','), namespaceId })}`,
   )
 }
 

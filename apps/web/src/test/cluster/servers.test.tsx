@@ -45,6 +45,26 @@ describe('/servers 服务器页', () => {
     expect(pendingBtn).toBeInTheDocument()
   }, 20_000)
 
+  it('?health=serverId 深链直接打开健康详情抽屉并携带 namespace 精确 scope', async () => {
+    useScenario('normal')
+    const detailUrls: string[] = []
+    server.use(
+      http.get('*/admin/v2/health/lobby-1', ({ request }) => {
+        detailUrls.push(request.url)
+        return HttpResponse.json({ code: 'server_not_found', message: '测试拦截' }, { status: 404 })
+      }),
+    )
+    renderPage(<ServersPage />, ['/servers?health=lobby-1&healthNamespaceId=1'])
+
+    const sheet = await screen.findByRole('dialog')
+    expect(within(sheet).getByText('健康详情')).toBeInTheDocument()
+    expect(within(sheet).getByText('lobby-1')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(detailUrls.length).toBeGreaterThan(0)
+    })
+    expect(new URL(detailUrls[0] ?? 'http://localhost/').searchParams.get('namespaceId')).toBe('1')
+  })
+
   it('首屏显示服务器表格骨架，加载完成后显示真实空态', async () => {
     useScenario('empty')
     server.use(
@@ -427,4 +447,26 @@ describe('/servers 服务器页', () => {
 
     expect(await screen.findByText('控制面预置')).toBeInTheDocument()
   })
+
+  it('?level=unhealthy 下钻把健康等级作为服务端分页前过滤条件下发', async () => {
+    useScenario('normal')
+    const serverUrls: string[] = []
+    server.use(
+      http.get('*/admin/v2/servers', ({ request }) => {
+        serverUrls.push(request.url)
+        return HttpResponse.json({ items: [], total: 0 })
+      }),
+    )
+    renderPage(<ServersPage />, ['/servers?level=unhealthy'])
+
+    await waitFor(() => {
+      expect(serverUrls.length).toBeGreaterThan(0)
+    })
+    for (const url of serverUrls) {
+      const params = new URL(url).searchParams
+      expect(params.get('healthLevel')).toBe('unhealthy')
+      expect(params.get('serverIds')).toBeNull()
+    }
+  })
+
 })

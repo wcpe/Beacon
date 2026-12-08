@@ -3,7 +3,7 @@
 
 import type { ApprovalListResponse, ApprovalRequest, ApprovalQueue, ApprovalStatus, DemoApprovalRequestInput } from '@beacon/contracts'
 
-import { buildQuery, request } from './http'
+import { buildQuery, fetchAllPagedItems, request } from './http'
 
 export interface ApprovalListQuery {
   queue?: ApprovalQueue
@@ -24,6 +24,11 @@ export interface ApprovalListQuery {
 
 export function fetchApprovals(query: ApprovalListQuery): Promise<ApprovalListResponse> {
   return request('GET', `/admin/v2/approval-requests${buildQuery(normalizeQuery(query))}`)
+}
+
+/** 拉齐当前筛选下的全部审批申请；仪表盘风险构成不能用首页样本冒充全量。 */
+export function fetchAllApprovals(query: ApprovalListQuery): Promise<ApprovalRequest[]> {
+  return fetchAllPagedItems(100, (page, pageSize) => fetchApprovals({ ...query, page, pageSize }))
 }
 
 export function fetchApprovalDetail(requestId: string): Promise<ApprovalRequest> {

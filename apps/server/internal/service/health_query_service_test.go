@@ -14,23 +14,26 @@ import (
 // fakeSnapshotQuerier / fakeSeriesQuerier 是日表查询替身（单测不连 DB）。
 // coldRows / hasArchive 供冷查询（includeArchived）分支替身：coldCalled 记是否走了冷路径。
 type fakeSnapshotQuerier struct {
-	rows       []model.HealthSnapshot
-	coldRows   []model.HealthSnapshot
-	hasArchive bool
-	coldCalled bool
-	got        struct {
+	rows            []model.HealthSnapshot
+	coldRows        []model.HealthSnapshot
+	hasArchive      bool
+	coldCalled      bool
+	gotNamespaceIDs []uint
+	got             struct {
 		serverID     string
 		fromMs, toMs int64
 	}
 }
 
-func (f *fakeSnapshotQuerier) QueryRange(serverID string, fromMs, toMs int64) ([]model.HealthSnapshot, error) {
+func (f *fakeSnapshotQuerier) QueryRange(serverID string, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
 	f.got.serverID, f.got.fromMs, f.got.toMs = serverID, fromMs, toMs
+	f.gotNamespaceIDs = namespaceIDs
 	return f.rows, nil
 }
 
-func (f *fakeSnapshotQuerier) QueryRangeCold(serverID string, fromMs, toMs int64) ([]model.HealthSnapshot, error) {
+func (f *fakeSnapshotQuerier) QueryRangeCold(serverID string, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
 	f.coldCalled = true
+	f.gotNamespaceIDs = namespaceIDs
 	f.got.serverID, f.got.fromMs, f.got.toMs = serverID, fromMs, toMs
 	return f.coldRows, nil
 }
@@ -38,17 +41,20 @@ func (f *fakeSnapshotQuerier) QueryRangeCold(serverID string, fromMs, toMs int64
 func (f *fakeSnapshotQuerier) HasArchive() bool { return f.hasArchive }
 
 type fakeSeriesQuerier struct {
-	rows       []model.MetricSampleV2
-	coldRows   []model.MetricSampleV2
-	hasArchive bool
-	coldCalled bool
+	rows            []model.MetricSampleV2
+	coldRows        []model.MetricSampleV2
+	hasArchive      bool
+	coldCalled      bool
+	gotNamespaceIDs []uint
 }
 
-func (f *fakeSeriesQuerier) QueryRange(_ []string, _, _ int64) ([]model.MetricSampleV2, error) {
+func (f *fakeSeriesQuerier) QueryRange(_ []string, _, _ int64, namespaceIDs []uint) ([]model.MetricSampleV2, error) {
+	f.gotNamespaceIDs = namespaceIDs
 	return f.rows, nil
 }
 
-func (f *fakeSeriesQuerier) QueryRangeCold(_ []string, _, _ int64) ([]model.MetricSampleV2, error) {
+func (f *fakeSeriesQuerier) QueryRangeCold(_ []string, _, _ int64, namespaceIDs []uint) ([]model.MetricSampleV2, error) {
+	f.gotNamespaceIDs = namespaceIDs
 	f.coldCalled = true
 	return f.coldRows, nil
 }
@@ -140,6 +146,13 @@ func TestHealthDetailLookup(t *testing.T) {
 	}
 	if detail.NamespaceID != 1 || detail.WeightsRev != 7 || len(detail.Factors) != 1 {
 		t.Fatalf("应取 namespaceId 最小者并带因子分解，实际 %+v", detail)
+	}
+	scoped, err := svc.HealthDetailInScope("dup", ObservationScope{NamespaceIDs: []uint{3}})
+	if err != nil {
+		t.Fatalf("范围内详情失败: %v", err)
+	}
+	if scoped.NamespaceID != 3 {
+		t.Fatalf("范围内详情不得被范围外低 namespace 同名服遮蔽，实际 %+v", scoped)
 	}
 	if _, err := svc.HealthDetail("ghost"); !errors.Is(err, apperr.ErrInstanceNotFound) {
 		t.Fatalf("不存在应 404，实际 %v", err)
@@ -351,5 +364,65 @@ func TestHealthScopedServerQueriesFailClosedBeforeRead(t *testing.T) {
 	}
 	if _, err := svc.MetricsSeriesInScope(MetricsSeriesParams{ServerIDs: []string{"in-scope"}, FromMs: 1, ToMs: 2}, scope); err != nil {
 		t.Fatalf("范围内指标时序应通过，实际 %v", err)
+	}
+}
+
+// fakeServerScopeLookup 是资产表 namespace 归属查询的测试替身。
+type fakeServerScopeLookup struct {
+	namespaces map[string][]uint
+}
+
+func (f *fakeServerScopeLookup) ServerNamespaces(serverID string) ([]uint, error) {
+	return f.namespaces[serverID], nil
+}
+
+// TestMetricsSeriesInScopeArchivedServer 校验归档服务器的保留期指标不被误拒：
+// 实时健康视图只含在册服，归档服已摘除——范围判定须回落资产表（全生命周期）；
+// 资产表归属在范围外仍须按未命中拒绝（不外放）。
+func TestMetricsSeriesInScopeArchivedServer(t *testing.T) {
+	svc, _, _ := newQueryFixture([]healthview.View{queryView(1, "in-scope", model.ServerKindBackend, "", healthview.LevelHealthy, true, nil)})
+	svc.assets = &fakeServerScopeLookup{namespaces: map[string][]uint{
+		"archived-in":  {1},
+		"archived-out": {2},
+	}}
+	scope := ObservationScope{NamespaceIDs: []uint{1}}
+	if _, err := svc.MetricsSeriesInScope(MetricsSeriesParams{ServerIDs: []string{"archived-in"}, FromMs: 1, ToMs: 2}, scope); err != nil {
+		t.Fatalf("归档但归属范围内的服务器应可回放指标，实际 %v", err)
+	}
+	if _, err := svc.MetricsSeriesInScope(MetricsSeriesParams{ServerIDs: []string{"archived-out"}, FromMs: 1, ToMs: 2}, scope); !errors.Is(err, apperr.ErrInstanceNotFound) {
+		t.Fatalf("归档且归属范围外的服务器仍应拒绝，实际 %v", err)
+	}
+	if _, err := svc.MetricsSeriesInScope(MetricsSeriesParams{ServerIDs: []string{"never-existed"}, FromMs: 1, ToMs: 2}, scope); !errors.Is(err, apperr.ErrInstanceNotFound) {
+		t.Fatalf("资产表也不存在的 serverId 应拒绝，实际 %v", err)
+	}
+}
+
+// TestScopedQueriesPassNamespaceFilter 回归（#193 审查）：范围化指标 / 快照读取必须把
+// 冻结 namespace 集合透传到日表查询（同名跨 namespace 服混读的防线）；All 范围透传 nil（不过滤）。
+func TestScopedQueriesPassNamespaceFilter(t *testing.T) {
+	svc, snapshots, _ := newQueryFixture([]healthview.View{queryView(1, "in-scope", model.ServerKindBackend, "", healthview.LevelHealthy, true, nil)})
+	series := &fakeSeriesQuerier{}
+	svc.series = series
+
+	scoped := ObservationScope{NamespaceIDs: []uint{1, 3}}
+	if _, err := svc.MetricsSeriesInScope(MetricsSeriesParams{ServerIDs: []string{"in-scope"}, FromMs: 1, ToMs: 2}, scoped); err != nil {
+		t.Fatalf("范围内指标读取应通过，实际 %v", err)
+	}
+	if len(series.gotNamespaceIDs) != 2 || series.gotNamespaceIDs[0] != 1 || series.gotNamespaceIDs[1] != 3 {
+		t.Fatalf("指标查询应透传范围 [1 3]，实际 %v", series.gotNamespaceIDs)
+	}
+	if _, err := svc.HealthSnapshotsInScope("in-scope", scoped, 1, 2, false); err != nil {
+		t.Fatalf("范围内快照读取应通过，实际 %v", err)
+	}
+	if len(snapshots.gotNamespaceIDs) != 2 || snapshots.gotNamespaceIDs[0] != 1 {
+		t.Fatalf("快照查询应透传范围 [1 3]，实际 %v", snapshots.gotNamespaceIDs)
+	}
+
+	// All 范围：nil 过滤（全量可见）
+	if _, err := svc.MetricsSeriesInScope(MetricsSeriesParams{ServerIDs: []string{"in-scope"}, FromMs: 1, ToMs: 2}, ObservationScope{All: true}); err != nil {
+		t.Fatalf("All 范围指标读取应通过，实际 %v", err)
+	}
+	if series.gotNamespaceIDs != nil {
+		t.Fatalf("All 范围不应带 namespace 过滤，实际 %v", series.gotNamespaceIDs)
 	}
 }

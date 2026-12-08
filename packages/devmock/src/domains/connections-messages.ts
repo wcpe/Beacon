@@ -20,6 +20,7 @@ import { jsonError, mockGet, mockPost, pathParam, queryInt, queryStr, queryTimeM
 import { getClusterState } from '../data/cluster'
 import type { MockScenario } from '../scenario'
 import { defineScenarioStore } from '../store'
+import { scopedNamespaceIds } from './observation-scope'
 import { BASE_MS, createRng, pickOne, pseudoSha256, uuidFrom } from '../support'
 
 interface ConnMsgState {
@@ -28,6 +29,7 @@ interface ConnMsgState {
   payloads: Map<string, string>
 }
 
+/** 解析观测范围 query（envId/namespaceId）；无效范围为空集。 */
 const PLAYER_NAMES = ['Steve233', 'Alex_cn', '小白狼', 'Endermite', 'Hikari', '苦力怕骑士', 'RedstonePro', '月下客'] as const
 const MSG_TYPES = ['lodestone:teleport', 'party:invite', 'chat:cross', 'economy:sync', 'guild:notify'] as const
 const MSG_FAIL_REASONS = ['player_not_online', 'ack_timeout', 'queue_overflow'] as const
@@ -202,8 +204,11 @@ export const connectionsMessagesHandlers: HttpHandler[] = [
     const fromMs = queryTimeMs(url, 'from') ?? toMs - 3_600_000
     const bucketMs = (queryStr(url, 'bucket') ?? '1m') === '5m' ? 5 * MINUTE : MINUTE
     const serverId = queryStr(url, 'serverId')
+    const scoped = scopedNamespaceIds(url)
     const rows = getConnMsgState().connections.filter(
-      (c) => serverId === null || c.proxyServerId === serverId,
+      (c) =>
+        (serverId === null || c.proxyServerId === serverId) &&
+        (scoped === null || scoped.has(c.namespaceId)),
     )
     const buckets: ConnStatsBucket[] = []
     const count = Math.min(Math.floor((toMs - fromMs) / bucketMs), 300)

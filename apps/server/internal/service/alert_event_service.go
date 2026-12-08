@@ -462,6 +462,7 @@ func alertBatchHandleAuditDetail(f repository.AlertEventFilter, status string, a
 	raw, _ := json.Marshal(map[string]any{
 		"filter": map[string]any{
 			"type": f.Type, "level": f.Level, "namespace": f.Namespace,
+			"serverId":       f.ServerID,
 			"namespaceCodes": f.NamespaceCodes, "scoped": f.Scoped,
 			"from": f.From, "to": f.To,
 		},

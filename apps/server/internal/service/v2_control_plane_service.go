@@ -806,6 +806,12 @@ func (s *V2ControlPlaneService) ListAgentIdentityReadViews(p ListAgentIdentities
 	return views, total, nil
 }
 
+// ServerKey 用 namespaceId + serverId 复合键精确定位服务器；serverId 仅 namespace 内唯一。
+type ServerKey struct {
+	NamespaceID uint
+	ServerID    string
+}
+
 type ListServersParams struct {
 	NamespaceID uint
 	Kind        string
@@ -813,9 +819,15 @@ type ListServersParams struct {
 	// ZoneAssigned 专筛是否归属小区；交付向导需要 zone 成员，不能用“任一归属”代替。
 	ZoneAssigned *bool
 	// ZoneID / BCClusterID 是树成员抽屉与 spec 已承诺的精确归属筛选。
-	ZoneID          uint
-	BCClusterID     uint
-	Keyword         string
+	ZoneID      uint
+	BCClusterID uint
+	Keyword     string
+	// ServerIDs 按业务 serverId 精确限定集合；serverId 仅 namespace 内唯一，
+	// 跨 namespace 精确筛选应改用 ServerKeys，避免同名串命中。
+	ServerIDs []string
+	// ServerKeys 按 namespaceId + serverId 精确限定集合；跨 namespace 的健康筛选必须使用它，
+	// 避免同 serverId 在不同 namespace 间串命中。
+	ServerKeys      []ServerKey
 	LifecycleStatus string
 	Lifecycle       string
 	// Tags 按 server 标签交集筛选（FR-227，键值全等命中）；空表示不过滤。
@@ -876,6 +888,20 @@ func escapeSQLLikeKeyword(value string) string {
 	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(value)
 }
 
+// applyServerKeysFilter 用行值元组 IN 按 (namespaceId, serverId) 精确限定集合：
+// 逐键 OR 在千台命中时会超出 SQLite 表达式深度上限，而元组 IN 的布尔深度恒定（SQLite 3.15+ / MySQL 均支持行构造器）。
+func applyServerKeysFilter(q *gorm.DB, keys []ServerKey) *gorm.DB {
+	if len(keys) == 0 {
+		return q
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("(?,?),", len(keys)), ",")
+	args := make([]any, 0, len(keys)*2)
+	for _, key := range keys {
+		args = append(args, key.NamespaceID, key.ServerID)
+	}
+	return q.Where("(namespace_id, server_id) IN ("+placeholders+")", args...)
+}
+
 func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, int64, error) {
 	q := s.db.Model(&model.Server{})
 	lifecycle, err := normalizeLifecycleFilter(p.LifecycleStatus, p.Lifecycle)
@@ -913,6 +939,10 @@ func (s *V2ControlPlaneService) ListServers(p ListServersParams) ([]ServerView, 
 	if p.BCClusterID != 0 {
 		q = q.Where("bc_cluster_id = ?", p.BCClusterID)
 	}
+	if len(p.ServerIDs) > 0 {
+		q = q.Where("server_id IN ?", p.ServerIDs)
+	}
+	q = applyServerKeysFilter(q, p.ServerKeys)
 	if p.Keyword != "" {
 		type keywordNeedle struct {
 			value  string

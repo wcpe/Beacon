@@ -68,6 +68,7 @@ export const observability = {
     window24h: '近 24 小时',
     window7d: '近 7 天',
     window30d: '近 30 天',
+    windowPinned: '精确时段（下钻）',
     // 调度决策下钻板块
     decisions: {
       title: '调度决策',
@@ -739,6 +740,7 @@ export const observability = {
       'health-transition': '健康流转',
       'publish-fail': '发布失败',
       'backend-unreachable': '子服失联',
+      'identity-conflict': '身份冲突',
     },
     status: {
       open: '待处理',

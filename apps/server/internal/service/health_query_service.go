@@ -27,16 +27,23 @@ const (
 // healthSnapshotQuerier 是快照日表查询的窄依赖（由 repository.HealthSnapshotRepository 实现）。
 // QueryRangeCold / HasArchive 供冷查询（includeArchived）并表与可用性判定（FR-152）。
 type healthSnapshotQuerier interface {
-	QueryRange(serverID string, fromMs, toMs int64) ([]model.HealthSnapshot, error)
-	QueryRangeCold(serverID string, fromMs, toMs int64) ([]model.HealthSnapshot, error)
+	QueryRange(serverID string, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error)
+	QueryRangeCold(serverID string, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error)
 	HasArchive() bool
 }
 
 // metricSeriesQuerier 是指标日表查询的窄依赖（由 repository.MetricSampleV2Repository 实现）。
 type metricSeriesQuerier interface {
-	QueryRange(serverIDs []string, fromMs, toMs int64) ([]model.MetricSampleV2, error)
-	QueryRangeCold(serverIDs []string, fromMs, toMs int64) ([]model.MetricSampleV2, error)
+	QueryRange(serverIDs []string, fromMs, toMs int64, namespaceIDs []uint) ([]model.MetricSampleV2, error)
+	QueryRangeCold(serverIDs []string, fromMs, toMs int64, namespaceIDs []uint) ([]model.MetricSampleV2, error)
 	HasArchive() bool
+}
+
+// serverScopeLookup 是 serverId → namespace 归属的窄依赖（由 repository.ServerScopeRepository 实现）。
+// 覆盖资产表全部生命周期：归档 / 墓碑服务器已从实时健康视图摘除，但其保留期内的历史指标
+// 仍属于生前 namespace 的观测范围——只靠健康视图求交集会把整批查询误拒。
+type serverScopeLookup interface {
+	ServerNamespaces(serverID string) ([]uint, error)
 }
 
 // HealthQueryService 提供健康与指标的管理面只读查询（FR-147，见 §5.2）：
@@ -46,16 +53,31 @@ type HealthQueryService struct {
 	window    *metricwindow.Store
 	snapshots healthSnapshotQuerier
 	series    metricSeriesQuerier
+	assets    serverScopeLookup
 	now       func() time.Time
+}
+
+// HealthQueryOption 是查询服务的可选装配项。
+type HealthQueryOption func(*HealthQueryService)
+
+// WithServerScopeLookup 注入资产表 serverId → namespace 归属查询（生产装配必传）。
+func WithServerScopeLookup(lookup serverScopeLookup) HealthQueryOption {
+	return func(s *HealthQueryService) {
+		s.assets = lookup
+	}
 }
 
 // NewHealthQueryService 构造查询服务。
 func NewHealthQueryService(views *healthview.Store, window *metricwindow.Store,
-	snapshots healthSnapshotQuerier, series metricSeriesQuerier) *HealthQueryService {
-	return &HealthQueryService{
+	snapshots healthSnapshotQuerier, series metricSeriesQuerier, opts ...HealthQueryOption) *HealthQueryService {
+	svc := &HealthQueryService{
 		views: views, window: window, snapshots: snapshots, series: series,
 		now: func() time.Time { return time.Now().UTC() },
 	}
+	for _, opt := range opts {
+		opt(svc)
+	}
+	return svc
 }
 
 // HealthItemView 是健康视图列表项（json 形状对齐 contracts HealthItem）。
@@ -91,8 +113,8 @@ type ListHealthParams struct {
 	PageSize     int
 }
 
-// ListHealth 内存实时列出健康视图（筛选 + 稳定排序 + 分页），返回当页与总数。
-func (s *HealthQueryService) ListHealth(p ListHealthParams) ([]HealthItemView, int, error) {
+// filterHealth 内存实时列出全部命中视图（筛选 + 稳定排序，不分页）。
+func (s *HealthQueryService) filterHealth(p ListHealthParams) []HealthItemView {
 	views := s.views.List()
 	sort.Slice(views, func(i, j int) bool {
 		if views[i].NamespaceID != views[j].NamespaceID {
@@ -107,6 +129,17 @@ func (s *HealthQueryService) ListHealth(p ListHealthParams) ([]HealthItemView, i
 		}
 		filtered = append(filtered, healthItemOf(&views[i]))
 	}
+	return filtered
+}
+
+// ListHealthAll 内存实时列出全部命中视图；仅供进程内复合查询在分页前下推，不暴露给 HTTP 分页接口。
+func (s *HealthQueryService) ListHealthAll(p ListHealthParams) []HealthItemView {
+	return s.filterHealth(p)
+}
+
+// ListHealth 内存实时列出健康视图（筛选 + 稳定排序 + 分页），返回当页与总数。
+func (s *HealthQueryService) ListHealth(p ListHealthParams) ([]HealthItemView, int, error) {
+	filtered := s.filterHealth(p)
 	total := len(filtered)
 	start := pageOffset(p.Page, p.PageSize)
 	if start >= total {
@@ -154,13 +187,19 @@ func namespaceInScope(namespaceID uint, ids []uint) bool {
 // HealthDetail 取单服健康详情（含因子分解与权重版本）。serverId 跨 namespace 重名时取 namespaceId 最小者；
 // 无视图（不在册）回 404。
 func (s *HealthQueryService) HealthDetail(serverID string) (*HealthDetailView, error) {
+	return s.HealthDetailInScope(serverID, ObservationScope{All: true})
+}
+
+// HealthDetailInScope 读取范围内的单服健康详情；serverId 仅 namespace 内唯一，
+// 必须先按范围候选再选确定性命中，不能让范围外同名服遮蔽范围内详情。
+func (s *HealthQueryService) HealthDetailInScope(serverID string, scope ObservationScope) (*HealthDetailView, error) {
 	if serverID == "" {
 		return nil, apperr.ErrInvalidParam
 	}
 	var hit *healthview.View
 	views := s.views.List()
 	for i := range views {
-		if views[i].ServerID != serverID {
+		if views[i].ServerID != serverID || !scope.Contains(views[i].NamespaceID) {
 			continue
 		}
 		if hit == nil || views[i].NamespaceID < hit.NamespaceID {
@@ -177,18 +216,6 @@ func (s *HealthQueryService) HealthDetail(serverID string) (*HealthDetailView, e
 	}, nil
 }
 
-// HealthDetailInScope 读取范围内的单服健康详情；域外视图按未命中处理。
-func (s *HealthQueryService) HealthDetailInScope(serverID string, scope ObservationScope) (*HealthDetailView, error) {
-	detail, err := s.HealthDetail(serverID)
-	if err != nil || !scope.Contains(detail.NamespaceID) {
-		if err != nil {
-			return nil, err
-		}
-		return nil, apperr.ErrInstanceNotFound
-	}
-	return detail, nil
-}
-
 // HealthSnapshotPointView 是快照回放点（json 形状对齐 contracts HealthSnapshotPoint）。
 type HealthSnapshotPointView struct {
 	TsMs        int64    `json:"tsMs"`
@@ -197,6 +224,16 @@ type HealthSnapshotPointView struct {
 	Schedulable bool     `json:"schedulable"`
 	Reasons     []string `json:"reasons"`
 	WeightsRev  int      `json:"weightsRev"`
+}
+
+// scopeNamespaceFilter 把观测范围转成日表查询的 namespace 过滤集合：
+// All 返回 nil（全量可见不过滤）；scoped 透传冻结集合。serverId 只在 namespace 内唯一，
+// 裸 serverId 的日表查询必须带此过滤，否则跨 namespace 同名服（在册或归档）数据混读。
+func scopeNamespaceFilter(scope ObservationScope) []uint {
+	if scope.All {
+		return nil
+	}
+	return scope.NamespaceIDs
 }
 
 // HealthSnapshots 查健康快照回放（serverId 必填；from/to 缺省为最近 1 小时；跨日并表、缺表跳过）。
@@ -209,7 +246,27 @@ func (s *HealthQueryService) HealthSnapshots(serverID string, fromMs, toMs int64
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.snapshotRows(serverID, fromMs, toMs, includeArchived)
+	rows, err := s.snapshotRows(serverID, fromMs, toMs, includeArchived, nil)
+	if err != nil {
+		return nil, err
+	}
+	points := make([]HealthSnapshotPointView, 0, len(rows))
+	for i := range rows {
+		points = append(points, snapshotPointOf(&rows[i]))
+	}
+	return points, nil
+}
+
+// healthSnapshotsScoped 与 HealthSnapshots 同构但带 namespace 过滤（范围化读取专用）。
+func (s *HealthQueryService) healthSnapshotsScoped(serverID string, fromMs, toMs int64, includeArchived bool, namespaceIDs []uint) ([]HealthSnapshotPointView, error) {
+	if serverID == "" {
+		return nil, apperr.ErrInvalidParam
+	}
+	fromMs, toMs, err := s.normalizeQueryRange(fromMs, toMs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.snapshotRows(serverID, fromMs, toMs, includeArchived, namespaceIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -221,14 +278,14 @@ func (s *HealthQueryService) HealthSnapshots(serverID string, fromMs, toMs int64
 }
 
 // snapshotRows 按 includeArchived 决定走热库或跨热 / 冷并表（冷查询归档不可达即 503）。
-func (s *HealthQueryService) snapshotRows(serverID string, fromMs, toMs int64, includeArchived bool) ([]model.HealthSnapshot, error) {
+func (s *HealthQueryService) snapshotRows(serverID string, fromMs, toMs int64, includeArchived bool, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
 	if !includeArchived {
-		return s.snapshots.QueryRange(serverID, fromMs, toMs)
+		return s.snapshots.QueryRange(serverID, fromMs, toMs, namespaceIDs)
 	}
 	if !s.snapshots.HasArchive() {
 		return nil, apperr.ErrArchiveUnavailable
 	}
-	return s.snapshots.QueryRangeCold(serverID, fromMs, toMs)
+	return s.snapshots.QueryRangeCold(serverID, fromMs, toMs, namespaceIDs)
 }
 
 // MetricsKindCountView 是分角色实例计数（total 在册 / online 活性正常即非 lost）。
@@ -277,7 +334,7 @@ func (s *HealthQueryService) HealthSnapshotsInScope(serverID string, scope Obser
 	if !s.serverInScope(serverID, scope) {
 		return nil, apperr.ErrInstanceNotFound
 	}
-	return s.HealthSnapshots(serverID, fromMs, toMs, includeArchived)
+	return s.healthSnapshotsScoped(serverID, fromMs, toMs, includeArchived, scopeNamespaceFilter(scope))
 }
 
 // MetricsSummaryInScope 在内存事实聚合前应用冻结的 namespace 集合。
@@ -358,6 +415,9 @@ type MetricsSeriesParams struct {
 	ToMs            int64    // 0 = 缺省（now）
 	StepSec         int      // 0 = 缺省 60；下限 5
 	IncludeArchived bool     // true 时跨热 / 冷并表（FR-152）
+	// namespaceIDs 是观测范围透传的日表过滤（nil = 不过滤）：
+	// serverId 只在 namespace 内唯一，裸 serverId 不加此过滤会混读跨 namespace 同名服数据。
+	namespaceIDs []uint
 }
 
 // MetricsSeries 查单服 / 多服指标时序：日表跨日并表 + 按 step 服务端桶聚合（avg/max/min）。
@@ -376,7 +436,7 @@ func (s *HealthQueryService) MetricsSeries(p MetricsSeriesParams) (*MetricsSerie
 	if stepSec < minSeriesStepSec {
 		stepSec = minSeriesStepSec
 	}
-	rows, err := s.seriesRows(p.ServerIDs, fromMs, toMs, p.IncludeArchived)
+	rows, err := s.seriesRows(p.ServerIDs, fromMs, toMs, p.IncludeArchived, p.namespaceIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -401,6 +461,7 @@ func (s *HealthQueryService) MetricsSeriesInScope(p MetricsSeriesParams, scope O
 			return nil, apperr.ErrInstanceNotFound
 		}
 	}
+	p.namespaceIDs = scopeNamespaceFilter(scope)
 	return s.MetricsSeries(p)
 }
 
@@ -413,18 +474,30 @@ func (s *HealthQueryService) serverInScope(serverID string, scope ObservationSco
 			return true
 		}
 	}
+	// 实时健康视图只含在册服：归档 / 墓碑服务器已摘除，但其保留期内的历史指标仍可回放。
+	// 按资产表（全生命周期）判定归属 namespace 是否落在范围内；查库失败按不在范围处理（不外放）。
+	if s.assets != nil {
+		namespaces, err := s.assets.ServerNamespaces(serverID)
+		if err == nil {
+			for _, ns := range namespaces {
+				if scope.Contains(ns) {
+					return true
+				}
+			}
+		}
+	}
 	return false
 }
 
 // seriesRows 按 includeArchived 决定走热库或跨热 / 冷并表（冷查询归档不可达即 503）。
-func (s *HealthQueryService) seriesRows(serverIDs []string, fromMs, toMs int64, includeArchived bool) ([]model.MetricSampleV2, error) {
+func (s *HealthQueryService) seriesRows(serverIDs []string, fromMs, toMs int64, includeArchived bool, namespaceIDs []uint) ([]model.MetricSampleV2, error) {
 	if !includeArchived {
-		return s.series.QueryRange(serverIDs, fromMs, toMs)
+		return s.series.QueryRange(serverIDs, fromMs, toMs, namespaceIDs)
 	}
 	if !s.series.HasArchive() {
 		return nil, apperr.ErrArchiveUnavailable
 	}
-	return s.series.QueryRangeCold(serverIDs, fromMs, toMs)
+	return s.series.QueryRangeCold(serverIDs, fromMs, toMs, namespaceIDs)
 }
 
 // normalizeQueryRange 归一化查询时间范围：to 缺省 now、from 缺省 to−1h；

@@ -24,13 +24,13 @@ export function useScenario(scenario: MockScenario): void {
 }
 
 /** 在 Provider 树内渲染页面（retry:false 让错误态立即可断言） */
-export function renderPage(ui: ReactElement): RenderResult {
+export function renderPage(ui: ReactElement, initialEntries?: string[]): RenderResult {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
     </QueryClientProvider>,
   )
 }

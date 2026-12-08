@@ -1,18 +1,19 @@
 // 调度决策下钻（/service-analysis 板块）：时间窗必选（默认近 1h）+ serverId / 结果过滤 + 服务端分页列表，
 // 点行在右侧非模态详情面板看决策上下文与逐台排除原因（可解释「为什么没选某台」）。不依赖左侧选服。
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router-dom'
 import { Workflow } from 'lucide-react'
 
-import { Badge, Checkbox, Input, TableSkeleton, type DataTableColumn } from '@beacon/ui'
+import { Badge, Checkbox, TableSkeleton, type DataTableColumn } from '@beacon/ui'
 import PageDataTable from '../../features/shared/page-data-table'
 import PageAsyncSection from '../../features/shared/page-async-section'
 import type { SchedDecisionItem } from '@beacon/contracts'
 
 import { fetchSchedDecisions } from '../../api/metrics'
-import { fetchPagedItemsByEnvScope, useEnvNamespaceScope, useEnvScopePending } from '../../features/env/use-env-scope'
+import { useEnvScopePending, useObservationScopeQuery } from '../../features/env/use-env-scope'
 import FilterSelect from '../../features/observability/filter-select'
 import Pager from '../../features/observability/pager'
 import CursorPager from '../../features/observability/cursor-pager'
@@ -21,6 +22,7 @@ import ListCard from '../../features/shared/list-card'
 import MasterDetail from '../../features/shared/master-detail'
 import DecisionDetail from './decision-detail'
 import WindowSelect, { WINDOW_MS, type WindowKey } from '../../features/observability/window-select'
+import ServerFilterSelect from '../../features/shared/server-filter-select'
 
 const PAGE_SIZE = 15
 // 结果过滤候选（「全部」由 FilterSelect 自动前置）
@@ -28,13 +30,27 @@ const RESULTS = ['success', 'failed'] as const
 
 export default function DecisionsPanel() {
   const { t } = useTranslation()
-  // FR-178：调度决策跟随顶栏 env（namespaceId 维度）
-  const envScope = useEnvNamespaceScope()
+  const [searchParams] = useSearchParams()
+  // FR-213：调度决策直接携带页眉观测范围，由服务端解析并分页，避免多 namespace 客户端合并失真。
+  const scopeQuery = useObservationScopeQuery()
   // 观测范围仍在解析（env 选项未就绪）时显示骨架，不把「范围待解析」误报成空态。
   const envPending = useEnvScopePending()
   const [windowKey, setWindowKey] = useState<WindowKey>('1h')
   const [keyword, setKeyword] = useState('')
-  const [result, setResult] = useState('all')
+  const urlResult = searchParams.get('result')
+  const initialResult = urlResult === 'success' || urlResult === 'failed' ? urlResult : 'all'
+  const [result, setResult] = useState(initialResult)
+  useEffect(() => {
+    setResult(initialResult)
+  }, [initialResult])
+  // 失败原因下钻（调度概览失败原因 Top）：URL ?reason= 预置并随导航更新，
+  // 服务端分页前过滤——只过滤当前页会让后续页的匹配记录永远不可见。
+  const urlReason = searchParams.get('reason') ?? ''
+  const [reason, setReason] = useState(urlReason)
+  useEffect(() => {
+    setReason(urlReason)
+    setPage(1)
+  }, [urlReason])
   const [page, setPage] = useState(1)
   // 冷查询（含归档）开关：开启后跨热 / 冷并表、分页改 keyset 游标（FR-152）
   const [cold, setCold] = useState(false)
@@ -55,9 +71,10 @@ export default function DecisionsPanel() {
       windowKey,
       keyword,
       result,
+      reason,
       cold,
       cold ? cursor.cursor : String(page),
-      envScope,
+      scopeQuery,
     ],
     queryFn: () => {
       // 时间范围必填：按预设时间窗自「现在」往前推（毫秒时间戳，对齐后端 from/to 必填约束）
@@ -65,36 +82,29 @@ export default function DecisionsPanel() {
       const from = to - WINDOW_MS[windowKey]
       const serverId = keyword.trim() === '' ? undefined : keyword.trim()
       const resultFilter = result === 'all' ? undefined : result
-      if (cold && envScope !== null && envScope.length !== 1) {
-        return { items: [], total: 0, nextCursor: null }
+      if (cold) {
+        return fetchSchedDecisions({
+          from,
+          to,
+          ...scopeQuery,
+          serverId,
+          result: resultFilter,
+          reason: reason === '' ? undefined : reason,
+          includeArchived: true,
+          cursor: cursor.cursor,
+          pageSize: PAGE_SIZE,
+        })
       }
-      return fetchPagedItemsByEnvScope(
-        envScope,
-        (namespaceId, pageRequest) => {
-          if (cold) {
-            return fetchSchedDecisions({
-              from,
-              to,
-              namespaceId,
-              serverId,
-              result: resultFilter,
-              includeArchived: true,
-              cursor: cursor.cursor,
-              pageSize: PAGE_SIZE,
-            })
-          }
-          return fetchSchedDecisions({
-            from,
-            to,
-            namespaceId,
-            serverId,
-            result: resultFilter,
-            page: pageRequest?.page ?? page,
-            pageSize: pageRequest?.pageSize ?? PAGE_SIZE,
-          })
-        },
-        { page, pageSize: PAGE_SIZE, compare: (left, right) => right.tsMs - left.tsMs },
-      )
+      return fetchSchedDecisions({
+        from,
+        to,
+        ...scopeQuery,
+        serverId,
+        result: resultFilter,
+        reason: reason === '' ? undefined : reason,
+        page,
+        pageSize: PAGE_SIZE,
+      })
     },
     placeholderData: keepPreviousData,
     // 观测范围未就绪时不发请求，交回 react-query 原生 pending 态（骨架由此承接）
@@ -174,14 +184,14 @@ export default function DecisionsPanel() {
             resetPaging()
           }}
         />
-        <Input
-          aria-label={t('observability.serviceAnalysis.decisions.filterServer')}
-          placeholder={t('observability.serviceAnalysis.decisions.filterServer')}
+        {/* 服务器筛选走下拉 + 关键字：手输完整 serverId 容易拼错 */}
+        <ServerFilterSelect
           value={keyword}
-          onChange={(e) => {
-            setKeyword(e.target.value)
+          onChange={(value) => {
+            setKeyword(value)
             resetPaging()
           }}
+          label={t('observability.serviceAnalysis.decisions.filterServer')}
           className="w-56"
         />
         <FilterSelect
@@ -193,6 +203,11 @@ export default function DecisionsPanel() {
           }))}
           onChange={(value) => {
             setResult(value)
+            // reason 只对失败决策有意义：用户切到「成功 / 全部」是显式改变查询意图，
+            // 若保留深链带入的失败原因，两个互斥条件叠加只会得到永远为空的列表。
+            if (value !== 'failed') {
+              setReason('')
+            }
             resetPaging()
           }}
         />

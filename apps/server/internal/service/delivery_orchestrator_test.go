@@ -1882,7 +1882,7 @@ func TestDeliveredVersionFallsBackAfterRollback(t *testing.T) {
 	repo := repository.NewChangeOrderRepository(h.env.db)
 	order := h.completedPushOnlyOrder(t)
 
-	versions, err := repo.FindCurrentDeliveredVersions([]string{"t-1", "t-2"})
+	versions, err := repo.FindCurrentDeliveredVersions([]string{"t-1", "t-2"}, 0)
 	if err != nil || len(versions) != 2 {
 		t.Fatalf("交付后两台都应查到当前交付版本: %v / %+v", err, versions)
 	}
@@ -1899,9 +1899,35 @@ func TestDeliveredVersionFallsBackAfterRollback(t *testing.T) {
 	h.completeAllRollbacks(t, order.ID, model.CommandStatusDone)
 	h.tick()
 
-	versions, err = repo.FindCurrentDeliveredVersions([]string{"t-1", "t-2"})
+	versions, err = repo.FindCurrentDeliveredVersions([]string{"t-1", "t-2"}, 0)
 	if err != nil || len(versions) != 1 || versions[0].ServerID != "t-2" {
 		t.Fatalf("被回滚的台应回退显示（无更早交付即无记录），未回滚台不受影响: %v / %+v", err, versions)
+	}
+}
+
+// TestDeliveredVersionsIsolatedAcrossNamespaces 跨 namespace 同 serverId 不得串版本（FR 审查）：
+// ns2 的 same-id 没有交付记录时，限定 ns2 查询不得返回 ns1 同名服的版本。
+func TestDeliveredVersionsIsolatedAcrossNamespaces(t *testing.T) {
+	h := newOrchestratorHarness(t)
+	repo := repository.NewChangeOrderRepository(h.env.db)
+	order := h.completedPushOnlyOrder(t)
+
+	// 不带 namespace（全量口径，0）应仍可查到本单版本。
+	versions, err := repo.FindCurrentDeliveredVersions([]string{"t-1"}, 0)
+	if err != nil || len(versions) != 1 {
+		t.Fatalf("全量口径应查到交付版本: %v / %+v", err, versions)
+	}
+
+	// 限定到本单所在 namespace 应查到。
+	versions, err = repo.FindCurrentDeliveredVersions([]string{"t-1"}, order.NamespaceID)
+	if err != nil || len(versions) != 1 {
+		t.Fatalf("限定本 namespace 应查到: %v / %+v", err, versions)
+	}
+
+	// 限定到其他 namespace（同名服无交付）不得串命中本单。
+	versions, err = repo.FindCurrentDeliveredVersions([]string{"t-1"}, order.NamespaceID+1000)
+	if err != nil || len(versions) != 0 {
+		t.Fatalf("跨 namespace 同 serverId 不得串版本: %v / %+v", err, versions)
 	}
 }
 

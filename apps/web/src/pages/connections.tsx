@@ -2,7 +2,7 @@
 // 查询防护：精确 connId 直查；热查询可仅时间窗（全局近期）；冷查询仍须 serverId / 玩家 UUID。
 // 进页默认 committed 近 24h 全局查询。游标分页（热 / 冷原生 CursorPage）；「包含归档」冷查询（FR-152）。
 // 行点击右侧非模态详情面板（行数据自足，无需二次请求）。
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
@@ -25,7 +25,9 @@ import FilterSelect from '../features/observability/filter-select'
 import QueryField from '../features/observability/query-field'
 import CursorPager from '../features/observability/cursor-pager'
 import { useCursorStack } from '../features/observability/use-cursor-stack'
+import { useEnvNamespaceScope, useEnvScopePending, useObservationScopeQuery } from '../features/env/use-env-scope'
 import WindowSelect, { WINDOW_MS, type WindowKey } from '../features/observability/window-select'
+import ServerFilterSelect from '../features/shared/server-filter-select'
 import ListCard from '../features/shared/list-card'
 import MasterDetail from '../features/shared/master-detail'
 import PageTitle from '../shell/page-title'
@@ -40,17 +42,52 @@ const DEFAULT_WINDOW: WindowKey = '24h'
 interface Committed {
   connId?: string
   serverId?: string
+  serverNamespaceId?: number
   playerUuid?: string
   status?: string
   closeKind?: string
   windowKey: WindowKey
   cold: boolean
+  /**
+   * 精确时间点（毫秒）。来自 `/dashboard` KPI 趋势浮层的「点某个时间点下钻」。
+   *
+   * 有值时时间范围以该时刻为中心开窗（前后各半个 windowKey），而不是「从现在往前推」——
+   * 用户点的是历史某一刻，用相对窗口会落到完全不相干的区间。
+   */
+  atMs?: number
+  /** 精确窗口（桶级下钻）：有值时优先于 windowKey/atMs 的推算窗口。 */
+  rangeMs?: { fromMs: number; toMs: number }
 }
 
 // URL ?window= 解析：仅接受 WindowSelect 的合法 key，非法 / 缺省回落默认窗（不因脏参数改变默认口径）。
 // 默认窗取 24h：本页按「窗口内新开会话」过滤，真实流量稀疏时 1h 窗几乎恒空（真机报「页面没数据」的根因）。
 function windowFromUrl(raw: string | null): WindowKey {
   return raw !== null && raw in WINDOW_MS ? (raw as WindowKey) : DEFAULT_WINDOW
+}
+
+/**
+ * URL ?at= 解析：接受毫秒时间戳或 RFC3339，非法值一律忽略（回落相对窗口）。
+ * 违规输入不报错也不改变窗口：深链参数是辅助手段，不该因为参数脏就让页面不可用。
+ */
+/** URL ?from=&to= 精确窗口（毫秒或 RFC3339）：玩家流桶级下钻按桶自身边界查询，不再以桶首为中心外推一小时。 */
+function rangeMsFromUrl(rawFrom: string | null, rawTo: string | null): { fromMs: number; toMs: number } | undefined {
+  const parse = (raw: string | null): number | undefined => {
+    if (raw === null || raw.trim() === '') return undefined
+    const asNumber = Number(raw)
+    const ms = Number.isFinite(asNumber) ? asNumber : Date.parse(raw)
+    return Number.isFinite(ms) && ms > 0 ? ms : undefined
+  }
+  const fromMs = parse(rawFrom)
+  const toMs = parse(rawTo)
+  if (fromMs === undefined || toMs === undefined || fromMs >= toMs) return undefined
+  return { fromMs, toMs }
+}
+
+function atMsFromUrl(raw: string | null): number | undefined {
+  if (raw === null || raw.trim() === '') return undefined
+  const asNumber = Number(raw)
+  const ms = Number.isFinite(asNumber) ? asNumber : Date.parse(raw)
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined
 }
 
 export default function ConnectionsPage() {
@@ -60,21 +97,53 @@ export default function ConnectionsPage() {
   const [searchParams] = useSearchParams()
   const initialServerId = searchParams.get('serverId') ?? ''
   const initialWindowKey = windowFromUrl(searchParams.get('window'))
+  // 精确时间点（KPI 趋势浮层点某一点下钻）：有值时以该时刻为中心开窗
+  const initialAtMs = atMsFromUrl(searchParams.get('at'))
+  const initialRangeMs = rangeMsFromUrl(searchParams.get('from'), searchParams.get('to'))
   const [connId, setConnId] = useState('')
   const [serverId, setServerId] = useState(initialServerId)
+  // 点选下拉候选时带回的 namespaceId：跨 namespace 同名服只有复合身份才不会混查（FR 审查）。
+  const [serverNamespaceId, setServerNamespaceId] = useState<number | null>(null)
   const [playerUuid, setPlayerUuid] = useState('')
   const [status, setStatus] = useState('all')
   const [closeKind, setCloseKind] = useState('all')
   const [windowKey, setWindowKey] = useState<WindowKey>(initialWindowKey)
+  // 用户显式操作过时间窗选择器后，下钻精确时段接管即解除——
+  // 否则选择器在深链态显示「近 24 小时」却查历史桶，重选同一档还逃不出来（审查回归）。
+  const [windowTouched, setWindowTouched] = useState(false)
   const [cold, setCold] = useState(false)
   // 进页默认近 24h 全局热查询（无需 selector）；带 URL selector 时直接按该服收窄
   const [committed, setCommitted] = useState<Committed>(() => ({
     serverId: initialServerId.trim() === '' ? undefined : initialServerId,
     windowKey: initialWindowKey,
     cold: false,
+    ...(initialAtMs === undefined ? {} : { atMs: initialAtMs }),
+    ...(initialRangeMs === undefined ? {} : { rangeMs: initialRangeMs }),
   }))
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const cursor = useCursorStack()
+  // 观测范围（FR-213）：与首页玩家流同口径——图表按范围统计，下钻明细也必须按同一范围过滤，
+  // 否则选生产环境后明细仍混入测试环境的连接。范围变化时重置游标（分页上下文失效）。
+  const scopeQuery = useObservationScopeQuery()
+  const envPending = useEnvScopePending()
+  const envScope = useEnvNamespaceScope()
+  // envScope 是派生数组、引用逐渲染变化；用 ref 读最新值，effect 只随真正的范围切换触发。
+  const envScopeRef = useRef(envScope)
+  envScopeRef.current = envScope
+  const scopeKey = JSON.stringify(scopeQuery)
+  useEffect(() => {
+    // cursor.reset 是 useCallback 稳定引用，只需随 scopeKey 变化重置。
+    cursor.reset()
+    // 范围收窄且所选服的 namespace 已出新范围时，复合身份才失效；
+    // 扩大范围或所选服仍在新范围内时保留——否则又会退回裸 serverId 混进同名服（审查回归）。
+    setServerNamespaceId((current) => {
+      const scope = envScopeRef.current
+      if (current === null || scope === null) {
+        return current
+      }
+      return scope.includes(current) ? current : null
+    })
+  }, [scopeKey, cursor.reset])
 
   // 查询防护：精确 connId 始终可查；热查询有时间窗即可；冷查询仍须 serverId / playerUuid
   const exactMode = connId.trim() !== ''
@@ -87,16 +156,20 @@ export default function ConnectionsPage() {
     setCommitted({
       connId: connId.trim() || undefined,
       serverId: serverId.trim() || undefined,
+      serverNamespaceId: serverNamespaceId ?? undefined,
       playerUuid: playerUuid.trim() || undefined,
       status: status === 'all' ? undefined : status,
       closeKind: closeKind === 'all' ? undefined : closeKind,
       windowKey,
       cold,
+      // 桶级下钻的精确时段在补充筛选后继续保留（它就是下钻上下文）；
+      // 用户显式改时间窗后才回落到窗口语义——否则窗口选择器在深链态下变成摆设。
+      ...(committed.rangeMs !== undefined && !windowTouched ? { rangeMs: committed.rangeMs } : {}),
     })
   }
 
   const query = useQuery({
-    queryKey: ['connections', 'list', committed, cursor.cursor],
+    queryKey: ['connections', 'list', committed, cursor.cursor, scopeQuery],
     queryFn: () => {
       const c = committed
       const q: ConnectionsQuery = {
@@ -105,19 +178,34 @@ export default function ConnectionsPage() {
         playerUuid: c.playerUuid,
         status: c.status,
         closeKind: c.closeKind,
+        ...scopeQuery,
+        ...(c.serverNamespaceId === undefined ? {} : { namespaceId: c.serverNamespaceId }),
         cursor: cursor.cursor === '' ? undefined : cursor.cursor,
         limit: PAGE_SIZE,
         includeArchived: c.cold ? true : undefined,
       }
       // 精确 connId 直查免时间范围；条件查询按预设窗口自「现在」往前推
       if (c.connId === undefined) {
-        const to = Date.now()
-        q.from = new Date(to - WINDOW_MS[c.windowKey]).toISOString()
-        q.to = new Date(to).toISOString()
+        const span = WINDOW_MS[c.windowKey]
+        if (c.rangeMs !== undefined) {
+          // 桶级下钻：严格按桶边界查询「该时段新建」的会话，不外推。
+          q.from = new Date(c.rangeMs.fromMs).toISOString()
+          q.to = new Date(c.rangeMs.toMs).toISOString()
+        } else if (c.atMs !== undefined) {
+          // 深链指定了历史时刻：以它为中心开窗，前后各半个窗口。
+          // 不从「现在」往前推——用户点的是那一刻，用相对窗口会落到不相干区间。
+          q.from = new Date(c.atMs - span / 2).toISOString()
+          q.to = new Date(c.atMs + span / 2).toISOString()
+        } else {
+          const to = Date.now()
+          q.from = new Date(to - span).toISOString()
+          q.to = new Date(to).toISOString()
+        }
       }
       return fetchConnections(q)
     },
     placeholderData: keepPreviousData,
+    enabled: !envPending,
   })
 
   const rows = query.data?.items ?? []
@@ -208,14 +296,16 @@ export default function ConnectionsPage() {
           />
         </QueryField>
         <QueryField label={t('observability.connections.filterServer')}>
-          <Input
-            aria-label={t('observability.connections.filterServer')}
-            placeholder={t('observability.connections.filterServer')}
+          {/* 下拉 + 关键字搜索取代手输：用户不必记住完整 serverId，
+              输错一个字符也不会变成「静默空结果」。 */}
+          <ServerFilterSelect
             value={serverId}
-            onChange={(e) => {
-              setServerId(e.target.value)
+            onChange={setServerId}
+            onPickComposite={(sel) => {
+              setServerNamespaceId(sel.namespaceId)
             }}
-            className="w-44"
+            label={t('observability.connections.filterServer')}
+            className="w-52"
             disabled={exactMode}
           />
         </QueryField>
@@ -248,7 +338,14 @@ export default function ConnectionsPage() {
           />
         </QueryField>
         <QueryField label={t('observability.connections.filterWindow')}>
-          <WindowSelect value={windowKey} keys={['1h', '6h', '24h', '7d']} onChange={setWindowKey} />
+          <WindowSelect
+            value={committed.rangeMs !== undefined && !windowTouched ? 'pinned' : windowKey}
+            keys={['1h', '6h', '24h', '7d']}
+            onChange={(key) => {
+              setWindowKey(key)
+              setWindowTouched(true)
+            }}
+          />
         </QueryField>
         <label
           className="flex h-9 cursor-pointer items-center gap-2 text-sm text-ink-2"

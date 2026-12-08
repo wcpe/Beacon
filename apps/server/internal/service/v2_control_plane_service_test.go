@@ -1948,3 +1948,43 @@ func TestFR279AgentIdentityReadViewsCarryTokenFingerprint(t *testing.T) {
 		}
 	}
 }
+
+func TestListServersFiltersServerIDsBeforePagination(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns, _, err := svc.CreateV2Namespace(CreateV2NamespaceParams{Name: "prod", Operator: "admin"})
+	if err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	for _, serverID := range []string{"s-1", "s-2", "s-3"} {
+		row := model.Server{NamespaceID: ns.ID, ServerID: serverID, Kind: model.ServerKindBackend}
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatalf("创建服务器失败: %v", err)
+		}
+	}
+
+	items, total, err := svc.ListServers(ListServersParams{
+		NamespaceID: ns.ID,
+		ServerIDs:   []string{"s-3"},
+		Page:        1,
+		PageSize:    1,
+	})
+	if err != nil {
+		t.Fatalf("查询服务器失败: %v", err)
+	}
+	if total != 1 || len(items) != 1 || items[0].ServerID != "s-3" {
+		t.Fatalf("serverIds 应在分页前过滤并命中 s-3，实际 total=%d items=%+v", total, items)
+	}
+
+	items, total, err = svc.ListServers(ListServersParams{
+		NamespaceID: ns.ID,
+		ServerIDs:   []string{"missing"},
+		Page:        1,
+		PageSize:    10,
+	})
+	if err != nil {
+		t.Fatalf("查询不存在服务器失败: %v", err)
+	}
+	if total != 0 || len(items) != 0 {
+		t.Fatalf("未命中 serverIds 应为空集，实际 total=%d items=%+v", total, items)
+	}
+}

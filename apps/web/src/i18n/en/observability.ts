@@ -69,6 +69,7 @@ export const observability = {
     window24h: 'Last 24 hours',
     window7d: 'Last 7 days',
     window30d: 'Last 30 days',
+    windowPinned: 'Exact range (drill-down)',
     // Scheduling decisions drill-down
     decisions: {
       title: 'Scheduling decisions',
@@ -746,6 +747,7 @@ export const observability = {
       'health-transition': 'Health transition',
       'publish-fail': 'Publish failed',
       'backend-unreachable': 'Backend unreachable',
+      'identity-conflict': 'Identity conflict',
     },
     status: {
       open: 'Open',

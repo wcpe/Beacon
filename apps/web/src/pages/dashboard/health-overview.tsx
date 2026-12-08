@@ -11,13 +11,16 @@ import { CardGridSkeleton } from '@beacon/ui'
 
 import { fetchMetricsSummary } from '../../api/metrics'
 import PageSkeleton from '../../features/shared/page-skeleton'
-import KpiStrip from './kpi-strip'
+import PageAsyncSection from '../../features/shared/page-async-section'
+import { useObservationScopeQuery } from '../../features/env/use-env-scope'
+import KpiStrip, { PendingApprovalsCard } from './kpi-strip'
 
 export default function HealthOverview() {
   const { t } = useTranslation()
+  const scopeQuery = useObservationScopeQuery()
   const query = useQuery({
-    queryKey: ['dashboard', 'metrics-summary'],
-    queryFn: fetchMetricsSummary,
+    queryKey: ['dashboard', 'metrics-summary', scopeQuery],
+    queryFn: () => fetchMetricsSummary(scopeQuery),
   })
   const data = query.data
 
@@ -36,12 +39,28 @@ export default function HealthOverview() {
   // 无任何服务器视为空态（接入引导）。data 在加载完成后才读取，此处置空防御。
   const isEmpty = (data?.byKind.proxy.total ?? 0) === 0 && (data?.byKind.backend.total ?? 0) === 0
 
+  if (query.isError) {
+    return (
+      <section className="grid gap-2">
+        <PageAsyncSection isLoading={false} isError error={query.error}>
+          <span />
+        </PageAsyncSection>
+      </section>
+    )
+  }
+
   return (
     <section className="grid gap-2">
       {isEmpty ? (
-        <p className="rounded-xl border border-border bg-card p-4 text-sm text-ink-3 shadow-card">
-          {t('dashboard.health.empty')}
-        </p>
+        <>
+          {/* 空环境只隐藏服务器健康指标；全局待审批不继承页眉观测筛选，必须独立可见。 */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+            <PendingApprovalsCard />
+          </div>
+          <p className="rounded-xl border border-border bg-card p-4 text-sm text-ink-3 shadow-card">
+            {t('dashboard.health.empty')}
+          </p>
+        </>
       ) : (
         <KpiStrip />
       )}

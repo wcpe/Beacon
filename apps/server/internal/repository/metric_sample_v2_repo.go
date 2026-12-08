@@ -92,23 +92,23 @@ func insertBatchIgnore(tx *gorm.DB, tableName string, rows []model.MetricSampleV
 
 // QueryRange 查一组 server 在 [fromMs, toMs] 的 5s 聚合行（跨日并表、bucket_start_ms 升序）。
 // serverIDs 必填（1000+ 子服禁全量扫，§5.2）；查询侧严禁隐式建表——逐日 HasTable 判存在，缺表跳过。
-func (r *MetricSampleV2Repository) QueryRange(serverIDs []string, fromMs, toMs int64) ([]model.MetricSampleV2, error) {
-	return r.queryRangeOn(r.db, serverIDs, fromMs, toMs)
+func (r *MetricSampleV2Repository) QueryRange(serverIDs []string, fromMs, toMs int64, namespaceIDs []uint) ([]model.MetricSampleV2, error) {
+	return r.queryRangeOn(r.db, serverIDs, fromMs, toMs, namespaceIDs)
 }
 
 // QueryRangeCold 冷查询并表（FR-152，spec §4.4）：对热 + 归档连接执行同构区间查询，
 // 应用层按 (server_id, bucket_start_ms) 去重保热侧并表（无分页，整段交上层按 step 聚合）。归并后仍按 bucket 升序。
-func (r *MetricSampleV2Repository) QueryRangeCold(serverIDs []string, fromMs, toMs int64) ([]model.MetricSampleV2, error) {
+func (r *MetricSampleV2Repository) QueryRangeCold(serverIDs []string, fromMs, toMs int64, namespaceIDs []uint) ([]model.MetricSampleV2, error) {
 	if len(serverIDs) == 0 {
 		return []model.MetricSampleV2{}, nil
 	}
-	hot, err := r.queryRangeOn(r.db, serverIDs, fromMs, toMs)
+	hot, err := r.queryRangeOn(r.db, serverIDs, fromMs, toMs, namespaceIDs)
 	if err != nil {
 		return nil, err
 	}
 	arcDB, cancelArc := withColdArchiveBudget(r.archiveDB)
 	defer cancelArc()
-	arc, err := r.queryRangeOn(arcDB, serverIDs, fromMs, toMs)
+	arc, err := r.queryRangeOn(arcDB, serverIDs, fromMs, toMs, namespaceIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +118,7 @@ func (r *MetricSampleV2Repository) QueryRangeCold(serverIDs []string, fromMs, to
 }
 
 // queryRangeOn 在指定连接上按 [fromMs, toMs] 跨日并表查聚合行（bucket 升序、缺表跳过、禁隐式建表）。
-func (r *MetricSampleV2Repository) queryRangeOn(db *gorm.DB, serverIDs []string, fromMs, toMs int64) ([]model.MetricSampleV2, error) {
+func (r *MetricSampleV2Repository) queryRangeOn(db *gorm.DB, serverIDs []string, fromMs, toMs int64, namespaceIDs []uint) ([]model.MetricSampleV2, error) {
 	if len(serverIDs) == 0 {
 		return []model.MetricSampleV2{}, nil
 	}
@@ -128,10 +128,15 @@ func (r *MetricSampleV2Repository) queryRangeOn(db *gorm.DB, serverIDs []string,
 		if !db.Migrator().HasTable(name) {
 			continue
 		}
+		// serverId 只在 namespace 内唯一：范围查询必须带 namespace 过滤，
+		// 否则跨 namespace 同名服（在册或归档）的样本互相混读。
+		q := db.Table(name).
+			Where("server_id IN ? AND bucket_start_ms >= ? AND bucket_start_ms <= ?", serverIDs, fromMs, toMs)
+		if len(namespaceIDs) > 0 {
+			q = q.Where("namespace_id IN ?", namespaceIDs)
+		}
 		var rows []model.MetricSampleV2
-		if err := db.Table(name).
-			Where("server_id IN ? AND bucket_start_ms >= ? AND bucket_start_ms <= ?", serverIDs, fromMs, toMs).
-			Order("bucket_start_ms ASC").Find(&rows).Error; err != nil {
+		if err := q.Order("bucket_start_ms ASC").Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		out = append(out, rows...)
@@ -139,9 +144,9 @@ func (r *MetricSampleV2Repository) queryRangeOn(db *gorm.DB, serverIDs []string,
 	return out, nil
 }
 
-// metricSampleDedupKey 冷查询去重键：唯一键 (server_id, bucket_start_ms)。
+// metricSampleDedupKey 冷查询去重键：(namespace_id, server_id, bucket_start_ms)——范围内多 namespace 同名服样本并表不得互吞。
 func metricSampleDedupKey(s model.MetricSampleV2) string {
-	return s.ServerID + "\x00" + strconv.FormatInt(s.BucketStartMs, 10)
+	return strconv.FormatUint(uint64(s.NamespaceID), 10) + "\x00" + s.ServerID + "\x00" + strconv.FormatInt(s.BucketStartMs, 10)
 }
 
 // groupRowsByDay 按 bucket_start_ms 对应的 UTC 日（零点）分组，支撑跨日批拆分。
