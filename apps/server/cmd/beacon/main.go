@@ -479,9 +479,15 @@ func run() error {
 	overrideSetService.SetApprovalService(approvalService)
 	apiKeyService.SetApprovalService(approvalService)
 	service.RegisterV2ControlPlaneApprovalAdapters(approvalRegistry, v2ControlPlaneService)
-	service.RegisterConfigApprovalAdapters(approvalRegistry, configService)
-	service.RegisterSensitiveConfigApprovalAdapter(approvalRegistry, configService, sensitiveAccessGrants)
-	service.RegisterFileOverrideApprovalAdapters(approvalRegistry, fileService, overrideSetService)
+	// 配置下发能力的审批执行适配器（FR-284）：总开关关闭时**不注册**——
+	// 关闭前已提交的配置发布 / 回滚 / 文件 / 覆盖集审批在执行期因适配器缺失而失败关闭，
+	// 不会在「能力已关闭」的部署上继续写入。请求创建方向（SetApprovalService）不受影响：
+	// 创建端点随路由一并消失，存量单据只读可查。
+	if cfg.Features.ConfigDelivery.Enabled {
+		service.RegisterConfigApprovalAdapters(approvalRegistry, configService)
+		service.RegisterSensitiveConfigApprovalAdapter(approvalRegistry, configService, sensitiveAccessGrants)
+		service.RegisterFileOverrideApprovalAdapters(approvalRegistry, fileService, overrideSetService)
+	}
 	service.RegisterAPIKeyApprovalAdapters(approvalRegistry, apiKeyService)
 	// MCP OAuth 客户端的高危生命周期同样只能由审批 worker 应用；协议端点在受信反代配置完成前保持未挂载。
 	mcpOAuthService := service.NewMCPOAuthService(db, repository.NewMCPOAuthRepository(db), auditRepo)
@@ -562,7 +568,9 @@ func run() error {
 	assetPreviewService := service.NewAssetPreviewService(db, commandRepo, repository.NewFileAssetRepository(db),
 		repository.NewSettingRepository(db), auditRepo, assetHub, notifier, instanceService)
 	assetPreviewService.SetSensitiveAccessApproval(approvalService, sensitiveAccessGrants)
-	service.RegisterAssetPreviewApprovalAdapter(approvalRegistry, assetPreviewService, sensitiveAccessGrants)
+	if cfg.Features.ConfigDelivery.Enabled {
+		service.RegisterAssetPreviewApprovalAdapter(approvalRegistry, assetPreviewService, sensitiveAccessGrants)
+	}
 	mcpToolRegistry.SetSensitiveReadServices(assetPreviewService, nil)
 	assetHandler := handler.NewAssetHandler(assetPreviewService)
 
@@ -720,7 +728,9 @@ func run() error {
 	// （或给 tick 重新加锁），守卫在开启时就能指认调用点，而不是等它再次复现成生产事故。
 	// 生产形态的常规防护在 store 层（连接等待预算，把「无限挂起」变成「快速失败」）。
 	deliveryOrchestrator.AttachLockDBGuard()
-	service.RegisterDeliveryApprovalAdapter(approvalRegistry, deliveryOrderService, deliveryOrchestrator)
+	if cfg.Features.ConfigDelivery.Enabled {
+		service.RegisterDeliveryApprovalAdapter(approvalRegistry, deliveryOrderService, deliveryOrchestrator)
+	}
 	deliveryOrchestrator.SetApprovalService(approvalService)
 	mcpToolRegistry.SetDeliveryOrchestrator(deliveryOrchestrator)
 	mcpToolRegistry.SetDeliveryOrderService(deliveryOrderService)
@@ -1006,7 +1016,12 @@ func run() error {
 	// P9 M2：交付中转 blob 清理器（FR-165，spec §4.5.4）：周期清终态超保留期 blob 与上传残留。
 	go deliveryBlobCleaner.Run(ctx)
 	// P9 M3：交付灰度编排推进器（FR-166，spec §4.1）：启动先按库内状态恢复 rolling / paused 单，再 ticker + 回执唤醒双驱动推进。
-	go deliveryOrchestrator.Run(ctx)
+	// FR-284：总开关关闭时编排器不启动——在途变更单原地冻结（不写库、不推进、不向 agent 下发），
+	// 重新开启并重启后由启动恢复逻辑按库内状态续跑。否则「关闭」会在执行面漏出一个
+	// 仍能推动子服关机 / 回写的写路径，与路由 / MCP / 前端三面的关闭语义矛盾。
+	if cfg.Features.ConfigDelivery.Enabled {
+		go deliveryOrchestrator.Run(ctx)
+	}
 
 	// 容量 2 而非 1：有两个监听器（业务主服务 + 抓取端点）各自可能上报错误。
 	// 容量 1 时若两者同时失败，第二个发送方会阻塞在 channel 上——进程仍会因读到首个错误而
