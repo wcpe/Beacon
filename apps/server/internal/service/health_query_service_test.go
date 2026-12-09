@@ -7,6 +7,7 @@ import (
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
+	"github.com/wcpe/Beacon/apps/server/internal/repository"
 	"github.com/wcpe/Beacon/apps/server/internal/runtime/healthview"
 	"github.com/wcpe/Beacon/apps/server/internal/runtime/metricwindow"
 )
@@ -25,13 +26,13 @@ type fakeSnapshotQuerier struct {
 	}
 }
 
-func (f *fakeSnapshotQuerier) QueryRange(serverID string, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
+func (f *fakeSnapshotQuerier) QueryRange(serverID string, _ uint, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
 	f.got.serverID, f.got.fromMs, f.got.toMs = serverID, fromMs, toMs
 	f.gotNamespaceIDs = namespaceIDs
 	return f.rows, nil
 }
 
-func (f *fakeSnapshotQuerier) QueryRangeCold(serverID string, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
+func (f *fakeSnapshotQuerier) QueryRangeCold(serverID string, _ uint, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
 	f.coldCalled = true
 	f.gotNamespaceIDs = namespaceIDs
 	f.got.serverID, f.got.fromMs, f.got.toMs = serverID, fromMs, toMs
@@ -48,12 +49,12 @@ type fakeSeriesQuerier struct {
 	gotNamespaceIDs []uint
 }
 
-func (f *fakeSeriesQuerier) QueryRange(_ []string, _, _ int64, namespaceIDs []uint) ([]model.MetricSampleV2, error) {
+func (f *fakeSeriesQuerier) QueryRange(_ []repository.ServerKey, _, _ int64, namespaceIDs []uint) ([]model.MetricSampleV2, error) {
 	f.gotNamespaceIDs = namespaceIDs
 	return f.rows, nil
 }
 
-func (f *fakeSeriesQuerier) QueryRangeCold(_ []string, _, _ int64, namespaceIDs []uint) ([]model.MetricSampleV2, error) {
+func (f *fakeSeriesQuerier) QueryRangeCold(_ []repository.ServerKey, _, _ int64, namespaceIDs []uint) ([]model.MetricSampleV2, error) {
 	f.gotNamespaceIDs = namespaceIDs
 	f.coldCalled = true
 	return f.coldRows, nil
@@ -424,5 +425,57 @@ func TestScopedQueriesPassNamespaceFilter(t *testing.T) {
 	}
 	if series.gotNamespaceIDs != nil {
 		t.Fatalf("All 范围不应带 namespace 过滤，实际 %v", series.gotNamespaceIDs)
+	}
+}
+
+// TestMetricsSeriesPinnedGroupsExactly 端到端（服务层）：pinned 键按 (ns, serverId) 精确分组，
+// 响应回显请求原始字面量；同名他 namespace 行不混入（FR-287 回归钉）。
+func TestMetricsSeriesPinnedGroupsExactly(t *testing.T) {
+	store := healthview.NewStore()
+	window := metricwindow.New(metricwindow.DefaultCapacity)
+	series := &fakeSeriesQuerier{rows: []model.MetricSampleV2{
+		{NamespaceID: 1, ServerID: "lobby-1", BucketStartMs: 1000, CPUPctAvg: 30},
+		{NamespaceID: 2, ServerID: "lobby-1", BucketStartMs: 1000, CPUPctAvg: 99},
+	}}
+	svc := NewHealthQueryService(store, window, &fakeSnapshotQuerier{}, series)
+	out, err := svc.MetricsSeries(MetricsSeriesParams{
+		ServerIDs: []string{"1:lobby-1", "lobby-1"}, FromMs: 0, ToMs: 60_000, StepSec: 60,
+	})
+	if err != nil {
+		t.Fatalf("查询失败: %v", err)
+	}
+	if len(out.Series) != 2 {
+		t.Fatalf("应 2 条 series，实际 %d", len(out.Series))
+	}
+	if out.Series[0].ServerID != "1:lobby-1" {
+		t.Fatalf("pinned 键应回显原始字面量，实际 %q", out.Series[0].ServerID)
+	}
+	// pinned 条目的桶聚合只能吃到 ns1 的 30；裸条目合流两行均值 (30+99)/2。
+	pinnedAvg := out.Series[0].Points[0].CPUPctAvg
+	bareAvg := out.Series[1].Points[0].CPUPctAvg
+	if pinnedAvg != 30 {
+		t.Fatalf("pinned 应只含 ns1 数据(30)，实际 %v", pinnedAvg)
+	}
+	if bareAvg != 64.5 {
+		t.Fatalf("裸键应合流两个 namespace(64.5)，实际 %v", bareAvg)
+	}
+}
+
+// TestSeriesPinnedOutsideScopeRejected pinned namespace 在观测范围外即 404，
+// 即使同名他服在册（裸语义校验通过）也不外放。
+func TestSeriesPinnedOutsideScopeRejected(t *testing.T) {
+	store := healthview.NewStore()
+	store.ReplaceAll([]healthview.View{{ServerID: "lobby-1", NamespaceID: 1, Kind: "backend"}})
+	window := metricwindow.New(metricwindow.DefaultCapacity)
+	svc := NewHealthQueryService(store, window, &fakeSnapshotQuerier{}, &fakeSeriesQuerier{})
+	// 范围只含 ns1，但 pinned 指向 ns2：拒绝。
+	_, err := svc.MetricsSeriesInScope(MetricsSeriesParams{ServerIDs: []string{"2:lobby-1"}}, ObservationScope{NamespaceIDs: []uint{1}})
+	if !errors.Is(err, apperr.ErrInstanceNotFound) {
+		t.Fatalf("pinned 范围外应 404，实际 %v", err)
+	}
+	// pinned ns1 在范围内（且在册同名服命中）：放行。
+	_, err = svc.MetricsSeriesInScope(MetricsSeriesParams{ServerIDs: []string{"1:lobby-1"}}, ObservationScope{NamespaceIDs: []uint{1}})
+	if err != nil {
+		t.Fatalf("pinned 范围内应放行，实际 %v", err)
 	}
 }

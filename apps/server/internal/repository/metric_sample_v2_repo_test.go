@@ -154,15 +154,15 @@ func TestQueryRangeNamespaceFilter(t *testing.T) {
 	}
 	fromMs, toMs := bucketMs(day, 0), bucketMs(day, 60)
 
-	rows, err := repo.QueryRange([]string{"lobby-1"}, fromMs, toMs, []uint{1})
+	rows, err := repo.QueryRange([]ServerKey{{ServerID: "lobby-1"}}, fromMs, toMs, []uint{1})
 	if err != nil || len(rows) != 1 || rows[0].NamespaceID != 1 || rows[0].CPUPctAvg != 30 {
 		t.Fatalf("范围 [1] 应只返回生产样本，实际 %+v err=%v", rows, err)
 	}
-	rows, err = repo.QueryRange([]string{"lobby-1"}, fromMs, toMs, []uint{2})
+	rows, err = repo.QueryRange([]ServerKey{{ServerID: "lobby-1"}}, fromMs, toMs, []uint{2})
 	if err != nil || len(rows) != 1 || rows[0].NamespaceID != 2 || rows[0].CPUPctAvg != 99 {
 		t.Fatalf("范围 [2] 应只返回测试样本，实际 %+v err=%v", rows, err)
 	}
-	rows, err = repo.QueryRange([]string{"lobby-1"}, fromMs, toMs, nil)
+	rows, err = repo.QueryRange([]ServerKey{{ServerID: "lobby-1"}}, fromMs, toMs, nil)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("不过滤应返回全部 2 行，实际 %d err=%v", len(rows), err)
 	}

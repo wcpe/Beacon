@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -1548,6 +1549,29 @@ func optionalBoolQuery(raw string) (*bool, error) {
 func intQuery(raw string) int {
 	value, _ := strconv.Atoi(raw)
 	return value
+}
+
+// serverNamespaceQuery 解析选服伴随参数 serverNamespaceId（FR-287）：
+// 仅在 serverId 同现时有效；单独出现、非正整数或溢出一律 400 INVALID_PARAM——
+// 静默忽略会让调用方以为精确匹配实际却在裸匹配，同名跨 namespace 服数据照常混读。
+func serverNamespaceQuery(q url.Values, serverID string) (uint, error) {
+	raw := q.Get("serverNamespaceId")
+	if raw == "" {
+		// 显式空值（serverNamespaceId=）按契约同样 400：调用方明确传了参数，
+		// 静默退化为裸匹配会让同名跨 namespace 服数据照常混读。
+		if _, present := q["serverNamespaceId"]; present {
+			return 0, apperr.ErrInvalidParam
+		}
+		return 0, nil
+	}
+	if serverID == "" {
+		return 0, apperr.ErrInvalidParam
+	}
+	n, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || n == 0 {
+		return 0, apperr.ErrInvalidParam
+	}
+	return uint(n), nil
 }
 
 func nonNegativeIntQuery(raw string) (int, error) {

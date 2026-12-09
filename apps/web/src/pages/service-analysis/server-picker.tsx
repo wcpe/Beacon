@@ -17,6 +17,7 @@ import type { ServerItem } from '@beacon/contracts'
 
 import { fetchServers } from '../../api/cluster'
 import { fetchPagedItemsByEnvScope, useEnvNamespaceScope, useEnvScopePending } from '../../features/env/use-env-scope'
+import { compositeKeyOf, parseServerKeyLiteral } from '../../features/shared/composite-server-key'
 
 interface ServerPickerProps {
   // 已选 serverId 集合
@@ -62,11 +63,18 @@ export default function ServerPicker({ selected, onToggle, onClear }: ServerPick
   const total = query.data?.total ?? 0
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
 
-  // 已选但当前列表不存在的幽灵项（历史 localStorage / 已下线 / 换 ns 后残留）
+  // 已选但当前列表不存在的幽灵项（历史 localStorage / 已下线 / 换 ns 后残留）。
+  // 复合键精确匹配 (ns, serverId)；旧版裸键按 serverId 合流匹配（FR-287 兼容语义）——
+  // 裸键命中在线服时不算幽灵，继续以裸语义生效。
+  const onlineKeys = useMemo(() => new Set(online.map((s) => compositeKeyOf(s.namespaceId, s.serverId))), [online])
   const onlineIds = useMemo(() => new Set(online.map((s) => s.serverId)), [online])
   const ghostSelected = useMemo(
-    () => [...selected].filter((id) => !onlineIds.has(id)),
-    [selected, onlineIds],
+    () =>
+      [...selected].filter((id) => {
+        const key = parseServerKeyLiteral(id)
+        return key.pinned ? !onlineKeys.has(id) : !onlineIds.has(key.serverId)
+      }),
+    [selected, onlineKeys, onlineIds],
   )
 
   // 服务端已按关键词筛选；当前页最多 80 条，DOM 数量与业务集合解耦。
@@ -167,16 +175,21 @@ export default function ServerPicker({ selected, onToggle, onClear }: ServerPick
           ) : (
             <div className="grid gap-1">
               {servers.map((s) => {
-                const checked = selected.has(s.serverId)
+                // 跨 namespace 同名服并列时 key 必须带 namespace，否则后者覆盖前者渲染。
+                const rowKey = compositeKeyOf(s.namespaceId, s.serverId)
+                // 勾选态：复合键精确命中，或旧版裸键按 serverId 命中（兼容持久化）。
+                const checked = selected.has(rowKey) || selected.has(s.serverId)
                 return (
                   <button
-                    key={s.serverId}
+                    key={rowKey}
                     type="button"
                     role="checkbox"
                     aria-checked={checked}
-                    aria-label={s.serverId}
+                    aria-label={`${s.serverId} ns${String(s.namespaceId)}`}
                     onClick={() => {
-                      onToggle(s.serverId)
+                      // 旧版裸键存档的取消路径（FR-287 审查回归）：裸键勾选态的行再点时应移除裸键，
+                      // 否则裸键永远钉在持久化里、首次点击反而加重复合键双重查询。
+                      onToggle(selected.has(s.serverId) && !selected.has(rowKey) ? s.serverId : rowKey)
                     }}
                     className={cn(
                       'flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors',
@@ -194,7 +207,13 @@ export default function ServerPicker({ selected, onToggle, onClear }: ServerPick
                       <Check className="size-3" strokeWidth={3} />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-mono text-xs font-medium text-ink-1">{s.serverId}</span>
+                      <span className="flex items-center gap-1 truncate font-mono text-xs font-medium text-ink-1">
+                        {s.serverId}
+                        {/* 跨 namespace 同名服并列时只能靠 namespace 徽标区分（FR-287 真机验收回归） */}
+                        <span className="shrink-0 rounded bg-surface-3 px-1 text-[10px] font-normal text-ink-3">
+                          ns{s.namespaceId}
+                        </span>
+                      </span>
                       <span className="block truncate text-[11px] text-ink-4">{s.zoneName ?? '—'}</span>
                     </span>
                   </button>

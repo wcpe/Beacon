@@ -35,21 +35,23 @@ func NewMessageQueryService(repo *repository.MessageRepository) *MessageQuerySer
 
 // ListMessagesParams 是消息列表查询入参（messageId/correlationId 直查免防护；否则走 §4.3 条件查询防护）。
 type ListMessagesParams struct {
-	MessageID      string
-	CorrelationID  string
-	ServerID       string
-	PlayerUUID     string
-	Status         string
-	MsgType        string
-	TargetKind     string // server / player / broadcast（FR-180 additive 过滤），空不过滤
-	CrossNamespace *bool
-	NamespaceID    uint
-	NamespaceIDs   []uint
-	Scoped         bool
-	FromMs         int64
-	ToMs           int64
-	Cursor         int
-	Limit          int
+	MessageID     string
+	CorrelationID string
+	ServerID      string
+	// ServerNamespaceID 非零时按 (namespaceId, serverId) 复合身份精确匹配（FR-287）。
+	ServerNamespaceID uint
+	PlayerUUID        string
+	Status            string
+	MsgType           string
+	TargetKind        string // server / player / broadcast（FR-180 additive 过滤），空不过滤
+	CrossNamespace    *bool
+	NamespaceID       uint
+	NamespaceIDs      []uint
+	Scoped            bool
+	FromMs            int64
+	ToMs              int64
+	Cursor            int
+	Limit             int
 	// IncludeArchived 为 true 时跨热 / 冷并表查询（FR-152）；ColdCursor 为冷查询 keyset 令牌。
 	IncludeArchived bool
 	ColdCursor      string
@@ -90,7 +92,7 @@ func (s *MessageQueryService) List(p ListMessagesParams) (MsgPage, error) {
 	limit := clampLimit(p.Limit)
 	offset := clampOffset(p.Cursor)
 	rows, hasMore, err := s.repo.QueryMessages(repository.MessageQuery{
-		ServerID: p.ServerID, PlayerUUID: p.PlayerUUID, Status: p.Status, MsgType: p.MsgType,
+		ServerID: p.ServerID, ServerNamespaceID: p.ServerNamespaceID, PlayerUUID: p.PlayerUUID, Status: p.Status, MsgType: p.MsgType,
 		TargetKind: p.TargetKind, CrossNamespace: p.CrossNamespace, NamespaceID: p.NamespaceID, NamespaceIDs: p.NamespaceIDs, Scoped: p.Scoped,
 		FromMs: p.FromMs, ToMs: p.ToMs, Offset: offset, Limit: limit,
 	})
@@ -109,7 +111,7 @@ func (s *MessageQueryService) listCold(p ListMessagesParams) (MsgPage, error) {
 		return MsgPage{}, err
 	}
 	rows, nextToken, err := s.repo.QueryMessagesCold(repository.MessageQuery{
-		ServerID: p.ServerID, PlayerUUID: p.PlayerUUID, Status: p.Status, MsgType: p.MsgType,
+		ServerID: p.ServerID, ServerNamespaceID: p.ServerNamespaceID, PlayerUUID: p.PlayerUUID, Status: p.Status, MsgType: p.MsgType,
 		TargetKind: p.TargetKind, CrossNamespace: p.CrossNamespace, NamespaceID: p.NamespaceID, NamespaceIDs: p.NamespaceIDs, Scoped: p.Scoped,
 		FromMs: p.FromMs, ToMs: p.ToMs,
 	}, p.ColdCursor, clampLimit(p.Limit))

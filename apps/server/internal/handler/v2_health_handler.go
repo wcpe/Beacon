@@ -67,7 +67,18 @@ func (h *V2HealthHandler) GetHealthDetail(w http.ResponseWriter, r *http.Request
 		render.WriteError(w, r, err)
 		return
 	}
-	detail, err := h.query.HealthDetailInScope(chi.URLParam(r, "serverId"), scope)
+	// chi 路径参数是否已解码取决于 net/http 是否保留 RawPath：
+	// URL 的转义形态与解码后规范重编码不一致时（如 %3A 解码出冒号）RawPath 非空，
+	// chi 按转义路径匹配、参数仍是编码形态，需要解码一次；
+	// 一致时（如 %25 解码出 % 后重编码相同）RawPath 为空，参数已被 net/http 解码，
+	// 再解码会把 serverId 里的字面量 `%2E` 之类二次吃掉（审查回归）。
+	serverID := chi.URLParam(r, "serverId")
+	if r.URL.RawPath != "" {
+		if unescaped, uerr := url.PathUnescape(serverID); uerr == nil {
+			serverID = unescaped
+		}
+	}
+	detail, err := h.query.HealthDetailInScope(serverID, scope)
 	if err != nil {
 		render.WriteError(w, r, err)
 		return

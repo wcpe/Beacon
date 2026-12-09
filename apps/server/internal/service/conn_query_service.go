@@ -27,18 +27,20 @@ func NewConnQueryService(repo *repository.ConnDetailRepository) *ConnQueryServic
 
 // ListConnectionsParams 是连接列表查询入参（connId 直查免防护；否则走 §4.3 条件查询防护）。
 type ListConnectionsParams struct {
-	ConnID       string
-	ServerID     string
-	PlayerUUID   string
-	Status       string
-	CloseKind    string
-	NamespaceID  uint
-	NamespaceIDs []uint
-	Scoped       bool
-	FromMs       int64
-	ToMs         int64
-	Cursor       int
-	Limit        int
+	ConnID   string
+	ServerID string
+	// ServerNamespaceID 非零时按 (namespaceId, serverId) 复合身份精确匹配（FR-287）。
+	ServerNamespaceID uint
+	PlayerUUID        string
+	Status            string
+	CloseKind         string
+	NamespaceID       uint
+	NamespaceIDs      []uint
+	Scoped            bool
+	FromMs            int64
+	ToMs              int64
+	Cursor            int
+	Limit             int
 	// IncludeArchived 为 true 时跨热 / 冷并表查询（FR-152）；ColdCursor 为冷查询 keyset 令牌。
 	IncludeArchived bool
 	ColdCursor      string
@@ -72,7 +74,7 @@ func (s *ConnQueryService) List(p ListConnectionsParams) (ConnPage, error) {
 	limit := clampLimit(p.Limit)
 	offset := clampOffset(p.Cursor)
 	rows, hasMore, err := s.repo.QueryConnections(repository.ConnQuery{
-		ServerID: p.ServerID, PlayerUUID: p.PlayerUUID, Status: p.Status,
+		ServerID: p.ServerID, ServerNamespaceID: p.ServerNamespaceID, PlayerUUID: p.PlayerUUID, Status: p.Status,
 		CloseKind: p.CloseKind, NamespaceID: p.NamespaceID, NamespaceIDs: p.NamespaceIDs, Scoped: p.Scoped,
 		FromMs: p.FromMs, ToMs: p.ToMs, Offset: offset, Limit: limit,
 	})
@@ -92,7 +94,7 @@ func (s *ConnQueryService) listCold(p ListConnectionsParams) (ConnPage, error) {
 		return ConnPage{}, err
 	}
 	rows, nextToken, err := s.repo.QueryConnectionsCold(repository.ConnQuery{
-		ServerID: p.ServerID, PlayerUUID: p.PlayerUUID, Status: p.Status,
+		ServerID: p.ServerID, ServerNamespaceID: p.ServerNamespaceID, PlayerUUID: p.PlayerUUID, Status: p.Status,
 		CloseKind: p.CloseKind, NamespaceID: p.NamespaceID, NamespaceIDs: p.NamespaceIDs, Scoped: p.Scoped,
 		FromMs: p.FromMs, ToMs: p.ToMs,
 	}, p.ColdCursor, clampLimit(p.Limit))

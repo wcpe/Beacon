@@ -68,20 +68,20 @@ func (r *HealthSnapshotRepository) FlushDaily(rows []model.HealthSnapshot) (int,
 
 // QueryRange 查某 server 在 [fromMs, toMs] 的快照（跨日并表、ts_ms 升序）。
 // 查询侧严禁隐式建表：逐日 Migrator().HasTable 判存在，缺表跳过（该日无数据）。
-func (r *HealthSnapshotRepository) QueryRange(serverID string, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
-	return r.queryRangeOn(r.db, serverID, fromMs, toMs, namespaceIDs)
+func (r *HealthSnapshotRepository) QueryRange(serverID string, pinnedNamespace uint, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
+	return r.queryRangeOn(r.db, serverID, pinnedNamespace, fromMs, toMs, namespaceIDs)
 }
 
 // QueryRangeCold 冷查询并表（FR-152，spec §4.4）：对热 + 归档连接执行同构区间查询，
 // 应用层按 (server_id, ts_ms) 去重保热侧并表（无分页，整段交上层聚合）。归并后仍按 ts_ms 升序。
-func (r *HealthSnapshotRepository) QueryRangeCold(serverID string, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
-	hot, err := r.queryRangeOn(r.db, serverID, fromMs, toMs, namespaceIDs)
+func (r *HealthSnapshotRepository) QueryRangeCold(serverID string, pinnedNamespace uint, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
+	hot, err := r.queryRangeOn(r.db, serverID, pinnedNamespace, fromMs, toMs, namespaceIDs)
 	if err != nil {
 		return nil, err
 	}
 	arcDB, cancelArc := withColdArchiveBudget(r.archiveDB)
 	defer cancelArc()
-	arc, err := r.queryRangeOn(arcDB, serverID, fromMs, toMs, namespaceIDs)
+	arc, err := r.queryRangeOn(arcDB, serverID, pinnedNamespace, fromMs, toMs, namespaceIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +91,7 @@ func (r *HealthSnapshotRepository) QueryRangeCold(serverID string, fromMs, toMs 
 }
 
 // queryRangeOn 在指定连接上按 [fromMs, toMs] 跨日并表查快照（ts_ms 升序、缺表跳过、禁隐式建表）。
-func (r *HealthSnapshotRepository) queryRangeOn(db *gorm.DB, serverID string, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
+func (r *HealthSnapshotRepository) queryRangeOn(db *gorm.DB, serverID string, pinnedNamespace uint, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
 	out := make([]model.HealthSnapshot, 0, 64)
 	for _, day := range utcDaysBetween(fromMs, toMs) {
 		name := store.DailyTableName(model.HealthSnapshot{}.TableName(), day)
@@ -101,6 +101,10 @@ func (r *HealthSnapshotRepository) queryRangeOn(db *gorm.DB, serverID string, fr
 		// serverId 只在 namespace 内唯一：范围查询必须带 namespace 过滤（同指标日表）。
 		q := db.Table(name).
 			Where("server_id = ? AND ts_ms >= ? AND ts_ms <= ?", serverID, fromMs, toMs)
+		// pinned 复合身份（FR-287）：精确锁定单台 (namespace, serverId)，同名他服不再混入。
+		if pinnedNamespace != 0 {
+			q = q.Where("namespace_id = ?", pinnedNamespace)
+		}
 		if len(namespaceIDs) > 0 {
 			q = q.Where("namespace_id IN ?", namespaceIDs)
 		}

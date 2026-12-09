@@ -52,3 +52,28 @@ export function uuidFrom(input: string): string {
 export function pickOne<T>(rng: () => number, list: readonly T[]): T {
   return list[Math.floor(rng() * list.length)]
 }
+
+/** 复合身份字面量解析（FR-287，与服务端 ParseServerKey 同规则）：
+ * `<纯数字>:<serverId>` 为 pinned 复合键，其余整体按裸 serverId。 */
+export function parseServerKeyLiteral(literal: string): { pinned: boolean; namespaceId: number | null; serverId: string } {
+  const idx = literal.indexOf(':')
+  if (idx > 0) {
+    const prefix = literal.slice(0, idx)
+    if (/^\d+$/.test(prefix)) {
+      const ns = Number(prefix)
+      if (ns > 0 && literal.slice(idx + 1) !== '') {
+        return { pinned: true, namespaceId: ns, serverId: literal.slice(idx + 1) }
+      }
+    }
+  }
+  return { pinned: false, namespaceId: null, serverId: literal }
+}
+
+/** 逐键匹配服务器行：pinned 要求 (namespaceId, serverId) 双命中；裸键只按 serverId（合流旧语义）。 */
+export function serverMatchesKey(row: { namespaceId: number; serverId: string }, literal: string): boolean {
+  const key = parseServerKeyLiteral(literal)
+  if (key.pinned) {
+    return row.namespaceId === key.namespaceId && row.serverId === key.serverId
+  }
+  return row.serverId === key.serverId
+}

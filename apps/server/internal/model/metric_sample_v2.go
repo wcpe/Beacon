@@ -13,14 +13,17 @@ import "time"
 type MetricSampleV2 struct {
 	// 自增主键（GORM 抽象，不绑方言自增）
 	ID uint `gorm:"primaryKey;autoIncrement"`
-	// 归属 namespace（权威取自已鉴权身份，非请求体自报）
-	NamespaceID uint `gorm:"column:namespace_id;not null"`
-	// namespace 内唯一 serverId；与 bucket_start_ms 组唯一键支撑补报 / 重放幂等去重
-	ServerID string `gorm:"column:server_id;size:64;not null;uniqueIndex:,composite:server_bucket,priority:1"`
+	// 归属 namespace（权威取自已鉴权身份，非请求体自报）。
+	// 进唯一键第 1 位（FR-287）：serverId 只在 namespace 内唯一，唯一键不含 namespace 时
+	// 跨 namespace 同名服同刻样本会互相覆盖（先写者被后写者静默吞掉）。
+	// 日表按 UTC 日新建即生效，无需迁移历史表；切换当日旧表仍按旧键去重（规格注明残留的 ≤24h 窗口）。
+	NamespaceID uint `gorm:"column:namespace_id;not null;uniqueIndex:,composite:server_bucket,priority:1"`
+	// namespace 内唯一 serverId；与 namespace_id、bucket_start_ms 组唯一键支撑补报 / 重放幂等去重
+	ServerID string `gorm:"column:server_id;size:64;not null;uniqueIndex:,composite:server_bucket,priority:2"`
 	// 实例角色 proxy / backend（VARCHAR 落库 + 应用层校验，守可移植）；据此解释不适用列
 	Kind string `gorm:"column:kind;size:16;not null"`
 	// 5s 桶起点（agent 采样时钟，ts − ts%5000）
-	BucketStartMs int64 `gorm:"column:bucket_start_ms;not null;uniqueIndex:,composite:server_bucket,priority:2"`
+	BucketStartMs int64 `gorm:"column:bucket_start_ms;not null;uniqueIndex:,composite:server_bucket,priority:3"`
 	// 桶内实际样本数（1~5）
 	SampleCount int `gorm:"column:sample_count;not null;default:0"`
 	// 进程 CPU 使用率 %（均值 / 峰值）

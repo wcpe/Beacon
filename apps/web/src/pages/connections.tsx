@@ -179,7 +179,7 @@ export default function ConnectionsPage() {
         status: c.status,
         closeKind: c.closeKind,
         ...scopeQuery,
-        ...(c.serverNamespaceId === undefined ? {} : { namespaceId: c.serverNamespaceId }),
+        ...(c.serverNamespaceId === undefined ? {} : { serverNamespaceId: c.serverNamespaceId }),
         cursor: cursor.cursor === '' ? undefined : cursor.cursor,
         limit: PAGE_SIZE,
         includeArchived: c.cold ? true : undefined,

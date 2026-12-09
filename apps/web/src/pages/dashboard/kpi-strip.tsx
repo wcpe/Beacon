@@ -42,6 +42,7 @@ import HealthPanel from './health-panel'
 import { fetchAllHealthList, fetchMetricsSeriesForServers, fetchMetricsSummary, fetchSchedSummary } from '../../api/metrics'
 import { fetchAllAlertEvents } from '../../api/observability'
 import { useObservationScopeQuery } from '../../features/env/use-env-scope'
+import { compositeKeyOf } from '../../features/shared/composite-server-key'
 
 // 趋势时间窗与步长：1 小时 / 5 分钟 → 12 个点，够看出形状又不至于挤成噪点
 const TREND_WINDOW_MS = 3_600_000
@@ -192,12 +193,13 @@ export default function KpiStrip() {
   const healthItems = useMemo(() => healthList.data ?? [], [healthList.data])
   // metrics/series 目前只收裸 serverId（契约未带 namespaceId）；去重避免跨 namespace
   // 同名服把同一组返回序列重复计入平均。同名隔离需要后续契约升级，不在首页前端伪造精度。
+  // 下钻选服用复合键（FR-287）：范围内跨 namespace 同名服不会让趋势点跳错目标
   const serverIds = useMemo(
-    () => [...new Set(healthItems.map((s) => s.serverId).filter(Boolean))],
+    () => [...new Set(healthItems.map((s) => compositeKeyOf(s.namespaceId, s.serverId)))],
     [healthItems],
   )
   const backendServerIds = useMemo(
-    () => [...new Set(healthItems.filter((s) => s.kind === 'backend').map((s) => s.serverId).filter(Boolean))],
+    () => [...new Set(healthItems.filter((s) => s.kind === 'backend').map((s) => compositeKeyOf(s.namespaceId, s.serverId)))],
     [healthItems],
   )
   const backendIds = useMemo(() => new Set(backendServerIds), [backendServerIds])

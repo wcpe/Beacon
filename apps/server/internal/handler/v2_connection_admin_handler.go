@@ -76,13 +76,19 @@ func (h *V2ConnectionAdminHandler) List(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	serverNs, err := serverNamespaceQuery(q, q.Get("serverId"))
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
 	page, err := h.svc.List(service.ListConnectionsParams{
-		ConnID:       q.Get("connId"),
-		ServerID:     q.Get("serverId"),
-		PlayerUUID:   q.Get("playerUuid"),
-		Status:       q.Get("status"),
-		CloseKind:    q.Get("closeKind"),
-		NamespaceIDs: scope.NamespaceIDs, Scoped: !scope.All,
+		ConnID:            q.Get("connId"),
+		ServerID:          q.Get("serverId"),
+		ServerNamespaceID: serverNs,
+		PlayerUUID:        q.Get("playerUuid"),
+		Status:            q.Get("status"),
+		CloseKind:         q.Get("closeKind"),
+		NamespaceIDs:      scope.NamespaceIDs, Scoped: !scope.All,
 		FromMs:          fromMs,
 		ToMs:            toMs,
 		Cursor:          intQuery(q.Get("cursor")),

@@ -265,17 +265,21 @@ func (r *ConnDetailRepository) CloseOrphans(namespaceID uint, proxyServerID stri
 
 // ConnQuery 是连接明细跨日并表查询的过滤与游标分页参数（spec §5.2 列表端点）。
 type ConnQuery struct {
-	ServerID     string // 匹配 proxy / 首后端 / 末后端任一（对齐 devmock 语义）
-	PlayerUUID   string
-	Status       string // "" 全部 / open / closed
-	CloseKind    string
-	NamespaceID  uint
-	NamespaceIDs []uint
-	Scoped       bool
-	FromMs       int64
-	ToMs         int64
-	Offset       int
-	Limit        int
+	ServerID string // 匹配 proxy / 首后端 / 末后端任一（对齐 devmock 语义）
+	// ServerNamespaceID 非零时叠加 namespace_id 等值（FR-287）：
+	// 行的 namespace_id 即采集方 proxy 的归属，三列 serverId 按网络拓扑与 proxy 同 namespace，
+	// 裸匹配会混入跨 namespace 同名服的连接。
+	ServerNamespaceID uint
+	PlayerUUID        string
+	Status            string // "" 全部 / open / closed
+	CloseKind         string
+	NamespaceID       uint
+	NamespaceIDs      []uint
+	Scoped            bool
+	FromMs            int64
+	ToMs              int64
+	Offset            int
+	Limit             int
 }
 
 // FindByConnID 由 conn_id 内嵌 UUIDv7 时间直定日表按主键查单行（免时间范围，spec §4.3 精确 ID 直查）。
@@ -348,6 +352,9 @@ func (q ConnQuery) applyConnFilters(db *gorm.DB) *gorm.DB {
 	if q.ServerID != "" {
 		db = db.Where("proxy_server_id = ? OR first_backend_server_id = ? OR last_backend_server_id = ?",
 			q.ServerID, q.ServerID, q.ServerID)
+		if q.ServerNamespaceID != 0 {
+			db = db.Where("namespace_id = ?", q.ServerNamespaceID)
+		}
 	}
 	if q.PlayerUUID != "" {
 		db = db.Where("player_uuid = ?", q.PlayerUUID)

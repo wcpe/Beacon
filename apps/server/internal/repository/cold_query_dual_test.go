@@ -243,7 +243,7 @@ func TestHealthSnapshotColdUnionDedup(t *testing.T) {
 	seedSnapshot(t, arcDB, "s1", base+300)
 	seedSnapshot(t, arcDB, "s2", base+250) // 他服，serverId 过滤应排除
 
-	rows, err := repo.QueryRangeCold("s1", base-1000, base+1000, nil)
+	rows, err := repo.QueryRangeCold("s1", 0, base-1000, base+1000, nil)
 	if err != nil {
 		t.Fatalf("快照冷查询失败: %v", err)
 	}
@@ -274,7 +274,7 @@ func TestMetricSeriesColdUnionDedup(t *testing.T) {
 	if _, err := arc.FlushDaily([]model.MetricSampleV2{rowAt("s1", b2), rowAt("s1", b3), rowAt("s2", b2)}); err != nil {
 		t.Fatalf("造冷指标失败: %v", err)
 	}
-	rows, err := repo.QueryRangeCold([]string{"s1"}, b1-1000, b3+1000, nil)
+	rows, err := repo.QueryRangeCold([]ServerKey{{ServerID: "s1"}}, b1-1000, b3+1000, nil)
 	if err != nil {
 		t.Fatalf("指标冷查询失败: %v", err)
 	}
@@ -325,7 +325,7 @@ func TestColdQueryBindsLongBudgetOnArchiveSide(t *testing.T) {
 		t.Fatalf("造归档数据失败: %v", err)
 	}
 
-	if _, err := repo.QueryRangeCold("s1", base, base+1000, nil); err != nil {
+	if _, err := repo.QueryRangeCold("s1", 0, base, base+1000, nil); err != nil {
 		t.Fatalf("冷查询失败: %v", err)
 	}
 	if !captured {
@@ -351,15 +351,15 @@ func TestSnapshotQueryRangeNamespaceFilter(t *testing.T) {
 	}
 	fromMs, toMs := day.UnixMilli()-1000, day.UnixMilli()+60_000
 
-	rows, err := repo.QueryRange("lobby-1", fromMs, toMs, []uint{1})
+	rows, err := repo.QueryRange("lobby-1", 0, fromMs, toMs, []uint{1})
 	if err != nil || len(rows) != 1 || rows[0].NamespaceID != 1 || rows[0].Score != 90 {
 		t.Fatalf("范围 [1] 应只返回生产快照，实际 %+v err=%v", rows, err)
 	}
-	rows, err = repo.QueryRange("lobby-1", fromMs, toMs, []uint{2})
+	rows, err = repo.QueryRange("lobby-1", 0, fromMs, toMs, []uint{2})
 	if err != nil || len(rows) != 1 || rows[0].NamespaceID != 2 || rows[0].Score != 10 {
 		t.Fatalf("范围 [2] 应只返回测试快照，实际 %+v err=%v", rows, err)
 	}
-	rows, err = repo.QueryRange("lobby-1", fromMs, toMs, nil)
+	rows, err = repo.QueryRange("lobby-1", 0, fromMs, toMs, nil)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("不过滤应返回全部 2 行，实际 %d err=%v", len(rows), err)
 	}

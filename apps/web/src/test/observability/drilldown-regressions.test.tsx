@@ -129,7 +129,7 @@ describe('/connections 连接明细页', () => {
     })
   })
 
-  it('点选服务器候选后查询携带复合身份 namespaceId（跨 namespace 同名服不混查）', async () => {
+  it('点选服务器候选后查询携带复合身份 serverNamespaceId（跨 namespace 同名服不混查）', async () => {
     useScenario('normal')
     const seen: string[] = []
     server.use(
@@ -150,9 +150,11 @@ describe('/connections 连接明细页', () => {
 
     await waitFor(() => {
       const urls = seen.map((u) => new URL(u))
-      expect(urls.some((u) => u.searchParams.get('serverId') === 'lobby-1' && u.searchParams.get('namespaceId') === '1')).toBe(
-        true,
-      )
+      // FR-287 契约拆分：复合身份走 serverNamespaceId，namespaceId 回归纯观测范围语义
+      expect(
+        urls.some((u) => u.searchParams.get('serverId') === 'lobby-1' && u.searchParams.get('serverNamespaceId') === '1'),
+      ).toBe(true)
+      expect(urls.every((u) => u.searchParams.get('namespaceId') === null)).toBe(true)
     })
   })
 })

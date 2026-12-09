@@ -111,7 +111,7 @@ export default function MessagesPage() {
         messageId: c.messageId,
         correlationId: c.correlationId,
         serverId: c.serverId,
-        namespaceId: c.serverNamespaceId,
+        serverNamespaceId: c.serverNamespaceId,
         playerUuid: c.playerUuid,
         status: c.status,
         targetKind: c.targetKind,
