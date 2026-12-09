@@ -81,7 +81,7 @@ describe('/approvals 审批中心', () => {
     })
     renderPage()
 
-    for (const label of ['Request ID', 'Summary', 'Domain', 'Requester', 'Status', 'Created at']) {
+    for (const label of ['Summary', 'Domain', 'Requester', 'Status', 'Expires', 'Created at']) {
       expect(await screen.findByText(label)).toBeInTheDocument()
     }
   })
@@ -93,7 +93,7 @@ describe('/approvals 审批中心', () => {
     const scrollArea = document.querySelector('[data-slot="list-card-scroll"]')
     expect(scrollArea).toHaveClass('md:min-h-0', 'md:overflow-y-auto')
     expect(scrollArea).not.toHaveClass('max-h-[calc(100vh-22rem)]')
-    expect(screen.getByText('申请编号').parentElement).toHaveClass('sticky', 'top-0', 'z-10')
+    expect(screen.getByText('摘要').parentElement).toHaveClass('sticky', 'top-0', 'z-10')
   })
 
   it('审批状态保留预选标签并支持输入筛选', async () => {
@@ -384,10 +384,10 @@ describe('/approvals 文案 i18n 守护', () => {
     expect(screen.getByRole('combobox', { name: 'Risk level' })).toHaveValue('All risk levels')
     expect(screen.getByRole('combobox', { name: 'Requester type' })).toHaveValue('All requesters')
 
-    // 行内映射表（风险 / 主体 / 状态）与命名空间提示
+    // 行内映射表（风险 / 主体 / 状态）与命名空间提示（命名空间并入编号元信息行，按子串匹配）
     expect((await screen.findAllByText('High risk')).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/Human ·/).length).toBeGreaterThan(0)
-    expect(screen.getAllByText('namespace 1').length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/namespace 1/).length).toBeGreaterThan(0)
 
     // 泄露的 i18n key 视为失败
     expect(screen.queryByText(/delivery\.approvals/)).not.toBeInTheDocument()

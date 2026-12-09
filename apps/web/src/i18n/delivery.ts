@@ -1240,6 +1240,7 @@ export const delivery = {
       requester: '申请主体',
       status: '状态',
       createdAt: '创建时间',
+      expiresAt: '过期',
     },
     // 筛选控件：键名 = 字段名（aria-label 用），Placeholder 后缀 = 占位符，All 后缀 = 「不筛选」哨兵选项
     filters: {
@@ -1296,6 +1297,19 @@ export const delivery = {
       high: '高',
       critical: '严重',
     },
+    // 相对时间（列表扫读用；绝对时间放悬浮提示）
+    timeAgo: {
+      justNow: '刚刚',
+      minutes: '{{count}} 分钟前',
+      hours: '{{count}} 小时前',
+      days: '{{count}} 天前',
+    },
+    // 过期倒计时（未到期时用；已过期由状态徽标表达）
+    timeUntil: {
+      minutes: '{{count}} 分钟后',
+      hours: '{{count}} 小时后',
+      days: '{{count}} 天后',
+    },
     // 风险徽标：{{risk}} 取自 risk.*
     riskBadge: '{{risk}}风险',
     principal: {
@@ -1319,6 +1333,10 @@ export const delivery = {
       },
       resultLink: '查看领域结果与审计',
       noActions: '当前主体没有可执行的审批操作。',
+      // 列表 / 详情共用的过期与相对时间表达
+      expiresAt: '过期时间 {{time}}',
+      expiredBanner: '申请已过期，无法再批准执行；如仍需该操作请重新提交申请。',
+      evidenceUnavailable: '该操作类型暂不提供实时事实对比，请依据上方冻结快照与申请理由审批。',
       // 批准被阻断的原因（与按钮禁用同源判定）
       blocked: {
         drift: '当前事实已漂移，需按当前事实重新申请',

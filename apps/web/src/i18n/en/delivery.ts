@@ -1244,6 +1244,7 @@ export const delivery = {
       requester: 'Requester',
       status: 'Status',
       createdAt: 'Created at',
+      expiresAt: 'Expires',
     },
     // 筛选区：key 为字段名（同时用作 aria-label），Placeholder 后缀为占位符，All 后缀为「不限」哨兵选项
     filters: {
@@ -1300,6 +1301,19 @@ export const delivery = {
       high: 'High',
       critical: 'Critical',
     },
+    // 相对时间（列表扫读用；绝对时间悬浮查看）
+    timeAgo: {
+      justNow: 'just now',
+      minutes: '{{count}}m ago',
+      hours: '{{count}}h ago',
+      days: '{{count}}d ago',
+    },
+    // 过期倒计时（未到期时用；已过期由状态徽标表达）
+    timeUntil: {
+      minutes: 'in {{count}}m',
+      hours: 'in {{count}}h',
+      days: 'in {{count}}d',
+    },
     // 风险徽标：{{risk}} 由 risk.* 提供
     riskBadge: '{{risk}} risk',
     principal: {
@@ -1323,6 +1337,10 @@ export const delivery = {
       },
       resultLink: 'View domain result and audit trail',
       noActions: 'Your principal cannot act on this request.',
+      // 列表 / 详情共用的过期与相对时间表达
+      expiresAt: 'expires {{time}}',
+      expiredBanner: 'This request has expired and can no longer be approved; file a new request if the operation is still needed.',
+      evidenceUnavailable: 'Real-time fact comparison is not available for this operation type; review the frozen snapshot and the requester’s reason above.',
       // 审批被阻断的原因（与禁用按钮同源）
       blocked: {
         drift: 'The underlying facts have drifted; file a new request based on the current facts',
