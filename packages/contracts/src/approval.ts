@@ -79,6 +79,23 @@ export interface ApprovalRequest {
 
 export type ApprovalListResponse = Paged<ApprovalRequest>
 
+/** 批量拒绝单条结果：逐条继续式执行，单条失败不阻断其余。 */
+export interface ApprovalBatchRejectResultItem {
+  requestId: string
+  ok: boolean
+  error?: string
+}
+
+/** POST /admin/v2/approval-requests/batch-reject 请求体：非空、≤50 条、reason 必填。 */
+export interface ApprovalBatchRejectRequest {
+  requestIds: string[]
+  reason: string
+}
+
+export interface ApprovalBatchRejectResponse {
+  results: ApprovalBatchRejectResultItem[]
+}
+
 /** 仅演示模式的领域入口申请载荷；生产仍由领域 adapter 规范化。 */
 export interface DemoApprovalRequestInput {
   operationKey: 'agent.command.resync' | 'agent.command.tail_logs' | 'agent.command.fs_browse' | 'config.sensitive_plaintext_read' | 'message.payload.read'

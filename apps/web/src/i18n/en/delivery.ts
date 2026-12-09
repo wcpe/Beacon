@@ -1279,6 +1279,22 @@ export const delivery = {
       clearFilters: 'Clear filters',
       namespaceGlobal: 'Global',
       namespaceRef: 'namespace {{id}}',
+      // 卡片 meta 行：{{time}} 为 timeUntil 倒计时；已过期行由「已过期」徽标表达，不再重复倒计时
+      expiryMeta: 'expires {{time}}',
+      reasonEmpty: 'No reason given',
+    },
+    // 批量选择 / 批量拒绝（仅 pending 且可拒绝的行可勾选）
+    batch: {
+      selectAll: 'Select all rejectable requests',
+      selectRow: 'Select request {{id}}',
+      selectedCount: '{{count}} selected',
+      rejectSelected: 'Reject selected',
+      clearSelection: 'Clear selection',
+    },
+    // 「时间已过期但仍 pending」的兜底分区：sweeper 上线后理论上不该有，防御性分组折叠展示
+    expiredSection: {
+      title: 'Expired',
+      hint: 'can be cleaned up by batch rejection',
     },
     // 申请状态（筛选选项、状态徽标与时间线兜底共用）
     status: {
@@ -1362,6 +1378,13 @@ export const delivery = {
         'Approving only calls the unified approval API; the server creates the execution task for you.',
       rejectDesc: 'Rejecting ends this request, and a reason is required.',
       withdrawDesc: 'Withdrawing ends this request; a reason is optional.',
+      batchRejectTitle: 'Reject {{count}} requests',
+      batchRejectDesc: 'All selected requests will be finalized; a shared rejection reason is required.',
+    },
+    // 批量拒绝结果反馈（toast）：逐条继续式执行，失败行逐条回报不静默
+    batchResult: {
+      allOk: 'Rejected {{count}} requests',
+      partialFail: 'Rejected {{ok}}, failed {{fail}}: {{error}}',
     },
     // 前端错误（缺少申请 ID）在确认对话框内就地展示
     errors: {

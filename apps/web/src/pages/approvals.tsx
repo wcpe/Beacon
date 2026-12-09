@@ -7,6 +7,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Shiel
 import {
   Badge,
   Button,
+  Checkbox,
   Combobox,
   Input,
   PageHeader,
@@ -16,6 +17,7 @@ import type { ApprovalRequest, ApprovalStatus } from '@beacon/contracts'
 
 import {
   approveApproval,
+  batchRejectApprovals,
   fetchApprovalDetail,
   fetchApprovals,
   rejectApproval,
@@ -27,6 +29,7 @@ import DocHelp from '../features/delivery/doc-help'
 import MasterDetail from '../features/shared/master-detail'
 import ListCard from '../features/shared/list-card'
 import Pager from '../features/observability/pager'
+import { notifyError, notifySuccess } from '../lib/notify'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { delivery as zhDelivery } from '../i18n/delivery'
@@ -493,126 +496,164 @@ function ApprovalFilters({ filters, onChange, onReset, countLabel }: ApprovalFil
   )
 }
 
-interface ApprovalRowProps {
-  row: ApprovalRequest
-  selected: boolean
-  onOpen: () => void
-}
-
-/** 审批列表列宽（表头与行共用，保证列对齐）：
- *  编号 / 摘要 / 领域 / 申请主体 / 状态 / 创建时间 / 行尾箭头 */
-/** 审批列表列宽（表头与行共用，保证列对齐）：
- *  摘要(含编号) / 领域 / 申请主体 / 状态 / 过期 / 创建 / 行尾箭头。
- *  申请编号并入摘要列：编号本身无决策价值，独占一列只会稀释注意力。 */
-const APPROVAL_GRID = 'md:grid-cols-[minmax(0,1.9fr)_minmax(0,0.9fr)_7.5rem_4.5rem_5rem_5rem_1.25rem]'
-
-function ApprovalTableHead() {
-  const { t } = useTranslation()
+/**
+ * 批准资格：与详情抽屉同源的判定（canApprove + 未漂移 + 证据可用 + 未过期）。
+ * 行内批准按钮与详情批准按钮共用，避免两处口径漂移。
+ */
+function approveEligible(row: ApprovalRequest): boolean {
   return (
-    <div
-      // 与 @beacon/ui 的 TableHead 保持同一套视觉参数：底色 surface-2/70、行高 h-9、
-      // 水平内边距 px-2.5、字号 11px + semibold + 字距。此前这里是 bg-surface-2（不透明）
-      // 加 px-3/py-2/font-medium，所以和其余页面的 DataTable 表头一眼就能看出不同。
-      className={[
-        'sticky top-0 z-10 hidden h-9 items-center gap-3 border-b border-border bg-surface-2/70 px-2.5 text-[11px] font-semibold tracking-[0.02em] whitespace-nowrap text-ink-4 md:grid',
-        APPROVAL_GRID,
-      ].join(' ')}
-    >
-      <span>{t('delivery.approvals.columns.summary')}</span>
-      <span>{t('delivery.approvals.columns.domain')}</span>
-      <span>{t('delivery.approvals.columns.requester')}</span>
-      <span>{t('delivery.approvals.columns.status')}</span>
-      <span>{t('delivery.approvals.columns.expiresAt')}</span>
-      <span>{t('delivery.approvals.columns.createdAt')}</span>
-      <span aria-hidden />
-    </div>
+    row.canApprove === true &&
+    (row.driftStatus ?? 'none') === 'none' &&
+    (row.evidenceStatus ?? 'available') === 'available' &&
+    !isApprovalExpired(row)
   )
 }
 
-function ApprovalRow({ row, selected, onOpen }: ApprovalRowProps) {
+interface ApprovalCardProps {
+  row: ApprovalRequest
+  selected: boolean
+  checked: boolean
+  onToggleChecked: () => void
+  onOpen: () => void
+  onAction: (action: ApprovalAction) => void
+  actionPending: boolean
+}
+
+/**
+ * 审批卡片行（替换原表格行）：三段式信息层级——
+ * 第一行决策区（勾选 + 风险锚点 + 摘要大字 + 状态徽标 + 行内批准/拒绝 + 详情箭头），
+ * 第二行申请理由两行截断（「为什么要批」的决策依据，提升到视觉中心区），
+ * 第三行 meta 小字（操作 · 主体 · 时间 · namespace · requestId 审计关联键）。
+ *
+ * 整卡 role="button"：与 zone-tree TreeRow 同一模式——卡片本体可点（鼠标与键盘），
+ * 行内嵌套按钮（批准/拒绝/勾选）stopPropagation 后独立生效。
+ * 键盘激活只在事件目标为卡片本体时触发，避免嵌套按钮的 Enter/Space 被双重消费。
+ */
+function ApprovalCard({ row, selected, checked, onToggleChecked, onOpen, onAction, actionPending }: ApprovalCardProps) {
   const { t } = useTranslation()
   const expired = isApprovalExpired(row)
+  const isPending = row.status === 'pending'
   const expiryText = formatExpiryCountdown(t, row.expiresAt)
   const namespace =
     row.namespaceId === null || row.namespaceId === undefined
       ? t('delivery.approvals.list.namespaceGlobal')
       : t('delivery.approvals.list.namespaceRef', { id: String(row.namespaceId) })
+  // 仅 pending 且服务端判定可拒绝的行允许勾选（批量拒绝通道）；其余行不渲染勾选框，
+  // 用占位保持三段式首行缩进对齐，避免勾选框时有时无导致摘要在行间跳动。
+  const selectable = isPending && row.canReject === true
+  const summary = summaryLabel(t, row)
+  const metaParts = [
+    operationLabel(t, row.operationKind) ?? row.operationKey,
+    `${principalLabel(t, row.requesterType)} · ${compactId(row.requesterId)}`,
+    formatRelativeTime(t, row.createdAt),
+    expiryText !== null ? t('delivery.approvals.list.expiryMeta', { time: expiryText }) : null,
+    namespace,
+    row.requestId,
+  ].filter((part): part is string => part !== null && part !== '')
   return (
-    <Button
-      type="button"
-      variant="ghost"
+    <div
+      role="button"
+      tabIndex={0}
+      data-slot="approval-card"
       className={[
-        // 单行等高表格行：列对齐、点击区整行。过期行整行降透明度，
-        // 扫读时直接跳过——失效申请不是待办。
-        'grid h-auto w-full justify-start gap-1 whitespace-normal rounded-none border-b border-border px-2.5 py-2 text-left font-normal hover:bg-surface-2',
-        'md:items-center md:gap-3',
-        APPROVAL_GRID,
+        'group w-full cursor-pointer border-b border-border px-2.5 py-2.5 outline-none transition-colors',
+        'hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:ring-inset',
         selected ? 'bg-brand-50 hover:bg-brand-50' : '',
-        expired && row.status === 'pending' ? 'opacity-55' : '',
       ].join(' ')}
       onClick={onOpen}
+      onKeyDown={(event) => {
+        // 嵌套按钮 / 勾选框的 Enter / Space 事件会冒泡到卡片本体，
+        // 只有焦点真的落在卡片本体上时才把按键当作「打开详情」
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault()
+          onOpen()
+        }
+      }}
       aria-current={selected ? 'true' : undefined}
     >
-      {/* 摘要列（双行）：第一行是人类摘要 + 风险锚点徽章；第二行是机器编号，
-          小字降灰——它只是审计关联键，不是扫读焦点。 */}
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-sm font-medium text-ink-1" title={summaryLabel(t, row)}>
-            {summaryLabel(t, row)}
-          </span>
-          <Badge variant={riskBadgeVariant(row.riskLevel)} className="shrink-0 text-[10px]">
-            {riskBadgeLabel(t, row.riskLevel)}
-          </Badge>
+      {/* 第一行：勾选 + 风险锚点 + 摘要大字 + 状态徽标 + 行内快操作 + 详情箭头 */}
+      <div className="flex items-center gap-2">
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          {selectable ? (
+            <Checkbox
+              checked={checked}
+              onCheckedChange={() => {
+                onToggleChecked()
+              }}
+              onClick={(event) => {
+                event.stopPropagation()
+              }}
+              aria-label={t('delivery.approvals.batch.selectRow', { id: row.requestId })}
+            />
+          ) : null}
         </span>
-        <span className="truncate font-mono text-[10px] text-ink-4" title={`${row.requestId} · ${namespace}`}>
-          {row.requestId} · {namespace}
+        <Badge variant={riskBadgeVariant(row.riskLevel)} className="shrink-0 text-[10px]">
+          {riskBadgeLabel(t, row.riskLevel)}
+        </Badge>
+        {/* 摘要是唯一视觉焦点：字号 font-medium 级别加粗，其余信息一律小字降灰 */}
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink-1" title={summary}>
+          {summary}
         </span>
-      </span>
-      <span className="flex min-w-0 items-center">
-        {/* 领域列显示操作名而非 operationKey：后者是内部标识（identity.allow_reapply），
-            直接呈现等于把 i18n key 露给用户；未收录时回落 key 保证可辨识。 */}
-        <span className="truncate text-xs text-ink-2" title={row.operationKey}>
-          {operationLabel(t, row.operationKind) ?? row.operationKey}
-        </span>
-      </span>
-      {/* 申请主体：类型短标签 + 截断 id；长随机 id 完整值放 title，不占扫读宽度 */}
-      <span className="flex min-w-0 items-baseline gap-1 text-xs text-ink-2">
-        <span className="shrink-0">{principalLabel(t, row.requesterType)} ·</span>
-        <span className="truncate font-mono text-[11px] text-ink-3" title={row.requesterId}>
-          {compactId(row.requesterId)}
-        </span>
-      </span>
-      {/* 状态列：已过期的 pending 是最需要视觉区分的——它根本不是待办，
-          用 crit 徽章顶替 pending 描边徽章，避免审批人在失效申请上浪费时间 */}
-      <span>
-        {expired && row.status === 'pending' ? (
-          <Badge variant="crit" className="text-[10px]">
+        {expired && isPending ? (
+          <Badge variant="crit" className="shrink-0 text-[10px]">
             {statusLabel(t, 'expired')}
           </Badge>
         ) : (
-          <Badge variant="outline" className="text-[10px]">
+          <Badge variant="outline" className="shrink-0 text-[10px]">
             {statusLabel(t, row.status)}
           </Badge>
         )}
-      </span>
-      {/* 过期列：倒计时文案（绝对时间放 title）；已过期的行这里留空——状态列已表达 */}
-      <span className="text-[11px] text-ink-4" title={row.expiresAt === null ? undefined : formatTime(row.expiresAt)}>
-        {expiryText ?? '—'}
-      </span>
-      <span className="text-[11px] text-ink-4" title={formatTime(row.createdAt)}>
-        {formatRelativeTime(t, row.createdAt)}
-      </span>
-      <span className="hidden items-center justify-end text-ink-4 md:flex" aria-hidden>
-        <ChevronRight className="size-3.5" />
-      </span>
-      {/* 申请理由：第二行整行次要说明，两行截断——单行 truncate 会把理由后半截掉，
-          而理由恰恰是「为什么要批」的决策依据 */}
-      {row.requestReason ? (
-        <span className="col-span-full line-clamp-2 text-xs leading-5 text-ink-3" title={row.requestReason}>
-          {row.requestReason}
-        </span>
-      ) : null}
-    </Button>
+        {isPending && row.canApprove === true ? (
+          <Button
+            type="button"
+            size="xs"
+            disabled={!approveEligible(row) || actionPending}
+            onClick={(event) => {
+              event.stopPropagation()
+              onAction('approve')
+            }}
+          >
+            {t('delivery.approvals.actions.approve')}
+          </Button>
+        ) : null}
+        {isPending && row.canReject === true ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={actionPending}
+            onClick={(event) => {
+              event.stopPropagation()
+              onAction('reject')
+            }}
+          >
+            {t('delivery.approvals.actions.reject')}
+          </Button>
+        ) : null}
+        <ChevronRight className="size-3.5 shrink-0 text-ink-4" aria-hidden />
+      </div>
+      {/* 第二行：申请理由两行截断——单行 truncate 会截掉后半，
+          而理由恰恰是审批人决定批/拒的核心依据；未填写时显空态占位保持行高一致 */}
+      <p
+        className={[
+          'mt-1 line-clamp-2 pl-6 text-xs leading-5',
+          row.requestReason ? 'text-ink-3' : 'text-ink-4 italic',
+        ].join(' ')}
+        title={row.requestReason || undefined}
+      >
+        {row.requestReason || t('delivery.approvals.list.reasonEmpty')}
+      </p>
+      {/* 第三行：meta 小字（操作 · 主体 · 相对时间 · 过期倒计时 · namespace · requestId），
+          全是次要辨识信息，小字降灰一行排开，不与前两行争注意力 */}
+      <p className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1.5 pl-6 text-[11px] text-ink-4" title={row.requesterId}>
+        {metaParts.map((part, index) => (
+          <span key={`${part}-${String(index)}`} className="min-w-0">
+            {index > 0 ? <span aria-hidden>· </span> : null}
+            <span className={index === metaParts.length - 1 ? 'font-mono' : ''}>{part}</span>
+          </span>
+        ))}
+      </p>
+    </div>
   )
 }
 
@@ -833,7 +874,14 @@ export default function ApprovalsPage() {
   const queryClient = useQueryClient()
   const [filters, setFilters] = useState<Filters>(initialFilters)
   const [page, setPage] = useState(1)
-  const [action, setAction] = useState<ApprovalAction | null>(null)
+  // 行内快操作与详情抽屉共用同一套确认流：动作必须携带目标申请编号——
+  // 行内按钮的申请不一定是抽屉里展开的那一条，不能只按路由 requestId 执行。
+  const [action, setAction] = useState<{ type: ApprovalAction; targetId: string } | null>(null)
+  // 批量勾选（requestId 集合）：仅 pending 且 canReject 的行可勾选
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set())
+  const [batchDialogOpen, setBatchDialogOpen] = useState(false)
+  // 「时间已过期但仍 pending」兜底分区：默认收起——失效申请不是待办，不该与可审批行混排
+  const [expiredOpen, setExpiredOpen] = useState(false)
   const listParams = useMemo(
     () => queryFromFilters(filters, page),
     [filters, page],
@@ -849,28 +897,60 @@ export default function ApprovalsPage() {
     refetchInterval: (query) => (query.state.data?.status === 'executing' ? 1000 : false),
   })
   const mutation = useMutation({
-    mutationFn: async ({ type, reason }: { type: ApprovalAction; reason: string }) => {
-      if (requestId === undefined) {
-        throw new Error(t('delivery.approvals.errors.missingRequestId'))
-      }
-      if (type === 'approve') return approveApproval(requestId)
-      if (type === 'reject') return rejectApproval(requestId, reason)
-      return withdrawApproval(requestId)
+    mutationFn: async ({ type, targetId, reason }: { type: ApprovalAction; targetId: string; reason: string }) => {
+      if (type === 'approve') return approveApproval(targetId)
+      if (type === 'reject') return rejectApproval(targetId, reason)
+      return withdrawApproval(targetId)
     },
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
       setAction(null)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['approvals', 'list'] }),
-        detailQuery.refetch(),
+        // 详情抽屉只在动作的正好是其展开的申请时刷新；
+        // 抽屉未开时 detailQuery 处于禁用态，无条件 refetch 会用空串打到列表端点上
+        variables.targetId === requestId ? detailQuery.refetch() : Promise.resolve(),
       ])
     },
     onError: async (error: unknown) => {
       if (isConflictError(error)) {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ['approvals', 'list'] }),
-          detailQuery.refetch(),
-        ])
+        await queryClient.invalidateQueries({ queryKey: ['approvals', 'list'] })
+        if (requestId !== undefined) {
+          await detailQuery.refetch()
+        }
       }
+    },
+  })
+  // 批量拒绝：整批共用一条原因，服务端逐条继续式执行并回传结果矩阵；
+  // 成功行移出选择集，失败行保留勾选便于修正后重试，绝不静默吞掉。
+  const batchMutation = useMutation({
+    mutationFn: ({ requestIds, reason }: { requestIds: string[]; reason: string }) =>
+      batchRejectApprovals(requestIds, reason),
+    onSuccess: async (data) => {
+      setBatchDialogOpen(false)
+      const okIds = data.results.filter((item) => item.ok).map((item) => item.requestId)
+      const failed = data.results.filter((item) => !item.ok)
+      setCheckedIds((prev) => {
+        const next = new Set(prev)
+        for (const id of okIds) {
+          next.delete(id)
+        }
+        return next
+      })
+      if (failed.length === 0) {
+        notifySuccess(t('delivery.approvals.batchResult.allOk', { count: okIds.length }))
+      } else {
+        notifyError(
+          t('delivery.approvals.batchResult.partialFail', {
+            ok: okIds.length,
+            fail: failed.length,
+            error: failed[0]?.error ?? '',
+          }),
+        )
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['approvals', 'list'] }),
+        requestId !== undefined && okIds.includes(requestId) ? detailQuery.refetch() : Promise.resolve(),
+      ])
     },
   })
 
@@ -879,20 +959,93 @@ export default function ApprovalsPage() {
     setPage(1)
   }, [filters])
 
+  useEffect(() => {
+    // 翻页 / 换筛选后勾选集清空：跨页勾选对操作者是隐蔽状态，误伤面太大（与 alert-events 同口径）。
+    setCheckedIds(new Set())
+  }, [filters, page])
+
   const selected = detailQuery.data
   const list = listQuery.data?.items ?? []
   const total = listQuery.data?.total ?? 0
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
+
+  // 防御性分组：sweeper 上线后 pending 视图本不该有时间过期行，
+  // 但 sweeper 是异步动作，在迁移完成前仍以本地时钟即时判定为准——
+  // 时间已过期的 pending 行一律归入底部「已过期」折叠区，不与可审批行混排。
+  const expiredPendingRows = useMemo(
+    () => list.filter((row) => row.status === 'pending' && isApprovalExpired(row)),
+    [list],
+  )
+  const activeRows = useMemo(
+    () => list.filter((row) => !(row.status === 'pending' && isApprovalExpired(row))),
+    [list],
+  )
+  // 全选范围 = 当前可见的可选行：主列表全部可选行 + 过期分区展开时的可选行
+  const visibleSelectableIds = useMemo(() => {
+    const rows = expiredOpen ? [...activeRows, ...expiredPendingRows] : activeRows
+    return rows.filter((row) => row.status === 'pending' && row.canReject === true).map((row) => row.requestId)
+  }, [activeRows, expiredPendingRows, expiredOpen])
+  const allVisibleChecked = visibleSelectableIds.length > 0 && visibleSelectableIds.every((id) => checkedIds.has(id))
+  const someVisibleChecked = visibleSelectableIds.some((id) => checkedIds.has(id))
+
+  const toggleRowChecked = (id: string) => {
+    setCheckedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
+      return next
+    })
+  }
+
+  const toggleSelectAll = () => {
+    setCheckedIds((prev) => {
+      const next = new Set(prev)
+      if (visibleSelectableIds.every((id) => next.has(id))) {
+        for (const id of visibleSelectableIds) {
+          next.delete(id)
+        }
+      } else {
+        for (const id of visibleSelectableIds) {
+          next.add(id)
+        }
+      }
+      return next
+    })
+  }
+
+  const renderCard = (row: ApprovalRequest) => (
+    <ApprovalCard
+      key={row.requestId}
+      row={row}
+      selected={row.requestId === requestId}
+      checked={checkedIds.has(row.requestId)}
+      onToggleChecked={() => {
+        toggleRowChecked(row.requestId)
+      }}
+      onOpen={() => {
+        void navigate(`/approvals/${encodeURIComponent(row.requestId)}`)
+      }}
+      onAction={(type) => {
+        mutation.reset()
+        setAction({ type, targetId: row.requestId })
+      }}
+      actionPending={mutation.isPending || batchMutation.isPending}
+    />
+  )
+
   const actionTitle =
-    action === 'approve'
+    action?.type === 'approve'
       ? t('delivery.approvals.confirm.approveTitle')
-      : action === 'reject'
+      : action?.type === 'reject'
         ? t('delivery.approvals.confirm.rejectTitle')
         : t('delivery.approvals.confirm.withdrawTitle')
   const actionDescription =
-    action === 'approve'
+    action?.type === 'approve'
       ? t('delivery.approvals.confirm.approveDesc')
-      : action === 'reject'
+      : action?.type === 'reject'
         ? t('delivery.approvals.confirm.rejectDesc')
         : t('delivery.approvals.confirm.withdrawDesc')
 
@@ -972,17 +1125,85 @@ export default function ApprovalsPage() {
               </div>
             ) : (
               <>
-                <ApprovalTableHead />
-                {list.map((row) => (
-                  <ApprovalRow
-                    key={row.requestId}
-                    row={row}
-                    selected={row.requestId === requestId}
-                    onOpen={() => {
-                      void navigate(`/approvals/${encodeURIComponent(row.requestId)}`)
-                    }}
-                  />
-                ))}
+                {/* 批量选择条：吸顶常驻——全选/清除选择控制固定在此；
+                    有选择时同条浮出「已选 N 条 + 批量拒绝 + 清除选择」操作区。 */}
+                {visibleSelectableIds.length > 0 ? (
+                  <div
+                    data-slot="approval-batch-bar"
+                    className="sticky top-0 z-10 flex h-9 items-center gap-2 border-b border-border bg-surface-2/70 px-2.5 text-xs text-ink-3"
+                  >
+                    <Checkbox
+                      checked={allVisibleChecked ? true : someVisibleChecked ? 'indeterminate' : false}
+                      disabled={batchMutation.isPending}
+                      onCheckedChange={() => {
+                        toggleSelectAll()
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                      }}
+                      aria-label={t('delivery.approvals.batch.selectAll')}
+                    />
+                    {checkedIds.size > 0 ? (
+                      <>
+                        <span className="tnum font-medium text-ink-2">
+                          {t('delivery.approvals.batch.selectedCount', { count: checkedIds.size })}
+                        </span>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="destructive"
+                          disabled={batchMutation.isPending}
+                          onClick={() => {
+                            batchMutation.reset()
+                            setBatchDialogOpen(true)
+                          }}
+                        >
+                          {t('delivery.approvals.batch.rejectSelected')}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={batchMutation.isPending}
+                          onClick={() => {
+                            setCheckedIds(new Set())
+                          }}
+                        >
+                          {t('delivery.approvals.batch.clearSelection')}
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+                {activeRows.map((row) => renderCard(row))}
+                {/* 过期兜底分区：时间已过期但仍 pending 的行不与可审批行混排，
+                    默认收起；标题带计数与「可批量拒绝清理」提示，展开后可勾选走批量流。 */}
+                {expiredPendingRows.length > 0 ? (
+                  <div className="border-t border-border">
+                    <button
+                      type="button"
+                      className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left text-xs text-ink-3 hover:bg-surface-2"
+                      aria-expanded={expiredOpen}
+                      onClick={() => {
+                        setExpiredOpen((prev) => !prev)
+                      }}
+                    >
+                      <ChevronDown
+                        className={[
+                          'size-3.5 transition-transform duration-200',
+                          expiredOpen ? 'rotate-0' : '-rotate-90',
+                        ].join(' ')}
+                        aria-hidden
+                      />
+                      <span className="font-medium text-ink-2">
+                        {t('delivery.approvals.expiredSection.title')}
+                      </span>
+                      <span className="tnum">({expiredPendingRows.length})</span>
+                      <span className="text-ink-4">· {t('delivery.approvals.expiredSection.hint')}</span>
+                    </button>
+                    {expiredOpen ? expiredPendingRows.map((row) => renderCard(row)) : null}
+                  </div>
+                ) : null}
               </>
             )}
           </ListCard>
@@ -1011,7 +1232,8 @@ export default function ApprovalsPage() {
               detail={selected}
               onAction={(next) => {
                 mutation.reset()
-                setAction(next)
+                // 详情分支只在 requestId 存在时渲染（上方守卫），目标即抽屉当前申请
+                setAction({ type: next, targetId: requestId })
               }}
               actionPending={mutation.isPending}
             />
@@ -1029,6 +1251,7 @@ export default function ApprovalsPage() {
         }}
         closeLabel={t('delivery.approvals.detail.close')}
       />
+      {/* 单条审批确认（批准 / 拒绝 / 撤回）：行内快操作与详情抽屉共用同一弹窗，目标随动作携带 */}
       <ConfirmDialog
         open={action !== null}
         onOpenChange={(open) => {
@@ -1040,20 +1263,41 @@ export default function ApprovalsPage() {
         title={actionTitle}
         description={actionDescription}
         confirmLabel={
-          action === 'approve'
+          action?.type === 'approve'
             ? t('delivery.approvals.actions.approve')
-            : action === 'reject'
+            : action?.type === 'reject'
               ? t('delivery.approvals.actions.reject')
               : t('delivery.approvals.actions.withdraw')
         }
-        confirmVariant={action === 'reject' || action === 'withdraw' ? 'destructive' : 'default'}
-        requireReason={action === 'reject'}
+        confirmVariant={action?.type === 'reject' || action?.type === 'withdraw' ? 'destructive' : 'default'}
+        requireReason={action?.type === 'reject'}
         pending={mutation.isPending}
         errorText={mutation.isError && mutation.error instanceof Error ? mutation.error.message : null}
         onConfirm={({ reason }) => {
           if (action !== null) {
-            mutation.mutate({ type: action, reason })
+            mutation.mutate({ type: action.type, targetId: action.targetId, reason })
           }
+        }}
+      />
+      {/* 批量拒绝确认：强制填写共用理由（与单条拒绝同源校验），
+          网络级失败留在弹窗内回显；逐条失败在结果矩阵里走 toast 反馈 */}
+      <ConfirmDialog
+        open={batchDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !batchMutation.isPending) {
+            setBatchDialogOpen(false)
+            batchMutation.reset()
+          }
+        }}
+        title={t('delivery.approvals.confirm.batchRejectTitle', { count: checkedIds.size })}
+        description={t('delivery.approvals.confirm.batchRejectDesc')}
+        confirmLabel={t('delivery.approvals.batch.rejectSelected')}
+        confirmVariant="destructive"
+        requireReason
+        pending={batchMutation.isPending}
+        errorText={batchMutation.isError && batchMutation.error instanceof Error ? batchMutation.error.message : null}
+        onConfirm={({ reason }) => {
+          batchMutation.mutate({ requestIds: Array.from(checkedIds), reason })
         }}
       />
     </section>
