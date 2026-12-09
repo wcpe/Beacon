@@ -616,6 +616,8 @@ const (
 	ActionApprovalRequest = "approval.request"
 	ActionApprovalApprove = "approval.approve"
 	ActionApprovalReject  = "approval.reject"
+	// 后台清理器把到期 pending 迁移为 expired（detail 注 sweeper 来源与 expiresAt；惰性过期不写本条）。
+	ActionApprovalExpire = "approval.expire"
 	// 运维设置更新（FR-61，热改项真源由 config.yml 移到 DB store，detail 仅记 key + 新值、绝不含密钥，见 ADR-0038）
 	ActionSettingsUpdate = "settings.update"
 	// 配置操作级撤回（FR-116，见 ADR-0051）：撤回下发 / 发布 / 反向抓取 ingest，detail 仅记可逆操作 id / 类型 / scope（不含文件内容）

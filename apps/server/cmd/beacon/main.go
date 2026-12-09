@@ -891,6 +891,9 @@ func run() error {
 	reverseFetchTaskSweeper := service.NewReverseFetchTaskSweeper(reverseFetchTaskService)
 	// 陈旧可逆账目后台清理（FR-116）：周期把创建超可撤回窗口仍 reversible 的账目标 expired 并清空反向快照瞬态。
 	reversibleOpSweeper := service.NewReversibleOperationSweeper(reversibleOpService)
+	// 过期审批迁移清理：周期把 expires_at 已过仍 pending 的审批迁移为 expired（与人工惰性过期同事务路径），
+	// 避免无人决策的申请长期滞留 pending 视图。
+	approvalExpireSweeper := service.NewApprovalExpireSweeper(approvalService)
 	// 失联孤儿告警后台清理（FR-232 降噪）：周期把「不在运行时注册表 + 不在 server 表活动目录 + 超阈值」的实例
 	// 未处理告警自动消解（处理外部删除实例留下的永久 open 告警）。在册实例即使离线再久也绝不会被自动关闭。
 	alertOrphanSweeper := service.NewAlertOrphanSweeper(
@@ -1021,6 +1024,8 @@ func run() error {
 
 	// 启动陈旧可逆账目清理器（FR-116）：常驻 hygiene，把超可撤回窗口仍 reversible 的账目标 expired 并清空反向快照瞬态，随关停信号退出
 	go reversibleOpSweeper.Run(ctx)
+	// 启动过期审批迁移清理器：常驻 hygiene，把到期 pending 审批迁移为 expired 并写审计，随关停信号退出
+	go approvalExpireSweeper.Run(ctx)
 	// 启动失联孤儿告警清理器（FR-232 降噪）：常驻 hygiene，把外部删除实例的未处理告警自动消解，随关停信号退出
 	go alertOrphanSweeper.Run(ctx)
 	// P9 M2：交付中转 blob 清理器（FR-165，spec §4.5.4）：周期清终态超保留期 blob 与上传残留。
