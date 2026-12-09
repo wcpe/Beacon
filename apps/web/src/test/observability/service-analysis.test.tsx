@@ -76,7 +76,7 @@ describe('/service-analysis 服务分析页', () => {
 
     await screen.findByText('选择服务器（可多选对比）')
     await clearDefaultSelection(user)
-    await user.click(await screen.findByRole('checkbox', { name: 'lobby-1' }))
+    await user.click(await screen.findByRole('checkbox', { name: /^lobby-1/ }))
     await waitFor(() => {
       expect(screen.getByText('最新')).toBeInTheDocument()
     })
@@ -99,8 +99,8 @@ describe('/service-analysis 服务分析页', () => {
     await screen.findByText('选择服务器（可多选对比）')
     await clearDefaultSelection(user)
     // 选两台以上才可对比
-    await user.click(await screen.findByRole('checkbox', { name: 'lobby-1' }))
-    await user.click(screen.getByRole('checkbox', { name: 'game-1' }))
+    await user.click(await screen.findByRole('checkbox', { name: /^lobby-1/ }))
+    await user.click(screen.getByRole('checkbox', { name: /^game-1/ }))
 
     // 切到数据对比板块
     await user.click(screen.getByRole('tab', { name: '数据对比' }))
@@ -121,16 +121,16 @@ describe('/service-analysis 服务分析页', () => {
     await screen.findByText('选择服务器（可多选对比）')
     // 首屏应含 lobby-* 与 game-* 在线子服
     await waitFor(() => {
-      expect(screen.getByRole('checkbox', { name: 'lobby-1' })).toBeInTheDocument()
+      expect(screen.getByRole('checkbox', { name: /^lobby-1/ })).toBeInTheDocument()
     })
-    expect(screen.getByRole('checkbox', { name: 'game-1' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /^game-1/ })).toBeInTheDocument()
 
     // 搜索 lobby 后仅剩 lobby-* 候选
     await user.type(screen.getByLabelText('搜索服务器 ID'), 'lobby')
     await waitFor(() => {
-      expect(screen.queryByRole('checkbox', { name: 'game-1' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('checkbox', { name: /^game-1/ })).not.toBeInTheDocument()
     })
-    expect(screen.getByRole('checkbox', { name: 'lobby-1' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /^lobby-1/ })).toBeInTheDocument()
   })
 
   it('huge 场景首屏限制渲染但可搜索并选择第 201 台服务器，数据对比不会误判缺失', async () => {
@@ -145,14 +145,14 @@ describe('/service-analysis 服务分析页', () => {
     await waitFor(() => {
       expect(screen.getAllByRole('checkbox')).toHaveLength(80)
     })
-    expect(screen.queryByRole('checkbox', { name: 'game-0201' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /^game-0201/ })).not.toBeInTheDocument()
 
     const search = screen.getByLabelText('搜索服务器 ID')
     await user.type(search, 'game-0201')
-    await user.click(await screen.findByRole('checkbox', { name: 'game-0201' }))
+    await user.click(await screen.findByRole('checkbox', { name: /^game-0201/ }))
     await user.clear(search)
     await user.type(search, 'game-0202')
-    await user.click(await screen.findByRole('checkbox', { name: 'game-0202' }))
+    await user.click(await screen.findByRole('checkbox', { name: /^game-0202/ }))
     expect(screen.getAllByText('已选 2 台').length).toBeGreaterThan(0)
 
     await user.click(screen.getByRole('tab', { name: '数据对比' }))

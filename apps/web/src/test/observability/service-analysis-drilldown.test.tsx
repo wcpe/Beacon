@@ -226,7 +226,7 @@ describe('/service-analysis 健康快照回放板块', () => {
     // 先清空默认选中，再选一台在线子服（devmock 已知 lobby-1）：
     // 本页在无持久化选中时会默认落一台，直接点 lobby-1 可能是「取消」而不是「选中」。
     await user.click(await screen.findByRole('button', { name: '清空选择' }))
-    await user.click(await screen.findByRole('checkbox', { name: 'lobby-1' }))
+    await user.click(await screen.findByRole('checkbox', { name: /^lobby-1/ }))
     await user.click(screen.getByRole('tab', { name: '健康快照' }))
 
     // 快照卡：时间窗控制 + 权重 rev（normal 场景当前 rev=2）+ 快照点数统计
@@ -246,7 +246,7 @@ describe('/service-analysis 健康快照回放板块', () => {
 
     // 同上：先清空默认选中，避免把「选中」变成「取消」
     await user.click(await screen.findByRole('button', { name: '清空选择' }))
-    await user.click(await screen.findByRole('checkbox', { name: 'lobby-1' }))
+    await user.click(await screen.findByRole('checkbox', { name: /^lobby-1/ }))
     await user.click(screen.getByRole('tab', { name: '健康快照' }))
     await screen.findByText(/个快照点/)
 
