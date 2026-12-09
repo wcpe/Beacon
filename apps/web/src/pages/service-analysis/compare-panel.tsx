@@ -9,12 +9,12 @@ import { GitCompareArrows } from 'lucide-react'
 
 import { TableSkeleton, cn } from '@beacon/ui'
 import PageAsyncSection from '../../features/shared/page-async-section'
-import type { HealthDetail, HealthItem, HealthLevel, ServerItem } from '@beacon/contracts'
+import type { HealthDetail, HealthLevel } from '@beacon/contracts'
 
 import { fetchServers } from '../../api/cluster'
 import { fetchHealthDetail, fetchHealthList } from '../../api/metrics'
 import { fetchPagedItemsByEnvScope, useEnvNamespaceScope, useEnvScopePending, useObservationScopeQuery } from '../../features/env/use-env-scope'
-import { parseServerKeyLiteral } from '../../features/shared/composite-server-key'
+import { compositeKeyOf, parseServerKeyLiteral } from '../../features/shared/composite-server-key'
 
 interface ComparePanelProps {
   // 已选 serverId（顺序稳定）
@@ -91,12 +91,33 @@ export default function ComparePanel({ serverIds }: ComparePanelProps) {
   const dash = t('observability.serviceAnalysis.dash')
 
   const rows = useMemo<CompareRow[]>(() => {
-    const serverMap = new Map<string, ServerItem>((serversQuery.data?.items ?? []).map((s) => [s.serverId, s]))
-    const healthMap = new Map<string, HealthItem>((healthQuery.data?.items ?? []).map((h) => [h.serverId, h]))
+    // 复合身份查找（FR-287）：行数据按 (namespaceId, serverId) 双键索引——
+    // pinned 字面量走复合键精确命中；裸字面量按 serverId 合流旧语义取第一命中。
+    // 否则新选服的对比行整列占位符（审查回归）。
+    const byLiteral = <T,>(rows: readonly T[], nsOf: (row: T) => number, sidOf: (row: T) => string) => {
+      const composite = new Map<string, T>()
+      const bare = new Map<string, T>()
+      for (const row of rows) {
+        composite.set(compositeKeyOf(nsOf(row), sidOf(row)), row)
+        const sid = sidOf(row)
+        if (!bare.has(sid)) {
+          bare.set(sid, row)
+        }
+      }
+      return (literal: string): T | undefined => {
+        const key = parseServerKeyLiteral(literal)
+        return key.pinned && key.namespaceId !== null
+          ? composite.get(compositeKeyOf(key.namespaceId, key.serverId))
+          : bare.get(key.serverId)
+      }
+    }
+    const serverMap = byLiteral(serversQuery.data?.items ?? [], (s) => s.namespaceId, (s) => s.serverId)
+    const healthMap = byLiteral(healthQuery.data?.items ?? [], (h) => h.namespaceId, (h) => h.serverId)
+    // 详情查询与 serverIds 位置一一对应，直接按字面量索引（响应回声是裸 serverId，不能当键用）
     const detailMap = new Map<string, HealthDetail>()
-    detailQueries.forEach((q) => {
+    detailQueries.forEach((q, index) => {
       if (q.data) {
-        detailMap.set(q.data.serverId, q.data)
+        detailMap.set(serverIds[index], q.data)
       }
     })
 
@@ -110,7 +131,7 @@ export default function ComparePanel({ serverIds }: ComparePanelProps) {
         label: t('observability.serviceAnalysis.dims.score'),
         numeric: true,
         cells: serverIds.map((id) => {
-          const s = healthMap.get(id)
+          const s = healthMap(id)
           return { text: s ? s.score.toFixed(0) : dash, num: s ? s.score : null }
         }),
       },
@@ -119,7 +140,7 @@ export default function ComparePanel({ serverIds }: ComparePanelProps) {
         label: t('observability.serviceAnalysis.dims.level'),
         numeric: false,
         cells: serverIds.map((id) => {
-          const s = healthMap.get(id)
+          const s = healthMap(id)
           return { text: s ? levelLabel[s.level] : dash, num: null }
         }),
       },
@@ -128,7 +149,7 @@ export default function ComparePanel({ serverIds }: ComparePanelProps) {
         label: t('observability.serviceAnalysis.dims.schedulable'),
         numeric: false,
         cells: serverIds.map((id) => {
-          const s = healthMap.get(id)
+          const s = healthMap(id)
           return { text: s ? bool(s.schedulable) : dash, num: null }
         }),
       },
@@ -137,7 +158,7 @@ export default function ComparePanel({ serverIds }: ComparePanelProps) {
         label: t('observability.serviceAnalysis.dims.reasons'),
         numeric: false,
         cells: serverIds.map((id) => {
-          const s = healthMap.get(id)
+          const s = healthMap(id)
           const text =
             s && s.reasons.length > 0
               ? s.reasons
@@ -151,26 +172,26 @@ export default function ComparePanel({ serverIds }: ComparePanelProps) {
         key: 'kind',
         label: t('observability.serviceAnalysis.dims.kind'),
         numeric: false,
-        cells: serverIds.map((id) => ({ text: serverMap.get(id)?.kind ?? dash, num: null })),
+        cells: serverIds.map((id) => ({ text: serverMap(id)?.kind ?? dash, num: null })),
       },
       {
         key: 'region',
         label: t('observability.serviceAnalysis.dims.region'),
         numeric: false,
-        cells: serverIds.map((id) => ({ text: serverMap.get(id)?.regionName ?? dash, num: null })),
+        cells: serverIds.map((id) => ({ text: serverMap(id)?.regionName ?? dash, num: null })),
       },
       {
         key: 'zone',
         label: t('observability.serviceAnalysis.dims.zone'),
         numeric: false,
-        cells: serverIds.map((id) => ({ text: serverMap.get(id)?.zoneName ?? dash, num: null })),
+        cells: serverIds.map((id) => ({ text: serverMap(id)?.zoneName ?? dash, num: null })),
       },
       {
         key: 'draining',
         label: t('observability.serviceAnalysis.dims.draining'),
         numeric: false,
         cells: serverIds.map((id) => {
-          const s = serverMap.get(id)
+          const s = serverMap(id)
           return { text: s ? bool(s.draining) : dash, num: null }
         }),
       },
@@ -179,7 +200,7 @@ export default function ComparePanel({ serverIds }: ComparePanelProps) {
         label: t('observability.serviceAnalysis.dims.defaultEntry'),
         numeric: false,
         cells: serverIds.map((id) => {
-          const s = serverMap.get(id)
+          const s = serverMap(id)
           return { text: s ? bool(s.isDefaultEntry) : dash, num: null }
         }),
       },
