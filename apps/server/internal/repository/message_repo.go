@@ -206,19 +206,22 @@ const msgStatsScanCap = 100000
 
 // MessageQuery 是消息元数据跨日并表查询的过滤与游标分页参数（spec §5.2 列表端点）。
 type MessageQuery struct {
-	ServerID       string // 匹配来源 / 解析目标 / 定向目标任一（对齐 devmock 语义）
-	PlayerUUID     string // 匹配按玩家寻址的 target_player
-	Status         string
-	MsgType        string
-	TargetKind     string // server / player / broadcast（FR-180 additive 过滤），空不过滤
-	CrossNamespace *bool  // nil 不过滤
-	NamespaceID    uint
-	NamespaceIDs   []uint
-	Scoped         bool
-	FromMs         int64
-	ToMs           int64
-	Offset         int
-	Limit          int
+	ServerID string // 匹配来源 / 解析目标 / 定向目标任一（对齐 devmock 语义）
+	// ServerNamespaceID 非零时按复合身份精确匹配（FR-287）：
+	// 源侧 (source_server_id, namespace_id)，投递侧 (resolved/target_server_id, 有效目标 namespace)。
+	ServerNamespaceID uint
+	PlayerUUID        string // 匹配按玩家寻址的 target_player
+	Status            string
+	MsgType           string
+	TargetKind        string // server / player / broadcast（FR-180 additive 过滤），空不过滤
+	CrossNamespace    *bool  // nil 不过滤
+	NamespaceID       uint
+	NamespaceIDs      []uint
+	Scoped            bool
+	FromMs            int64
+	ToMs              int64
+	Offset            int
+	Limit             int
 }
 
 // FindByMessageID 由 message_id 直定 msg_trace 日表查单行（免时间范围，spec §4.3）。
@@ -349,8 +352,21 @@ func msgColdKey(row model.MsgTrace) coldCursor {
 func (q MessageQuery) applyMsgFilters(db *gorm.DB) *gorm.DB {
 	db = db.Where("created_at >= ? AND created_at <= ?", msToTime(q.FromMs), msToTime(q.ToMs))
 	if q.ServerID != "" {
-		db = db.Where("source_server_id = ? OR resolved_server_id = ? OR target_server_id = ?",
-			q.ServerID, q.ServerID, q.ServerID)
+		if q.ServerNamespaceID != 0 {
+			// 复合精确匹配：serverId 只在 namespace 内唯一，裸三 OR 会混入跨 namespace 同名服的收发。
+			// 投递侧目标 namespace 的解析：跨域行用 target_namespace_id；同域投递该列为 NULL，
+			// 此时有效目标 namespace = 来源 namespace（行 namespace_id 本身）。
+			db = db.Where(
+				"((source_server_id = ? AND namespace_id = ?) OR "+
+					"((resolved_server_id = ? OR target_server_id = ?) AND "+
+					"(target_namespace_id = ? OR (target_namespace_id IS NULL AND namespace_id = ?))))",
+				q.ServerID, q.ServerNamespaceID,
+				q.ServerID, q.ServerID,
+				q.ServerNamespaceID, q.ServerNamespaceID)
+		} else {
+			db = db.Where("source_server_id = ? OR resolved_server_id = ? OR target_server_id = ?",
+				q.ServerID, q.ServerID, q.ServerID)
+		}
 	}
 	if q.PlayerUUID != "" {
 		db = db.Where("target_player = ?", q.PlayerUUID)

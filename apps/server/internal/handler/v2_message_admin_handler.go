@@ -153,16 +153,22 @@ func (h *V2MessageAdminHandler) List(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	serverNs, err := serverNamespaceQuery(q, q.Get("serverId"))
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
 	page, err := h.queryS.List(service.ListMessagesParams{
-		MessageID:      q.Get("messageId"),
-		CorrelationID:  q.Get("correlationId"),
-		ServerID:       q.Get("serverId"),
-		PlayerUUID:     q.Get("playerUuid"),
-		Status:         q.Get("status"),
-		MsgType:        q.Get("msgType"),
-		TargetKind:     q.Get("targetKind"),
-		CrossNamespace: crossNS,
-		NamespaceIDs:   scope.NamespaceIDs, Scoped: !scope.All,
+		MessageID:         q.Get("messageId"),
+		CorrelationID:     q.Get("correlationId"),
+		ServerID:          q.Get("serverId"),
+		ServerNamespaceID: serverNs,
+		PlayerUUID:        q.Get("playerUuid"),
+		Status:            q.Get("status"),
+		MsgType:           q.Get("msgType"),
+		TargetKind:        q.Get("targetKind"),
+		CrossNamespace:    crossNS,
+		NamespaceIDs:      scope.NamespaceIDs, Scoped: !scope.All,
 		FromMs:          fromMs,
 		ToMs:            toMs,
 		Cursor:          intQuery(q.Get("cursor")),

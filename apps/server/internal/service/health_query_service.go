@@ -8,6 +8,7 @@ import (
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
+	"github.com/wcpe/Beacon/apps/server/internal/repository"
 	"github.com/wcpe/Beacon/apps/server/internal/runtime/healthview"
 	"github.com/wcpe/Beacon/apps/server/internal/runtime/metricwindow"
 )
@@ -27,15 +28,15 @@ const (
 // healthSnapshotQuerier 是快照日表查询的窄依赖（由 repository.HealthSnapshotRepository 实现）。
 // QueryRangeCold / HasArchive 供冷查询（includeArchived）并表与可用性判定（FR-152）。
 type healthSnapshotQuerier interface {
-	QueryRange(serverID string, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error)
-	QueryRangeCold(serverID string, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error)
+	QueryRange(serverID string, pinnedNamespace uint, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error)
+	QueryRangeCold(serverID string, pinnedNamespace uint, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error)
 	HasArchive() bool
 }
 
 // metricSeriesQuerier 是指标日表查询的窄依赖（由 repository.MetricSampleV2Repository 实现）。
 type metricSeriesQuerier interface {
-	QueryRange(serverIDs []string, fromMs, toMs int64, namespaceIDs []uint) ([]model.MetricSampleV2, error)
-	QueryRangeCold(serverIDs []string, fromMs, toMs int64, namespaceIDs []uint) ([]model.MetricSampleV2, error)
+	QueryRange(keys []repository.ServerKey, fromMs, toMs int64, namespaceIDs []uint) ([]model.MetricSampleV2, error)
+	QueryRangeCold(keys []repository.ServerKey, fromMs, toMs int64, namespaceIDs []uint) ([]model.MetricSampleV2, error)
 	HasArchive() bool
 }
 
@@ -196,10 +197,19 @@ func (s *HealthQueryService) HealthDetailInScope(serverID string, scope Observat
 	if serverID == "" {
 		return nil, apperr.ErrInvalidParam
 	}
+	// 复合字面量（FR-287）：pinned 只命中该 namespace 的注册视图；
+	// 裸 serverId 维持范围候选 + 最低 namespace 确定性命中。
+	key, err := ParseServerKey(serverID)
+	if err != nil {
+		return nil, err
+	}
 	var hit *healthview.View
 	views := s.views.List()
 	for i := range views {
-		if views[i].ServerID != serverID || !scope.Contains(views[i].NamespaceID) {
+		if views[i].ServerID != key.ServerID || !scope.Contains(views[i].NamespaceID) {
+			continue
+		}
+		if key.Pinned && views[i].NamespaceID != key.NamespaceID {
 			continue
 		}
 		if hit == nil || views[i].NamespaceID < hit.NamespaceID {
@@ -239,14 +249,15 @@ func scopeNamespaceFilter(scope ObservationScope) []uint {
 // HealthSnapshots 查健康快照回放（serverId 必填；from/to 缺省为最近 1 小时；跨日并表、缺表跳过）。
 // includeArchived 时跨热 / 冷并表（FR-152）：归档不可达即 503（绝不静默只返回热库），否则按 (server_id, ts_ms) 去重并表。
 func (s *HealthQueryService) HealthSnapshots(serverID string, fromMs, toMs int64, includeArchived bool) ([]HealthSnapshotPointView, error) {
-	if serverID == "" {
-		return nil, apperr.ErrInvalidParam
-	}
-	fromMs, toMs, err := s.normalizeQueryRange(fromMs, toMs)
+	key, err := ParseServerKey(serverID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.snapshotRows(serverID, fromMs, toMs, includeArchived, nil)
+	fromMs, toMs, err = s.normalizeQueryRange(fromMs, toMs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.snapshotRows(key, fromMs, toMs, includeArchived, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -259,14 +270,15 @@ func (s *HealthQueryService) HealthSnapshots(serverID string, fromMs, toMs int64
 
 // healthSnapshotsScoped 与 HealthSnapshots 同构但带 namespace 过滤（范围化读取专用）。
 func (s *HealthQueryService) healthSnapshotsScoped(serverID string, fromMs, toMs int64, includeArchived bool, namespaceIDs []uint) ([]HealthSnapshotPointView, error) {
-	if serverID == "" {
-		return nil, apperr.ErrInvalidParam
-	}
-	fromMs, toMs, err := s.normalizeQueryRange(fromMs, toMs)
+	key, err := ParseServerKey(serverID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.snapshotRows(serverID, fromMs, toMs, includeArchived, namespaceIDs)
+	fromMs, toMs, err = s.normalizeQueryRange(fromMs, toMs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.snapshotRows(key, fromMs, toMs, includeArchived, namespaceIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -278,14 +290,18 @@ func (s *HealthQueryService) healthSnapshotsScoped(serverID string, fromMs, toMs
 }
 
 // snapshotRows 按 includeArchived 决定走热库或跨热 / 冷并表（冷查询归档不可达即 503）。
-func (s *HealthQueryService) snapshotRows(serverID string, fromMs, toMs int64, includeArchived bool, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
+func (s *HealthQueryService) snapshotRows(key repository.ServerKey, fromMs, toMs int64, includeArchived bool, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
+	pinned := uint(0)
+	if key.Pinned {
+		pinned = key.NamespaceID
+	}
 	if !includeArchived {
-		return s.snapshots.QueryRange(serverID, fromMs, toMs, namespaceIDs)
+		return s.snapshots.QueryRange(key.ServerID, pinned, fromMs, toMs, namespaceIDs)
 	}
 	if !s.snapshots.HasArchive() {
 		return nil, apperr.ErrArchiveUnavailable
 	}
-	return s.snapshots.QueryRangeCold(serverID, fromMs, toMs, namespaceIDs)
+	return s.snapshots.QueryRangeCold(key.ServerID, pinned, fromMs, toMs, namespaceIDs)
 }
 
 // MetricsKindCountView 是分角色实例计数（total 在册 / online 活性正常即非 lost）。
@@ -331,7 +347,14 @@ func (s *HealthQueryService) MetricsSummary() MetricsSummaryView {
 
 // HealthSnapshotsInScope 在读取日表前验证目标 server 位于冻结范围。
 func (s *HealthQueryService) HealthSnapshotsInScope(serverID string, scope ObservationScope, fromMs, toMs int64, includeArchived bool) ([]HealthSnapshotPointView, error) {
-	if !s.serverInScope(serverID, scope) {
+	key, err := ParseServerKey(serverID)
+	if err != nil {
+		return nil, err
+	}
+	if key.Pinned && !scope.Contains(key.NamespaceID) {
+		return nil, apperr.ErrInstanceNotFound
+	}
+	if !s.serverInScope(key.ServerID, scope) {
 		return nil, apperr.ErrInstanceNotFound
 	}
 	return s.healthSnapshotsScoped(serverID, fromMs, toMs, includeArchived, scopeNamespaceFilter(scope))
@@ -436,19 +459,31 @@ func (s *HealthQueryService) MetricsSeries(p MetricsSeriesParams) (*MetricsSerie
 	if stepSec < minSeriesStepSec {
 		stepSec = minSeriesStepSec
 	}
-	rows, err := s.seriesRows(p.ServerIDs, fromMs, toMs, p.IncludeArchived, p.namespaceIDs)
+	keys, err := ParseServerKeys(p.ServerIDs)
 	if err != nil {
 		return nil, err
 	}
-	byServer := make(map[string][]model.MetricSampleV2, len(p.ServerIDs))
-	for i := range rows {
-		byServer[rows[i].ServerID] = append(byServer[rows[i].ServerID], rows[i])
+	rows, err := s.seriesRows(keys, fromMs, toMs, p.IncludeArchived, p.namespaceIDs)
+	if err != nil {
+		return nil, err
 	}
 	out := &MetricsSeriesView{StepSec: stepSec, Series: make([]MetricsSeriesEntryView, 0, len(p.ServerIDs))}
-	for _, serverID := range p.ServerIDs {
+	// 逐键收集：pinned 键只取 (namespace_id, server_id) 精确命中的行，
+	// 裸键维持跨 namespace 同名服合流的既有语义；响应回显请求原始字面量。
+	for i, key := range keys {
+		matched := make([]model.MetricSampleV2, 0, 64)
+		for j := range rows {
+			if rows[j].ServerID != key.ServerID {
+				continue
+			}
+			if key.Pinned && rows[j].NamespaceID != key.NamespaceID {
+				continue
+			}
+			matched = append(matched, rows[j])
+		}
 		out.Series = append(out.Series, MetricsSeriesEntryView{
-			ServerID: serverID,
-			Points:   aggregateSeriesPoints(byServer[serverID], fromMs, int64(stepSec)*1000),
+			ServerID: p.ServerIDs[i],
+			Points:   aggregateSeriesPoints(matched, fromMs, int64(stepSec)*1000),
 		})
 	}
 	return out, nil
@@ -456,8 +491,17 @@ func (s *HealthQueryService) MetricsSeries(p MetricsSeriesParams) (*MetricsSerie
 
 // MetricsSeriesInScope 在读取指标日表前验证每个目标 server 位于冻结范围。
 func (s *HealthQueryService) MetricsSeriesInScope(p MetricsSeriesParams, scope ObservationScope) (*MetricsSeriesView, error) {
-	for _, serverID := range p.ServerIDs {
-		if !s.serverInScope(serverID, scope) {
+	keys, err := ParseServerKeys(p.ServerIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range keys {
+		// pinned 键除既有在册/资产归属校验外，还要求 pinned namespace 本身落在范围内——
+		// 否则裸语义校验通过（同名他服在册）会把范围外的 pinned 目标放进来。
+		if key.Pinned && !scope.Contains(key.NamespaceID) {
+			return nil, apperr.ErrInstanceNotFound
+		}
+		if !s.serverInScope(key.ServerID, scope) {
 			return nil, apperr.ErrInstanceNotFound
 		}
 	}
@@ -490,14 +534,14 @@ func (s *HealthQueryService) serverInScope(serverID string, scope ObservationSco
 }
 
 // seriesRows 按 includeArchived 决定走热库或跨热 / 冷并表（冷查询归档不可达即 503）。
-func (s *HealthQueryService) seriesRows(serverIDs []string, fromMs, toMs int64, includeArchived bool, namespaceIDs []uint) ([]model.MetricSampleV2, error) {
+func (s *HealthQueryService) seriesRows(keys []repository.ServerKey, fromMs, toMs int64, includeArchived bool, namespaceIDs []uint) ([]model.MetricSampleV2, error) {
 	if !includeArchived {
-		return s.series.QueryRange(serverIDs, fromMs, toMs, namespaceIDs)
+		return s.series.QueryRange(keys, fromMs, toMs, namespaceIDs)
 	}
 	if !s.series.HasArchive() {
 		return nil, apperr.ErrArchiveUnavailable
 	}
-	return s.series.QueryRangeCold(serverIDs, fromMs, toMs, namespaceIDs)
+	return s.series.QueryRangeCold(keys, fromMs, toMs, namespaceIDs)
 }
 
 // normalizeQueryRange 归一化查询时间范围：to 缺省 now、from 缺省 to−1h；

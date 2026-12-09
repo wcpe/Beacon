@@ -1550,6 +1550,24 @@ func intQuery(raw string) int {
 	return value
 }
 
+// serverNamespaceQuery 解析选服伴随参数 serverNamespaceId（FR-287）：
+// 仅在 serverId 同现时有效；单独出现、非正整数或溢出一律 400 INVALID_PARAM——
+// 静默忽略会让调用方以为精确匹配实际却在裸匹配，同名跨 namespace 服数据照常混读。
+func serverNamespaceQuery(q interface{ Get(string) string }, serverID string) (uint, error) {
+	raw := q.Get("serverNamespaceId")
+	if raw == "" {
+		return 0, nil
+	}
+	if serverID == "" {
+		return 0, apperr.ErrInvalidParam
+	}
+	n, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || n == 0 {
+		return 0, apperr.ErrInvalidParam
+	}
+	return uint(n), nil
+}
+
 func nonNegativeIntQuery(raw string) (int, error) {
 	if raw == "" {
 		return 0, nil
