@@ -325,17 +325,20 @@ type ApprovalEvidence struct {
 }
 
 // ApprovalEvidenceLine 是审批详情中的一条脱敏事实。
+// JSON tag 必须保持小写：契约（approval-center / ApprovalSnapshotLine）约定小写键，
+// 缺省大写键会让前端逐行取不到 label/value 而渲染出空白区块。
 type ApprovalEvidenceLine struct {
-	Label string
-	Value string
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 // ApprovalEvidenceDiffLine 是审批快照与当前事实的脱敏差异。
+// 同上：JSON tag 保持小写以对齐 ApprovalDiffLine 契约。
 type ApprovalEvidenceDiffLine struct {
-	Label    string
-	Snapshot string
-	Current  string
-	Changed  bool
+	Label    string `json:"label"`
+	Snapshot string `json:"snapshot"`
+	Current  string `json:"current"`
+	Changed  bool   `json:"changed"`
 }
 
 // ApprovalEvidenceReader 由领域适配器读取当前事实，不得从冻结载荷推断。
