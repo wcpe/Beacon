@@ -26,13 +26,13 @@ type fakeSnapshotQuerier struct {
 	}
 }
 
-func (f *fakeSnapshotQuerier) QueryRange(serverID string, pinnedNamespace uint, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
+func (f *fakeSnapshotQuerier) QueryRange(serverID string, _ uint, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
 	f.got.serverID, f.got.fromMs, f.got.toMs = serverID, fromMs, toMs
 	f.gotNamespaceIDs = namespaceIDs
 	return f.rows, nil
 }
 
-func (f *fakeSnapshotQuerier) QueryRangeCold(serverID string, pinnedNamespace uint, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
+func (f *fakeSnapshotQuerier) QueryRangeCold(serverID string, _ uint, fromMs, toMs int64, namespaceIDs []uint) ([]model.HealthSnapshot, error) {
 	f.coldCalled = true
 	f.gotNamespaceIDs = namespaceIDs
 	f.got.serverID, f.got.fromMs, f.got.toMs = serverID, fromMs, toMs
