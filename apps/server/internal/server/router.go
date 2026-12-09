@@ -58,6 +58,7 @@ type Handlers struct {
 	MCPProtocol       *MCPProtocolHandler
 	MCPInvocation     *handler.MCPInvocationHandler
 	Approval          *handler.ApprovalHandler
+	Notification      *handler.NotificationHandler
 	Command           *handler.CommandHandler
 	Browse            *handler.BrowseHandler
 	Asset             *handler.AssetHandler
@@ -253,6 +254,7 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 			r.Post("/namespace-trusts", h.V2.GrantNamespaceTrust)
 			r.Post("/namespace-trusts/{id}/revoke", h.V2.RevokeNamespaceTrust)
 			registerApprovalRoutes(r, h)
+			registerNotificationRoutes(r, h)
 			r.Post("/approval-requests", h.V2.CreateLifecycleApprovalRequest)
 			if h.MCPOAuth != nil {
 				r.Get("/mcp-clients", h.MCPOAuth.List)

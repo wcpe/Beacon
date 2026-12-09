@@ -197,9 +197,9 @@ func TestExpireStalePendingOneSkipsConcurrentlySettledRow(t *testing.T) {
 		Updates(map[string]any{"status": model.ApprovalStatusRejected, "finished_at": now, "version": seeded.Version + 1}).Error; err != nil {
 		t.Fatalf("构造并发收敛行失败: %v", err)
 	}
-	err := svc.expireStalePendingOne(seeded.ID)
-	if !errors.Is(err, errApprovalExpireRace) {
-		t.Fatalf("并发收敛行应判为竞态跳过，实际 %v", err)
+	migrated, notified, err := svc.expireStalePendingOne(seeded.ID)
+	if migrated || notified || !errors.Is(err, errApprovalExpireRace) {
+		t.Fatalf("并发收敛行应判为竞态跳过，实际 migrated=%v notified=%v err=%v", migrated, notified, err)
 	}
 	row := loadApproval(t, db, seeded.RequestID)
 	if row.Status != model.ApprovalStatusRejected {

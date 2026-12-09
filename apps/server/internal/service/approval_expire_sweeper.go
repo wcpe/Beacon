@@ -93,12 +93,16 @@ func (s *ApprovalService) ExpireStalePending(before time.Time, batchSize int) (i
 	}
 	var migrated int64
 	for _, id := range ids {
-		err := s.expireStalePendingOne(id)
-		if err == nil {
+		migratedRow, notified, err := s.expireStalePendingOne(id)
+		// 通知变更帧只在该行事务提交成功后发布（逐行独立事务，逐行提交后逐行发布）。
+		if notified {
+			s.notifications.PublishChanged()
+		}
+		if migratedRow {
 			migrated++
 			continue
 		}
-		if errors.Is(err, errApprovalExpireRace) {
+		if err == nil || errors.Is(err, errApprovalExpireRace) {
 			continue
 		}
 		return migrated, err
@@ -109,8 +113,10 @@ func (s *ApprovalService) ExpireStalePending(before time.Time, batchSize int) (i
 // expireStalePendingOne 在独立事务内迁移单条过期 pending 审批。
 // 事务内按 id 重读最新行再决策：查询快照与提交之间存在窗口，重读能过滤掉大部分已被并发收敛的行，
 // 其余漏网者由 CAS 兜底；任一环节发现行已不在「可迁移的 pending」态即视为竞态而非失败。
-func (s *ApprovalService) expireStalePendingOne(id uint) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
+// 返回 notified 表示本行事务是否已提交且写入了 approval.expired 通知（供调用方提交后发布变更帧）。
+func (s *ApprovalService) expireStalePendingOne(id uint) (migrated bool, notified bool, err error) {
+	emitted := false
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		req, err := s.repo.WithTx(tx).FindByID(id)
 		if err != nil {
 			return err
@@ -120,15 +126,22 @@ func (s *ApprovalService) expireStalePendingOne(id uint) error {
 			// 行不存在 / 已被并发收敛 / 未过期：不需要迁移。
 			return errApprovalExpireRace
 		}
-		if err := s.expirePending(tx, req, approvalExpireSweeperActor); err != nil {
+		rowEmitted, err := s.expirePending(tx, req, approvalExpireSweeperActor)
+		if err != nil {
 			if errors.Is(err, apperr.ErrIllegalState) {
 				// CAS 落空：并发方已抢先收敛该行。
 				return errApprovalExpireRace
 			}
 			return err
 		}
+		emitted = rowEmitted
 		return s.audit.WithTx(tx).Create(approvalExpireAudit(req))
 	})
+	if err != nil {
+		return false, false, err
+	}
+	// 事务已提交：迁移成立；notified 按事务内通知是否真实写入回报。
+	return true, emitted, nil
 }
 
 // approvalExpireAudit 构造过期迁移审计：detail 注明 sweeper 来源与该行的 expiresAt（不含载荷）。

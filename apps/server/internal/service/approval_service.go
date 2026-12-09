@@ -60,14 +60,15 @@ type SensitiveAccessGrantReference struct {
 
 // ApprovalService 编排统一审批请求。
 type ApprovalService struct {
-	db         *gorm.DB
-	repo       *repository.ApprovalRequestRepository
-	audit      *repository.AuditLogRepository
-	receipts   ApprovalReceiptStore
-	grants     ApprovalSensitiveAccessGrantStore
-	registry   *authz.ApprovalRegistry
-	preparer   ApprovalRequestPreparer
-	workerWake chan struct{}
+	db            *gorm.DB
+	repo          *repository.ApprovalRequestRepository
+	audit         *repository.AuditLogRepository
+	receipts      ApprovalReceiptStore
+	grants        ApprovalSensitiveAccessGrantStore
+	registry      *authz.ApprovalRegistry
+	preparer      ApprovalRequestPreparer
+	notifications approvalNotificationPort
+	workerWake    chan struct{}
 }
 
 // NewApprovalService 构造审批服务。
@@ -98,6 +99,13 @@ func (s *ApprovalService) SetApprovalRequestPreparer(preparer ApprovalRequestPre
 // SetSensitiveAccessGrantStore 注入敏感内容授权查询端口，仅用于成功审批详情的安全投影。
 func (s *ApprovalService) SetSensitiveAccessGrantStore(store ApprovalSensitiveAccessGrantStore) {
 	s.grants = store
+}
+
+// SetNotificationService 注入站内通知写口（通知中心产生器挂钩）。
+// 装配可选：未注入时审批全链路行为与通知中心出现前完全一致（nil 守卫静默跳过）；
+// 通知写入失败绝不阻断审批主流程（仅 WARN，见 emitApprovalNotification）。
+func (s *ApprovalService) SetNotificationService(notifications approvalNotificationPort) {
+	s.notifications = notifications
 }
 
 // Request 创建或复用幂等审批请求。
@@ -147,6 +155,7 @@ func (s *ApprovalService) request(op authz.Operation, payload map[string]any, pr
 	principal = authNormalize(principal)
 	operationKey := normalizeOperationKey(op.Kind)
 	var out model.ApprovalRequest
+	notified := false
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		repo := s.repo.WithTx(tx)
 		existing, e := repo.FindByPrincipalOperationIdempotency(principal.StableKind(), principal.StableID(), operationKey, op.IdempotencyKey)
@@ -187,8 +196,17 @@ func (s *ApprovalService) request(op authz.Operation, payload map[string]any, pr
 			}
 		}
 		out = req
+		// 通知中心挂钩（approval.requested）：同事务写入，快照含风险等级供前端分级显示；
+		// 幂等复用路径（上方 existing 命中）不产生通知——没有新申请就没有新事件。
+		notified = emitApprovalNotification(tx, s.notifications, approvalNotificationInput(&req,
+			model.NotificationTypeApprovalRequested, model.NotificationLevelInfo, reason,
+			map[string]any{"risk": riskLevel, "operationKey": operationKey}))
 		return s.audit.WithTx(tx).Create(approvalAudit(&req, principal.AuditRef(), model.ActionApprovalRequest, model.ResultOK, clientIP, reason))
 	})
+	// 变更帧只在事务提交成功后发布（事务内发布会把未提交状态推给 SSE 订阅者）。
+	if err == nil && notified {
+		s.notifications.PublishChanged()
+	}
 	return out, err
 }
 
@@ -274,6 +292,7 @@ func (s *ApprovalService) markExecuting(ref string, principal auth.Principal, cl
 	principal = authNormalize(principal)
 	var out model.ApprovalRequest
 	expired := false
+	notified := false
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		req, err := findByRef(s.repo.WithTx(tx), ref)
 		if err != nil {
@@ -284,10 +303,13 @@ func (s *ApprovalService) markExecuting(ref string, principal auth.Principal, cl
 		}
 		now := time.Now().UTC()
 		if req.ExpiresAt != nil && now.After(*req.ExpiresAt) {
-			if err := s.expirePending(tx, req, principal.AuditRef()); err != nil {
+			emitted, err := s.expirePending(tx, req, principal.AuditRef())
+			if err != nil {
 				return err
 			}
+			// 惰性过期路径（批准时发现已超时）：expirePending 已同事务产出 approval.expired 通知。
 			expired = true
+			notified = emitted
 			return nil
 		}
 		decider := principal.AuditRef()
@@ -313,28 +335,45 @@ func (s *ApprovalService) markExecuting(ref string, principal auth.Principal, cl
 		req.DecidedAt = &now
 		req.Version = oldVersion + 1
 		out = *req
+		// 通知中心挂钩（approval.decided / outcome=approved）：决策动作在 CAS 成功的同一事务内产出。
+		notified = emitApprovalNotification(tx, s.notifications, approvalNotificationInput(req,
+			model.NotificationTypeApprovalDecided, model.NotificationLevelInfo, "",
+			map[string]any{"outcome": "approved", "decider": decider}))
 		return s.audit.WithTx(tx).Create(approvalAudit(req, principal.AuditRef(), model.ActionApprovalApprove, model.ResultOK, clientIP, ""))
 	})
+	// 惰性过期路径事务已提交但业务语义是「已过期」错误——通知照发（迁移确实发生了）。
+	if err == nil && notified {
+		s.notifications.PublishChanged()
+	}
 	if err == nil && expired {
 		return model.ApprovalRequest{}, apperr.ErrApprovalExpired
 	}
 	return out, err
 }
 
-func (s *ApprovalService) expirePending(tx *gorm.DB, req *model.ApprovalRequest, actor string) error {
+// expirePending 把单条 pending 审批在同一事务内迁移为 expired（CAS + 终态回调）。
+// 返回 notified 表示本事务内是否已写入 approval.expired 通知——调用方须在事务提交成功后
+// 据此决定是否发布通知变更帧（frame 发布严禁发生在事务内）。
+func (s *ApprovalService) expirePending(tx *gorm.DB, req *model.ApprovalRequest, actor string) (notified bool, err error) {
 	oldVersion := req.Version
 	now := time.Now().UTC()
 	res := tx.Model(&model.ApprovalRequest{}).
 		Where("id = ? AND status = ? AND version = ?", req.ID, model.ApprovalStatusPending, oldVersion).
 		Updates(map[string]any{"status": model.ApprovalStatusExpired, "finished_at": now, "version": oldVersion + 1})
 	if res.Error != nil {
-		return res.Error
+		return false, res.Error
 	}
 	if res.RowsAffected != 1 {
-		return apperr.ErrIllegalState
+		return false, apperr.ErrIllegalState
 	}
 	req.Status, req.FinishedAt, req.Version = model.ApprovalStatusExpired, &now, oldVersion+1
-	return s.completeTerminalInTx(tx, req, model.ApprovalStatusExpired, actor)
+	if err := s.completeTerminalInTx(tx, req, model.ApprovalStatusExpired, actor); err != nil {
+		return false, err
+	}
+	// 通知中心挂钩（approval.expired）：清理器与惰性过期两条路径共用本函数，挂钩收口在此一处。
+	return emitApprovalNotification(tx, s.notifications, approvalNotificationInput(req,
+		model.NotificationTypeApprovalExpired, model.NotificationLevelWarning, req.RequestReason,
+		map[string]any{"actor": actor})), nil
 }
 
 // Reject 驳回审批请求。
@@ -345,6 +384,7 @@ func (s *ApprovalService) Reject(ref string, principal auth.Principal, clientIP,
 		return model.ApprovalRequest{}, apperr.ErrApprovalReasonRequired
 	}
 	var out model.ApprovalRequest
+	notified := false
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		req, err := findByRef(s.repo.WithTx(tx), ref)
 		if err != nil {
@@ -376,8 +416,15 @@ func (s *ApprovalService) Reject(ref string, principal auth.Principal, clientIP,
 			return err
 		}
 		out = *req
+		// 通知中心挂钩（approval.decided / outcome=rejected）：快照携带拒绝理由与决策者。
+		notified = emitApprovalNotification(tx, s.notifications, approvalNotificationInput(req,
+			model.NotificationTypeApprovalDecided, model.NotificationLevelWarning, reason,
+			map[string]any{"outcome": "rejected", "decider": decider}))
 		return s.audit.WithTx(tx).Create(approvalAudit(req, principal.AuditRef(), model.ActionApprovalReject, model.ResultOK, clientIP, reason))
 	})
+	if err == nil && notified {
+		s.notifications.PublishChanged()
+	}
 	return out, err
 }
 
@@ -388,6 +435,7 @@ func (s *ApprovalService) Withdraw(ref string, principal auth.Principal, clientI
 		return model.ApprovalRequest{}, apperr.ErrForbidden
 	}
 	var out model.ApprovalRequest
+	notified := false
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		req, err := findByRef(s.repo.WithTx(tx), ref)
 		if err != nil {
@@ -415,8 +463,15 @@ func (s *ApprovalService) Withdraw(ref string, principal auth.Principal, clientI
 			return err
 		}
 		out = *req
+		// 通知中心挂钩（approval.decided / outcome=withdrawn）：撤回人即申请人本人。
+		notified = emitApprovalNotification(tx, s.notifications, approvalNotificationInput(req,
+			model.NotificationTypeApprovalDecided, model.NotificationLevelWarning, "",
+			map[string]any{"outcome": "withdrawn", "decider": principal.AuditRef()}))
 		return s.audit.WithTx(tx).Create(approvalAudit(req, principal.AuditRef(), model.ActionApprovalRequest, model.ResultOK, clientIP, "withdraw"))
 	})
+	if err == nil && notified {
+		s.notifications.PublishChanged()
+	}
 	return out, err
 }
 
