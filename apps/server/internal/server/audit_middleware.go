@@ -157,7 +157,9 @@ var coveredWriteRoutes = map[string]struct{}{
 	// 统一审批请求（FR-206/207）：提审 / 批准 / 驳回 / 撤回均由 ApprovalService 自记专项审计。
 	// 创建端点 POST /admin/v2/approval-requests 经 CreateLifecycleApprovalRequest → requestApproval →
 	// ApprovalService.Request 在事务内自记 ActionApprovalRequest，登记于此使兜底跳过、避免双记。
-	"POST /admin/v2/approval-requests":                                      {},
+	"POST /admin/v2/approval-requests": {},
+	// 批量拒绝逐条走 service.Reject（每条自记 approval.reject 专项审计），登记于此使兜底跳过、避免双记。
+	"POST /admin/v2/approval-requests/batch-reject":                         {},
 	"POST /admin/v2/approval-requests/{requestId}/approve":                  {},
 	"POST /admin/v2/approval-requests/{requestId}/reject":                   {},
 	"POST /admin/v2/approval-requests/{requestId}/withdraw":                 {},
