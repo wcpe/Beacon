@@ -67,12 +67,16 @@ func (h *V2HealthHandler) GetHealthDetail(w http.ResponseWriter, r *http.Request
 		render.WriteError(w, r, err)
 		return
 	}
-	// chi 路径参数不做百分号解码（按转义路径匹配）：前端 encodeURIComponent 后的
-	// 复合字面量 `1%3Alobby-1` 会以编码形态到达，必须解码还原冒号再按复合解析。
-	// 解码失败（非法转义）回落原样——反正不存在的 serverId 一律 404，语义不扩大。
+	// chi 路径参数是否已解码取决于 net/http 是否保留 RawPath：
+	// URL 的转义形态与解码后规范重编码不一致时（如 %3A 解码出冒号）RawPath 非空，
+	// chi 按转义路径匹配、参数仍是编码形态，需要解码一次；
+	// 一致时（如 %25 解码出 % 后重编码相同）RawPath 为空，参数已被 net/http 解码，
+	// 再解码会把 serverId 里的字面量 `%2E` 之类二次吃掉（审查回归）。
 	serverID := chi.URLParam(r, "serverId")
-	if unescaped, uerr := url.PathUnescape(serverID); uerr == nil {
-		serverID = unescaped
+	if r.URL.RawPath != "" {
+		if unescaped, uerr := url.PathUnescape(serverID); uerr == nil {
+			serverID = unescaped
+		}
 	}
 	detail, err := h.query.HealthDetailInScope(serverID, scope)
 	if err != nil {

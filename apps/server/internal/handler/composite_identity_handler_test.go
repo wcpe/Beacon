@@ -156,3 +156,46 @@ func TestHealthDetailEncodedColonPath(t *testing.T) {
 		}
 	}
 }
+
+// TestHealthDetailLiteralPercentServerID serverId 含字面量百分号（如 lobby%2Eblue）时，
+// encodeURIComponent 只转义 % 本身，net/http 解码后的形态与规范重编码一致、RawPath 为空，
+// chi 参数已是解码态——handler 不得二次解码把 %2E 吃掉成点号（round-2 审查回归钉）。
+func TestHealthDetailLiteralPercentServerID(t *testing.T) {
+	db, err := store.Open(config.DatabaseConfig{
+		Driver: "sqlite", DSN: "file:health_detail_pct?mode=memory&cache=shared",
+		MaxOpenConns: 1, MaxIdleConns: 1, ConnMaxLifetimeSec: 60,
+	})
+	if err != nil {
+		t.Fatalf("打开内存 sqlite 失败: %v", err)
+	}
+	t.Cleanup(func() { store.Close(db) })
+
+	views := healthview.NewStore()
+	views.ReplaceAll([]healthview.View{
+		{ServerID: "lobby%2Eblue", NamespaceID: 1, Kind: model.ServerKindBackend, Score: 66},
+		// 同 namespace 再放一台「解码后撞名」的服：若二次解码发生会错命中这台或 404
+		{ServerID: "lobby.blue", NamespaceID: 1, Kind: model.ServerKindBackend, Score: 33},
+	})
+	svc := service.NewHealthQueryService(views, metricwindow.New(metricwindow.DefaultCapacity), nil, nil)
+	h := NewV2HealthHandler(svc, nil, newTestSettings(t, db))
+	r := chi.NewRouter()
+	r.Get("/admin/v2/health/{serverId}", h.GetHealthDetail)
+
+	// encodeURIComponent("lobby%2Eblue") = lobby%252Eblue
+	req := httptest.NewRequest(http.MethodGet, "/admin/v2/health/lobby%252Eblue", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("含字面量百分号的 serverId 应 200，实际 %d body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		ServerID string  `json:"serverId"`
+		Score    float64 `json:"score"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("响应解码失败: %v", err)
+	}
+	if body.ServerID != "lobby%2Eblue" || body.Score != 66 {
+		t.Fatalf("应命中字面量百分号服 lobby%%2Eblue(66)，实际 serverId=%q score=%v", body.ServerID, body.Score)
+	}
+}
