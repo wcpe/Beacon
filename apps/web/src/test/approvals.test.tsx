@@ -53,6 +53,27 @@ function renderPage(initialEntries: string[] = ['/approvals'], scenario: MockSce
   )
 }
 
+/**
+ * 详情抽屉容器：卡片流行内也有「批准并执行 / 拒绝」按钮，
+ * 详情动作断言一律钉在抽屉作用域内，避免被行内按钮干扰。
+ */
+function detailDrawer(): HTMLElement {
+  const drawer = document.querySelector('[data-slot="master-detail-drawer"]')
+  if (!(drawer instanceof HTMLElement)) {
+    throw new Error('详情抽屉未打开')
+  }
+  return drawer
+}
+
+/** 向上取审批卡片容器：用 instanceof 收窄而不是非空断言（仓库 eslint 同时禁用 as 与 !） */
+function approvalCard(element: HTMLElement): HTMLElement {
+  const card = element.closest('[data-slot="approval-card"]')
+  if (!(card instanceof HTMLElement)) {
+    throw new Error('未找到审批卡片容器')
+  }
+  return card
+}
+
 describe('/approvals 审批中心', () => {
   it('渲染待审批列表并保留机器主体行', async () => {
     renderPage()
@@ -74,26 +95,16 @@ describe('/approvals 审批中心', () => {
     expect(screen.queryByRole('combobox', { name: '目标命名空间' })).not.toBeInTheDocument()
   })
 
-  it('审批表头在英文界面显示英文列名', async () => {
-    setLocale('en')
-    await act(async () => {
-      await i18next.changeLanguage('en')
-    })
-    renderPage()
-
-    for (const label of ['Summary', 'Domain', 'Requester', 'Status', 'Expires', 'Created at']) {
-      expect(await screen.findByText(label)).toBeInTheDocument()
-    }
-  })
-
-  it('桌面列表使用卡片内滚动并吸顶自定义表头', async () => {
+  it('桌面列表使用卡片内滚动并吸顶批量选择条', async () => {
     renderPage()
     expect(await screen.findByText('提审变更单 #5002：经济系统配置调优')).toBeInTheDocument()
 
     const scrollArea = document.querySelector('[data-slot="list-card-scroll"]')
     expect(scrollArea).toHaveClass('md:min-h-0', 'md:overflow-y-auto')
     expect(scrollArea).not.toHaveClass('max-h-[calc(100vh-22rem)]')
-    expect(screen.getByText('摘要').parentElement).toHaveClass('sticky', 'top-0', 'z-10')
+    // 列表不再是列对齐表格：无表头列名，批量选择条吸顶取而代之
+    expect(screen.queryByText('摘要')).not.toBeInTheDocument()
+    expect(document.querySelector('[data-slot="approval-batch-bar"]')).toHaveClass('sticky', 'top-0', 'z-10')
   })
 
   it('审批状态保留预选标签并支持输入筛选', async () => {
@@ -194,8 +205,8 @@ describe('/approvals 审批中心', () => {
     renderPage(['/approvals/apr_change_9101'])
     const user = userEvent.setup()
 
-    await screen.findByText('风险与影响')
-    await user.click(screen.getByRole('button', { name: '批准并执行' }))
+    await within(detailDrawer()).findByText('风险与影响')
+    await user.click(within(detailDrawer()).getByRole('button', { name: '批准并执行' }))
     const dialog = await screen.findByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: '批准并执行' }))
 
@@ -205,9 +216,9 @@ describe('/approvals 审批中心', () => {
   it('机器主体隐藏批准和拒绝动作', async () => {
     renderPage(['/approvals/apr_server_9102'])
 
-    expect(await screen.findByText('当前主体没有可执行的审批操作。')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '批准并执行' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '拒绝' })).not.toBeInTheDocument()
+    expect(await within(detailDrawer()).findByText('当前主体没有可执行的审批操作。')).toBeInTheDocument()
+    expect(within(detailDrawer()).queryByRole('button', { name: '批准并执行' })).not.toBeInTheDocument()
+    expect(within(detailDrawer()).queryByRole('button', { name: '拒绝' })).not.toBeInTheDocument()
   })
 
   it('空态区分全局暂无待审批', async () => {
@@ -244,7 +255,7 @@ describe('/approvals 审批中心', () => {
     renderPage(['/approvals/apr_change_9101'])
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: '拒绝' }))
+    await user.click(await within(detailDrawer()).findByRole('button', { name: '拒绝' }))
     const dialog = await screen.findByRole('alertdialog')
     const confirm = within(dialog).getByRole('button', { name: '拒绝' })
     expect(confirm).toBeDisabled()
@@ -267,7 +278,7 @@ describe('/approvals 审批中心', () => {
     renderPage(['/approvals/apr_withdraw_9108'])
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: '撤回' }))
+    await user.click(await within(detailDrawer()).findByRole('button', { name: '撤回' }))
     const dialog = await screen.findByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: '撤回' }))
 
@@ -287,7 +298,7 @@ describe('/approvals 审批中心', () => {
     renderPage(['/approvals/apr_change_9101'])
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: '拒绝' }))
+    await user.click(await within(detailDrawer()).findByRole('button', { name: '拒绝' }))
     const dialog = await screen.findByRole('alertdialog')
     await user.type(within(dialog).getByLabelText('原因'), '第一次拒绝理由')
     await user.click(within(dialog).getByRole('button', { name: '拒绝' }))
@@ -297,7 +308,7 @@ describe('/approvals 审批中心', () => {
     await user.click(within(dialog).getByRole('button', { name: '取消' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 
-    await user.click(screen.getByRole('button', { name: '拒绝' }))
+    await user.click(within(detailDrawer()).getByRole('button', { name: '拒绝' }))
     const reopened = await screen.findByRole('alertdialog')
     expect(within(reopened).queryByText('模拟拒绝失败')).not.toBeInTheDocument()
     expect(within(reopened).getByLabelText('原因')).toHaveValue('')
@@ -318,7 +329,7 @@ describe('/approvals 审批中心', () => {
     renderPage(['/approvals/apr_change_9101'])
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: '批准并执行' }))
+    await user.click(await within(detailDrawer()).findByRole('button', { name: '批准并执行' }))
     const dialog = await screen.findByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: '批准并执行' }))
 
@@ -331,8 +342,8 @@ describe('/approvals 审批中心', () => {
   it('快照漂移时禁用批准并给出重新申请原因', async () => {
     renderPage(['/approvals/apr_drift_9106'])
 
-    expect(await screen.findByText('当前事实已漂移，需按当前事实重新申请')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '批准并执行' })).toBeDisabled()
+    expect(await within(detailDrawer()).findByText('当前事实已漂移，需按当前事实重新申请')).toBeInTheDocument()
+    expect(within(detailDrawer()).getByRole('button', { name: '批准并执行' })).toBeDisabled()
   })
 
   it('执行中申请轮询到最终结果', async () => {
@@ -342,6 +353,171 @@ describe('/approvals 审批中心', () => {
     expect(await screen.findByText('执行中', { selector: '[data-slot="badge"]' })).toBeInTheDocument()
     expect(await screen.findByText('已完成', { selector: '[data-slot="badge"]' })).toBeInTheDocument()
   }, 5_000)
+
+  it('卡片行三段式：摘要大字、理由行与 meta 行，行内快操作齐备', async () => {
+    renderPage()
+    const summary = await screen.findByText('提审变更单 #5002：经济系统配置调优')
+    // 摘要是唯一视觉焦点：font-medium 加粗
+    expect(summary).toHaveClass('font-medium')
+    const card = approvalCard(summary)
+    expect(card).toHaveAttribute('role', 'button')
+    // 第二行理由（决策依据）与第三行 meta（requestId 审计关联键）同在卡片内
+    expect(within(card).getByText('按变更窗口执行，需统一审批留痕')).toBeInTheDocument()
+    expect(within(card).getByText(/apr_change_9101/)).toBeInTheDocument()
+    // 行内快操作：批准 / 拒绝按钮与勾选框（该行 pending 且 canReject）
+    expect(within(card).getByRole('button', { name: '批准并执行' })).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '拒绝' })).toBeInTheDocument()
+    expect(within(card).getByRole('checkbox')).toBeInTheDocument()
+    // 机器主体行（canApprove/canReject 为 false）不渲染行内按钮与勾选框
+    const machineCard = approvalCard(screen.getByText('归档离线 backend-37，退出默认观测范围'))
+    expect(within(machineCard).queryByRole('button', { name: '批准并执行' })).not.toBeInTheDocument()
+    expect(within(machineCard).queryByRole('checkbox')).not.toBeInTheDocument()
+  })
+
+  it('行内批准走统一批准端点且不打开详情抽屉', async () => {
+    let called = false
+    server.use(
+      http.post('*/admin/v2/approval-requests/apr_change_9101/approve', () => {
+        called = true
+        return HttpResponse.json({ requestId: 'apr_change_9101', status: 'executing' }, { status: 202 })
+      }),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    const card = approvalCard(await screen.findByText('提审变更单 #5002：经济系统配置调优'))
+    await user.click(within(card).getByRole('button', { name: '批准并执行' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: '批准并执行' }))
+
+    expect(called).toBe(true)
+    // 行内快操作不打开详情抽屉：drawer 始终未出现
+    expect(document.querySelector('[data-slot="master-detail-drawer"]')).toBeNull()
+  })
+
+  it('行内勾选不触发详情打开', async () => {
+    renderPage()
+    const user = userEvent.setup()
+
+    const card = approvalCard(await screen.findByText('提审变更单 #5002：经济系统配置调优'))
+    const checkbox = within(card).getByRole('checkbox')
+    await user.click(checkbox)
+
+    expect(checkbox).toBeChecked()
+    expect(screen.getByText('已选 1 条')).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="master-detail-drawer"]')).toBeNull()
+  })
+
+  it('时间过期的 pending 申请归入底部已过期折叠区', async () => {
+    renderPage()
+    const user = userEvent.setup()
+
+    // 先等主列表加载完成，再断言分区行为
+    await screen.findByText('提审变更单 #5002：经济系统配置调优')
+    // 默认收起：apr_evidence_9107 的摘要不出现，分区标题带计数与清理提示
+    expect(screen.queryByText('证据已过期的配置发布申请')).not.toBeInTheDocument()
+    expect(screen.getByText(/可批量拒绝清理/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /可批量拒绝清理/ }))
+
+    // 展开后过期行可见，且行内拒绝仍可用（过期行清理通道）；批准按钮被禁用
+    const expiredCard = approvalCard(await screen.findByText('证据已过期的配置发布申请'))
+    expect(within(expiredCard).getByRole('button', { name: '拒绝' })).toBeEnabled()
+    expect(within(expiredCard).getByRole('button', { name: '批准并执行' })).toBeDisabled()
+    // 已过期徽标保留红色语义
+    expect(within(expiredCard).getByText('已过期', { selector: '[data-slot="badge"]' })).toBeInTheDocument()
+
+    // 再点收起：过期行重新隐藏
+    await user.click(screen.getByRole('button', { name: /可批量拒绝清理/ }))
+    expect(screen.queryByText('证据已过期的配置发布申请')).not.toBeInTheDocument()
+  })
+
+  it('批量选择后批量拒绝：整批共用理由调用 batch-reject 端点并清空选择', async () => {
+    const seen: { requestIds: string[]; reason: string }[] = []
+    server.use(
+      http.post('*/admin/v2/approval-requests/batch-reject', async ({ request }) => {
+        seen.push((await request.json()) as { requestIds: string[]; reason: string })
+        return HttpResponse.json({
+          results: [
+            { requestId: 'apr_change_9101', ok: true },
+            { requestId: 'apr_withdraw_9108', ok: true },
+          ],
+        })
+      }),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    // 勾选两行：9101 与 9108（均 pending 且 canReject）
+    const card9101 = approvalCard(await screen.findByText('提审变更单 #5002：经济系统配置调优'))
+    await user.click(within(card9101).getByRole('checkbox'))
+    const card9108 = approvalCard(screen.getByText('重新启用已禁用身份 identity-disabled-8'))
+    await user.click(within(card9108).getByRole('checkbox'))
+    expect(screen.getByText('已选 2 条')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '批量拒绝' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText('批量拒绝 2 条申请')).toBeInTheDocument()
+    // 共用理由必填：不填时确认按钮禁用
+    const confirm = within(dialog).getByRole('button', { name: '批量拒绝' })
+    expect(confirm).toBeDisabled()
+    await user.type(within(dialog).getByLabelText('原因'), '变更窗口已关闭')
+    await user.click(confirm)
+
+    await waitFor(() => {
+      expect(seen).toHaveLength(1)
+    })
+    expect(seen[0]?.reason).toBe('变更窗口已关闭')
+    expect(seen[0]?.requestIds).toEqual(expect.arrayContaining(['apr_change_9101', 'apr_withdraw_9108']))
+    // 全部成功后选择集清空，计数条消失
+    await waitFor(() => {
+      expect(screen.queryByText('已选 2 条')).not.toBeInTheDocument()
+    })
+  })
+
+  it('批量拒绝部分失败时失败行保留勾选', async () => {
+    server.use(
+      http.post('*/admin/v2/approval-requests/batch-reject', () =>
+        HttpResponse.json({
+          results: [
+            { requestId: 'apr_change_9101', ok: true },
+            { requestId: 'apr_withdraw_9108', ok: false, error: '审批状态已变化' },
+          ],
+        }),
+      ),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    const card9101 = approvalCard(await screen.findByText('提审变更单 #5002：经济系统配置调优'))
+    await user.click(within(card9101).getByRole('checkbox'))
+    const card9108 = approvalCard(screen.getByText('重新启用已禁用身份 identity-disabled-8'))
+    await user.click(within(card9108).getByRole('checkbox'))
+
+    await user.click(screen.getByRole('button', { name: '批量拒绝' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.type(within(dialog).getByLabelText('原因'), '统一清理')
+    await user.click(within(dialog).getByRole('button', { name: '批量拒绝' }))
+
+    // 成功行移出选择集、失败行保留：计数从 2 变 1
+    await waitFor(() => {
+      expect(screen.getByText('已选 1 条')).toBeInTheDocument()
+    })
+  })
+
+  it('全选与清除选择只作用于当前可见可选行', async () => {
+    renderPage()
+    const user = userEvent.setup()
+
+    await screen.findByText('提审变更单 #5002：经济系统配置调优')
+    const selectAll = screen.getByRole('checkbox', { name: '全选可批量操作的申请' })
+    await user.click(selectAll)
+    // 主列表可选行：9101 / 9106 / 9108 共 3 条（9102 机器主体不可选；
+    // 9107 在已过期折叠区内且未展开，不计入可见范围）
+    expect(screen.getByText('已选 3 条')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '清除选择' }))
+    expect(screen.queryByText(/已选 \d+ 条/)).not.toBeInTheDocument()
+  })
 })
 
 // issue #148：筛选与无障碍文案必须来自 i18n，不得硬编码中文。
@@ -427,8 +603,8 @@ describe('/approvals 文案 i18n 守护', () => {
     // 详情主从视图的关闭按钮与面板无障碍名称
     expect(screen.getByRole('button', { name: 'Close detail' })).toBeInTheDocument()
 
-    // 审批动作按钮
-    await user.click(screen.getByRole('button', { name: 'Approve and run' }))
+    // 审批动作按钮（钉在抽屉作用域内：卡片流行内也有同名按钮）
+    await user.click(within(detailDrawer()).getByRole('button', { name: 'Approve and run' }))
     const dialog = await screen.findByRole('alertdialog')
     expect(within(dialog).getByText('Confirm approve and run')).toBeInTheDocument()
     expect(

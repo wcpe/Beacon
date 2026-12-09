@@ -1275,6 +1275,22 @@ export const delivery = {
       clearFilters: '清除筛选',
       namespaceGlobal: '全局',
       namespaceRef: 'namespace {{id}}',
+      // 卡片 meta 行：{{time}} 为 timeUntil 倒计时；已过期行由「已过期」徽标表达，不再重复倒计时
+      expiryMeta: '{{time}}过期',
+      reasonEmpty: '未填写申请理由',
+    },
+    // 批量选择 / 批量拒绝（仅 pending 且可拒绝的行可勾选）
+    batch: {
+      selectAll: '全选可批量操作的申请',
+      selectRow: '选择申请 {{id}}',
+      selectedCount: '已选 {{count}} 条',
+      rejectSelected: '批量拒绝',
+      clearSelection: '清除选择',
+    },
+    // 「时间已过期但仍 pending」的兜底分区：sweeper 上线后理论上不该有，防御性分组折叠展示
+    expiredSection: {
+      title: '已过期',
+      hint: '可批量拒绝清理',
     },
     // 申请状态（筛选选项、状态徽标、时间线条目类型回退共用）
     status: {
@@ -1357,6 +1373,13 @@ export const delivery = {
       approveDesc: '批准只调用统一审批 API，服务端将自动创建执行任务。',
       rejectDesc: '拒绝后申请进入终态，必须填写原因。',
       withdrawDesc: '撤回后申请进入终态，原因可选。',
+      batchRejectTitle: '批量拒绝 {{count}} 条申请',
+      batchRejectDesc: '所选申请将全部进入终态，必须填写共用拒绝原因。',
+    },
+    // 批量拒绝结果反馈（toast）：逐条继续式执行，失败行逐条回报不静默
+    batchResult: {
+      allOk: '已拒绝 {{count}} 条申请',
+      partialFail: '已拒绝 {{ok}} 条，失败 {{fail}} 条：{{error}}',
     },
     // 前端内部错误（缺申请编号时会在确认弹窗内回显）
     errors: {

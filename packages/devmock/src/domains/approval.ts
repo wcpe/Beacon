@@ -3,6 +3,8 @@
 
 import { HttpResponse, type HttpHandler } from 'msw'
 import type {
+  ApprovalBatchRejectRequest,
+  ApprovalBatchRejectResponse,
   ApprovalListResponse,
   ApprovalPrincipalType,
   ApprovalRequest,
@@ -505,6 +507,45 @@ async function withdraw(info: MockRequestInfo): Promise<Response> {
   return HttpResponse.json(row)
 }
 
+/** 批量拒绝单条上限：与后端 PR-A 口径一致（非空、≤50、reason 必填）。 */
+const BATCH_REJECT_LIMIT = 50
+
+/**
+ * 批量拒绝：整批校验先行（数组非空 / ≤50 / reason 必填），通过后逐条继续式执行，
+ * 单条失败（不存在 / 状态已变化）不阻断其余，结果矩阵逐行回传。
+ */
+async function batchReject(info: MockRequestInfo): Promise<Response> {
+  if (isMachineRequest(info.request)) {
+    return jsonError(403, 'approval_machine_forbidden', '机器主体不能批准或拒绝审批')
+  }
+  const body = await readBody<ApprovalBatchRejectRequest>(info.request)
+  const requestIds = Array.isArray(body.requestIds) ? body.requestIds : []
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
+  if (requestIds.length === 0) {
+    return jsonError(400, 'empty_request_ids', '批量拒绝必须至少包含一条申请编号')
+  }
+  if (requestIds.length > BATCH_REJECT_LIMIT) {
+    return jsonError(400, 'too_many_request_ids', `批量拒绝单批不能超过 ${String(BATCH_REJECT_LIMIT)} 条`)
+  }
+  if (reason === '') {
+    return jsonError(400, 'missing_reason', '批量拒绝必须填写共用原因')
+  }
+  const state = getApprovalState()
+  materializeDeliveryApprovals(state)
+  const results: ApprovalBatchRejectResponse['results'] = requestIds.map((requestId) => {
+    const row = state.rows.find((item) => item.requestId === requestId || String(item.id) === requestId)
+    if (!row) {
+      return { requestId, ok: false, error: '审批申请不存在' }
+    }
+    if (row.status !== 'pending') {
+      return { requestId, ok: false, error: '审批状态已变化' }
+    }
+    touch(row, 'rejected', reason, 'human', 'admin')
+    return { requestId, ok: true }
+  })
+  return HttpResponse.json({ results } satisfies ApprovalBatchRejectResponse)
+}
+
 async function createDemoApproval(info: MockRequestInfo): Promise<Response> {
   const body = await readBody<DemoApprovalRequestInput>(info.request)
   const allowed = new Set<DemoApprovalRequestInput['operationKey']>(['agent.command.resync', 'agent.command.tail_logs', 'agent.command.fs_browse', 'config.sensitive_plaintext_read', 'message.payload.read'])
@@ -559,6 +600,7 @@ function consumeDemoGrant(info: MockRequestInfo): Response {
 
 export const approvalHandlers: HttpHandler[] = [
   mockPost('/admin/v2/approval-requests', createDemoApproval),
+  mockPost('/admin/v2/approval-requests/batch-reject', batchReject),
   mockPost('/_demo/approval-requests/:requestId/sensitive-access/consume', consumeDemoGrant),
   mockGet('/admin/v2/approval-requests', ({ request }) => listApprovals(request)),
   mockGet('/admin/v2/approvals', ({ request }) => listApprovals(request)),
