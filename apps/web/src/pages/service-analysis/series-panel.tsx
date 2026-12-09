@@ -21,6 +21,7 @@ import {
   TableSkeleton,
 } from '@beacon/ui'
 import PageAsyncSection from '../../features/shared/page-async-section'
+import { keyMatchesRoster } from '../../features/shared/composite-server-key'
 import type { MetricsSeriesPoint } from '@beacon/contracts'
 
 import { fetchMetricsSeriesForServers } from '../../api/metrics'
@@ -109,13 +110,12 @@ export default function SeriesPanel({
     enabled: !envPending,
     staleTime: 60_000,
   })
-  const inScopeIds = useMemo(
-    () => new Set((scopeRoster.data ?? []).map((item) => item.serverId)),
-    [scopeRoster.data],
-  )
+  // 名册求交按复合身份匹配（FR-287）：pinned 键要求 (namespaceId, serverId) 双命中，
+  // 裸键维持 serverId 合流旧语义——同名跨 namespace 服的 pinned 选服不会被异 namespace 名册行误放。
+  const rosterRows = useMemo(() => scopeRoster.data ?? [], [scopeRoster.data])
   const effectiveIds = useMemo(
-    () => (scopeRoster.data === undefined ? serverIds : serverIds.filter((id) => inScopeIds.has(id))),
-    [serverIds, inScopeIds, scopeRoster.data],
+    () => (scopeRoster.data === undefined ? serverIds : serverIds.filter((id) => keyMatchesRoster(id, rosterRows))),
+    [serverIds, rosterRows, scopeRoster.data],
   )
   const effectiveJoined = effectiveIds.join(',')
   const query = useQuery({

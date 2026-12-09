@@ -14,6 +14,7 @@ import type { HealthDetail, HealthItem, HealthLevel, ServerItem } from '@beacon/
 import { fetchServers } from '../../api/cluster'
 import { fetchHealthDetail, fetchHealthList } from '../../api/metrics'
 import { fetchPagedItemsByEnvScope, useEnvNamespaceScope, useEnvScopePending, useObservationScopeQuery } from '../../features/env/use-env-scope'
+import { parseServerKeyLiteral } from '../../features/shared/composite-server-key'
 
 interface ComparePanelProps {
   // 已选 serverId（顺序稳定）
@@ -245,11 +246,20 @@ export default function ComparePanel({ serverIds }: ComparePanelProps) {
                   <th className="sticky left-0 z-10 bg-surface-2/95 px-3 py-2.5 text-left text-xs font-semibold text-ink-3">
                     {t('observability.serviceAnalysis.dimension')}
                   </th>
-                  {serverIds.map((id) => (
-                    <th key={id} className="px-3 py-2.5 text-left font-mono text-xs font-semibold text-ink-1">
-                      {id}
-                    </th>
-                  ))}
+                  {serverIds.map((id) => {
+                    // 复合键（FR-287）显示裸 serverId + namespace 徽标，跨 namespace 同名列可辨识
+                    const key = parseServerKeyLiteral(id)
+                    return (
+                      <th key={id} className="px-3 py-2.5 text-left font-mono text-xs font-semibold text-ink-1">
+                        <span className="inline-flex items-center gap-1">
+                          {key.serverId}
+                          {key.pinned && (
+                            <span className="rounded bg-surface-3 px-1 text-[10px] font-normal text-ink-3">ns{key.namespaceId}</span>
+                          )}
+                        </span>
+                      </th>
+                    )
+                  })}
                 </tr>
               </thead>
               <tbody>

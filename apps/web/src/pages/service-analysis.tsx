@@ -17,6 +17,7 @@ import {
 import PageTitle from '../shell/page-title'
 import { fetchAllHealthList } from '../api/metrics'
 import { useObservationScopeQuery } from '../features/env/use-env-scope'
+import { compositeKeyOf } from '../features/shared/composite-server-key'
 import ComparePanel from './service-analysis/compare-panel'
 import DecisionsPanel from './service-analysis/decisions-panel'
 import ServerPicker from './service-analysis/server-picker'
@@ -89,7 +90,8 @@ export default function ServiceAnalysisPage() {
       items.find((i) => i.level !== 'unhealthy')
     bootstrappedRef.current = true
     if (pick !== undefined) {
-      setServiceAnalysisSelected([pick.serverId])
+      // 复合键持久化（FR-287）：跨 namespace 同名服下兜底首选项也必须精确到本 namespace
+      setServiceAnalysisSelected([compositeKeyOf(pick.namespaceId, pick.serverId)])
     }
   }, [persistedIds, bootstrapServers.data, deepLinkIds])
   const [step, setStep] = useState(60)

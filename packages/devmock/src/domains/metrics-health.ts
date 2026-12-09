@@ -39,7 +39,7 @@ import { getClusterState, type ClusterState, type ServerRow } from '../data/clus
 import type { MockScenario } from '../scenario'
 import { defineScenarioStore } from '../store'
 import { scopedNamespaceIds } from './observation-scope'
-import { BASE_MS, createRng, hashString, isoOffset, pickOne, uuidFrom } from '../support'
+import { BASE_MS, createRng, hashString, isoOffset, pickOne, uuidFrom, parseServerKeyLiteral, serverMatchesKey } from '../support'
 
 const DEFAULT_WEIGHTS: HealthWeightsConfig = {
   weights: { tps: 30, cpu: 20, capacity: 20, conn: 10, latency: 10, alert: 10 },
@@ -319,17 +319,22 @@ export const metricsHealthHandlers: HttpHandler[] = [
     const fromMs = queryTimeMs(url, 'from') ?? toMs - 3_600_000
     const state = getClusterState()
     const scoped = scopedNamespaceIds(url)
+    // 复合字面量逐键解析（FR-287）：pinned 按 (namespaceId, serverId) 精确匹配；裸键合流旧语义。
+    // 响应回显请求原始字面量，与服务端口径一致。
     const serverIds = serverIdRaw
       .split(',')
       .filter((s) => s !== '')
-      .filter((serverId) => {
-        if (scoped === null) return true
-        const server = state.servers.find((item) => item.serverId === serverId)
-        return server !== undefined && scoped.has(server.namespaceId)
+      .filter((literal) => {
+        const server = state.servers.find((item) => serverMatchesKey(item, literal))
+        if (server === undefined) return false
+        return scoped === null || scoped.has(server.namespaceId)
       })
     const response: MetricsSeriesResponse = {
       stepSec,
-      series: serverIds.map((serverId) => ({ serverId, points: seriesPoints(serverId, fromMs, toMs, stepSec) })),
+      series: serverIds.map((literal) => ({
+        serverId: literal,
+        points: seriesPoints(parseServerKeyLiteral(literal).serverId, fromMs, toMs, stepSec),
+      })),
     }
     return HttpResponse.json(response)
   }),
@@ -348,14 +353,14 @@ export const metricsHealthHandlers: HttpHandler[] = [
       }
     }
     const state = getClusterState()
-    const server = state.servers.find((s) => s.serverId === serverId)
+    const server = state.servers.find((s) => serverMatchesKey(s, serverId))
     if (!server) {
       return HttpResponse.json({ items: [] } satisfies HealthSnapshotsResponse)
     }
     const toMs = queryTimeMs(url, 'to') ?? BASE_MS
     const fromMs = queryTimeMs(url, 'from') ?? toMs - 3_600_000
     const config = currentWeights()
-    const rng = createRng(hashString(`snapshot:${serverId}`))
+    const rng = createRng(hashString(`snapshot:${server.serverId}`))
     const base = baseScoreOf(server)
     const items: HealthSnapshotPoint[] = []
     const count = Math.min(Math.floor((toMs - fromMs) / 30_000), 240)
@@ -411,7 +416,7 @@ export const metricsHealthHandlers: HttpHandler[] = [
     const serverId = pathParam(info, 'serverId')
     const state = getClusterState()
     const scoped = scopedNamespaceIds(new URL(info.request.url))
-    const server = state.servers.find((s) => s.serverId === serverId && (scoped === null || scoped.has(s.namespaceId)))
+    const server = state.servers.find((s) => serverMatchesKey(s, serverId) && (scoped === null || scoped.has(s.namespaceId)))
     if (!server) {
       return jsonError(404, 'server_not_found', `server ${serverId} 不存在`)
     }

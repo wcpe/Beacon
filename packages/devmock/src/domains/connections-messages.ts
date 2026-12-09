@@ -262,6 +262,8 @@ export const connectionsMessagesHandlers: HttpHandler[] = [
     const status = queryStr(url, 'status')
     const closeKind = queryStr(url, 'closeKind')
     const namespaceId = queryStr(url, 'namespaceId')
+    // 复合身份伴随参数（FR-287）：serverId 匹配行还须落在指定 namespace（行为真源同服务端）
+    const serverNamespaceId = queryStr(url, 'serverNamespaceId')
     const fromMs = queryTimeMs(url, 'from') ?? 0
     const toMs = queryTimeMs(url, 'to') ?? BASE_MS
     const rows = state.connections.filter((c) => {
@@ -275,6 +277,9 @@ export const connectionsMessagesHandlers: HttpHandler[] = [
         c.firstBackendServerId !== serverId &&
         c.lastBackendServerId !== serverId
       ) {
+        return false
+      }
+      if (serverNamespaceId !== null && serverId !== null && String(c.namespaceId) !== serverNamespaceId) {
         return false
       }
       if (playerUuid !== null && c.playerUuid !== playerUuid) {
@@ -413,6 +418,17 @@ export const connectionsMessagesHandlers: HttpHandler[] = [
         }
         if (serverId !== null && m.sourceServerId !== serverId && m.resolvedServerId !== serverId && m.targetServerId !== serverId) {
           return false
+        }
+        // 复合身份（FR-287）：源侧 (source, 行 namespace) 或投递侧 (target, targetNamespaceId；null 同域投递回落行 namespace)
+        const serverNamespaceId = queryStr(url, 'serverNamespaceId')
+        if (serverNamespaceId !== null && serverId !== null) {
+          const ns = Number(serverNamespaceId)
+          const sourceHit = m.sourceServerId === serverId && m.namespaceId === ns
+          const targetNs = m.targetNamespaceId ?? m.namespaceId
+          const targetHit = (m.resolvedServerId === serverId || m.targetServerId === serverId) && targetNs === ns
+          if (!sourceHit && !targetHit) {
+            return false
+          }
         }
         if (playerUuid !== null && m.targetPlayer !== playerUuid) {
           return false

@@ -59,6 +59,9 @@ export interface ConnectionsQuery {
   // 观测范围（FR-213）：与后端统一 scope 解析对齐；与 serverId 过滤叠加而非互斥
   envId?: number
   namespaceId?: number
+  // serverId 的复合身份伴随参数（FR-287）：点选候选带回的 namespaceId，跨 namespace 同名服精确匹配。
+  // 与上面的 namespaceId（观测范围）语义不同——namespaceId 收窄范围，serverNamespaceId 钉死目标。
+  serverNamespaceId?: number
   // 时间范围（RFC3339）：条件查询必填且跨度 ≤168h；冷查询 ≤ 冷查询上限
   from?: string
   to?: string
@@ -94,6 +97,8 @@ export interface MessagesQuery {
   targetKind?: string
   crossNamespace?: boolean
   namespaceId?: number
+  // serverId 复合身份伴随参数（FR-287），同 ConnectionsQuery.serverNamespaceId
+  serverNamespaceId?: number
   // 时间范围（RFC3339）：条件查询必填且跨度 ≤168h；冷查询 ≤ 冷查询上限
   from?: string
   to?: string

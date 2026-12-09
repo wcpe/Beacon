@@ -157,7 +157,7 @@ describe('/service-analysis 服务分析页', () => {
 
     await user.click(screen.getByRole('tab', { name: '数据对比' }))
     const comparisonTable = await screen.findByRole('table')
-    expect(within(comparisonTable).getByRole('columnheader', { name: 'game-0201' })).toBeInTheDocument()
+    expect(within(comparisonTable).getByRole('columnheader', { name: /game-0201/ })).toBeInTheDocument()
     expect(within(comparisonTable).getByRole('columnheader', { name: '对比维度' })).toBeInTheDocument()
   }, 20_000)
 
