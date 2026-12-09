@@ -158,6 +158,59 @@ function formatTime(value?: string | null): string {
   return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
 }
 
+/**
+ * 相对时间（列表扫读用；绝对时间放 title 悬浮查看）。
+ * 手写分档而不用 Intl.RelativeTimeFormat：输出要跟随 i18n 字典语言而不是浏览器语言。
+ */
+function formatRelativeTime(t: TFunction, value?: string | null): string {
+  if (!value) return '—'
+  const ms = Date.parse(value)
+  if (Number.isNaN(ms)) return '—'
+  const diffMin = Math.round((Date.now() - ms) / 60000)
+  if (diffMin < 1) return t('delivery.approvals.timeAgo.justNow')
+  if (diffMin < 60) return t('delivery.approvals.timeAgo.minutes', { count: diffMin })
+  const diffHour = Math.round(diffMin / 60)
+  if (diffHour < 24) return t('delivery.approvals.timeAgo.hours', { count: diffHour })
+  return t('delivery.approvals.timeAgo.days', { count: Math.round(diffHour / 24) })
+}
+
+/** 距过期的倒计时文案；已过期返回 null（由「已过期」徽标表达，不再重复倒计时） */
+function formatExpiryCountdown(t: TFunction, expiresAt: string | null): string | null {
+  if (expiresAt === null) return null
+  const ms = Date.parse(expiresAt)
+  if (Number.isNaN(ms)) return null
+  const diffMs = ms - Date.now()
+  if (diffMs <= 0) return null
+  const diffMin = Math.round(diffMs / 60000)
+  if (diffMin < 60) return t('delivery.approvals.timeUntil.minutes', { count: Math.max(1, diffMin) })
+  const diffHour = Math.round(diffMin / 60)
+  if (diffHour < 24) return t('delivery.approvals.timeUntil.hours', { count: diffHour })
+  return t('delivery.approvals.timeUntil.days', { count: Math.round(diffHour / 24) })
+}
+
+/**
+ * 申请是否已过期：服务端把 pending 迁移为 expired 是异步动作，
+ * 在迁移完成前列表若只看 status 会把失效申请当成可审批项——以本地时钟即时判定为准。
+ */
+function isApprovalExpired(row: ApprovalRequest): boolean {
+  return row.expiresAt !== null && Date.parse(row.expiresAt) <= Date.now()
+}
+
+/**
+ * 风险徽标的语义色变体：critical/high 用实心语义色成为扫读锚点，
+ * medium/low 回落描边——清一色灰徽章等于没有风险信息。
+ */
+function riskBadgeVariant(risk: ApprovalRequest['riskLevel']): 'crit' | 'warn' | 'outline' {
+  if (risk === 'critical') return 'crit'
+  if (risk === 'high') return 'warn'
+  return 'outline'
+}
+
+/** MCP / API 密钥主体 id 是长随机串，截断展示，完整值放 title */
+function compactId(id: string): string {
+  return id.length > 12 ? `${id.slice(0, 8)}…` : id
+}
+
 function toIso(value: string): string | undefined {
   return value === '' ? undefined : new Date(value).toISOString()
 }
@@ -448,9 +501,11 @@ interface ApprovalRowProps {
 
 /** 审批列表列宽（表头与行共用，保证列对齐）：
  *  编号 / 摘要 / 领域 / 申请主体 / 状态 / 创建时间 / 行尾箭头 */
-const APPROVAL_GRID = 'md:grid-cols-[11rem_minmax(0,1.6fr)_minmax(0,1fr)_8rem_5.5rem_7rem_1.5rem]'
+/** 审批列表列宽（表头与行共用，保证列对齐）：
+ *  摘要(含编号) / 领域 / 申请主体 / 状态 / 过期 / 创建 / 行尾箭头。
+ *  申请编号并入摘要列：编号本身无决策价值，独占一列只会稀释注意力。 */
+const APPROVAL_GRID = 'md:grid-cols-[minmax(0,1.9fr)_minmax(0,0.9fr)_7.5rem_4.5rem_5rem_5rem_1.25rem]'
 
-/** 表头：桌面显示列名，小屏隐藏（小屏行内自带语义） */
 function ApprovalTableHead() {
   const { t } = useTranslation()
   return (
@@ -463,12 +518,12 @@ function ApprovalTableHead() {
         APPROVAL_GRID,
       ].join(' ')}
     >
-      <span>{t('delivery.approvals.columns.requestId')}</span>
       <span>{t('delivery.approvals.columns.summary')}</span>
       <span>{t('delivery.approvals.columns.domain')}</span>
       <span>{t('delivery.approvals.columns.requester')}</span>
       <span>{t('delivery.approvals.columns.status')}</span>
-      <span className="text-right">{t('delivery.approvals.columns.createdAt')}</span>
+      <span>{t('delivery.approvals.columns.expiresAt')}</span>
+      <span>{t('delivery.approvals.columns.createdAt')}</span>
       <span aria-hidden />
     </div>
   )
@@ -476,6 +531,8 @@ function ApprovalTableHead() {
 
 function ApprovalRow({ row, selected, onOpen }: ApprovalRowProps) {
   const { t } = useTranslation()
+  const expired = isApprovalExpired(row)
+  const expiryText = formatExpiryCountdown(t, row.expiresAt)
   const namespace =
     row.namespaceId === null || row.namespaceId === undefined
       ? t('delivery.approvals.list.namespaceGlobal')
@@ -485,57 +542,73 @@ function ApprovalRow({ row, selected, onOpen }: ApprovalRowProps) {
       type="button"
       variant="ghost"
       className={[
-        // 单行等高表格行：列对齐、点击区整行，去掉原来三行堆叠造成的纵向浪费。
-        // 水平内边距与表头保持 px-2.5 一致，否则列起点会错开。
+        // 单行等高表格行：列对齐、点击区整行。过期行整行降透明度，
+        // 扫读时直接跳过——失效申请不是待办。
         'grid h-auto w-full justify-start gap-1 whitespace-normal rounded-none border-b border-border px-2.5 py-2 text-left font-normal hover:bg-surface-2',
         'md:items-center md:gap-3',
         APPROVAL_GRID,
         selected ? 'bg-brand-50 hover:bg-brand-50' : '',
+        expired && row.status === 'pending' ? 'opacity-55' : '',
       ].join(' ')}
       onClick={onOpen}
       aria-current={selected ? 'true' : undefined}
     >
-      {/* 桌面：每列一格；小屏：同一 DOM 顺序流式堆叠，靠 mq 控制显隐 */}
-      <span className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate font-mono text-xs text-ink-3" title={row.requestId}>{row.requestId}</span>
+      {/* 摘要列（双行）：第一行是人类摘要 + 风险锚点徽章；第二行是机器编号，
+          小字降灰——它只是审计关联键，不是扫读焦点。 */}
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-sm font-medium text-ink-1" title={summaryLabel(t, row)}>
+            {summaryLabel(t, row)}
+          </span>
+          <Badge variant={riskBadgeVariant(row.riskLevel)} className="shrink-0 text-[10px]">
+            {riskBadgeLabel(t, row.riskLevel)}
+          </Badge>
+        </span>
+        <span className="truncate font-mono text-[10px] text-ink-4" title={`${row.requestId} · ${namespace}`}>
+          {row.requestId} · {namespace}
+        </span>
       </span>
-      <span className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate text-sm font-medium text-ink-1" title={summaryLabel(t, row)}>{summaryLabel(t, row)}</span>
-        <Badge
-          variant={row.riskLevel === 'critical' ? 'destructive' : 'secondary'}
-          className="shrink-0 text-[10px]"
-        >
-          {riskBadgeLabel(t, row.riskLevel)}
-        </Badge>
-      </span>
-      <span className="flex min-w-0 flex-col md:flex-row md:items-center md:gap-1.5">
+      <span className="flex min-w-0 items-center">
         {/* 领域列显示操作名而非 operationKey：后者是内部标识（identity.allow_reapply），
             直接呈现等于把 i18n key 露给用户；未收录时回落 key 保证可辨识。 */}
-        <span
-          className="truncate text-xs text-ink-2"
-          title={row.operationKey}
-        >
+        <span className="truncate text-xs text-ink-2" title={row.operationKey}>
           {operationLabel(t, row.operationKind) ?? row.operationKey}
         </span>
-        <span className="shrink-0 text-[11px] text-ink-4 md:hidden">{namespace}</span>
       </span>
-      <span className="truncate text-xs text-ink-3">
-        {principalLabel(t, row.requesterType)} · {row.requesterId}
+      {/* 申请主体：类型短标签 + 截断 id；长随机 id 完整值放 title，不占扫读宽度 */}
+      <span className="flex min-w-0 items-baseline gap-1 text-xs text-ink-2">
+        <span className="shrink-0">{principalLabel(t, row.requesterType)} ·</span>
+        <span className="truncate font-mono text-[11px] text-ink-3" title={row.requesterId}>
+          {compactId(row.requesterId)}
+        </span>
       </span>
+      {/* 状态列：已过期的 pending 是最需要视觉区分的——它根本不是待办，
+          用 crit 徽章顶替 pending 描边徽章，避免审批人在失效申请上浪费时间 */}
       <span>
-        <Badge variant="outline" className="text-[10px]">
-          {statusLabel(t, row.status)}
-        </Badge>
+        {expired && row.status === 'pending' ? (
+          <Badge variant="crit" className="text-[10px]">
+            {statusLabel(t, 'expired')}
+          </Badge>
+        ) : (
+          <Badge variant="outline" className="text-[10px]">
+            {statusLabel(t, row.status)}
+          </Badge>
+        )}
       </span>
-      <span className="text-[11px] text-ink-4 md:text-right">{formatTime(row.createdAt)}</span>
-      {/* 可进入暗示：与「创建时间」同处第一行第 7 列。必须排在理由行之前，
-          否则会被理由的 col-span 挤到第二行去 */}
+      {/* 过期列：倒计时文案（绝对时间放 title）；已过期的行这里留空——状态列已表达 */}
+      <span className="text-[11px] text-ink-4" title={row.expiresAt === null ? undefined : formatTime(row.expiresAt)}>
+        {expiryText ?? '—'}
+      </span>
+      <span className="text-[11px] text-ink-4" title={formatTime(row.createdAt)}>
+        {formatRelativeTime(t, row.createdAt)}
+      </span>
       <span className="hidden items-center justify-end text-ink-4 md:flex" aria-hidden>
         <ChevronRight className="size-3.5" />
       </span>
-      {/* 申请理由：第二行整行次要说明（跨全部 7 列） */}
+      {/* 申请理由：第二行整行次要说明，两行截断——单行 truncate 会把理由后半截掉，
+          而理由恰恰是「为什么要批」的决策依据 */}
       {row.requestReason ? (
-        <span className="col-span-full truncate text-[11px] text-ink-4" title={row.requestReason}>
+        <span className="col-span-full line-clamp-2 text-xs leading-5 text-ink-3" title={row.requestReason}>
           {row.requestReason}
         </span>
       ) : null}
@@ -563,74 +636,122 @@ function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps
   const evidenceStatus = detail.evidenceStatus ?? 'available'
   const driftStatus = detail.driftStatus ?? 'none'
   const isPending = detail.status === 'pending'
+  const expired = isApprovalExpired(detail)
   const canApprove =
     detail.canApprove === true &&
     driftStatus === 'none' &&
     evidenceStatus === 'available' &&
-    (detail.expiresAt === null || Date.parse(detail.expiresAt) > Date.now())
+    !expired
   const blockedReason =
     driftStatus === 'detected'
       ? t('delivery.approvals.detail.blocked.drift')
       : evidenceStatus !== 'available'
         ? t('delivery.approvals.detail.blocked.evidence')
-        : detail.expiresAt !== null && Date.parse(detail.expiresAt) <= Date.now()
+        : expired
           ? t('delivery.approvals.detail.blocked.expired')
           : null
 
+  // 风险与影响三段文案：过滤空串、去重、剔除与头部摘要同文的行——
+  // 服务端快照回落（kind + 资源路径）与摘要逐字相同，重复铺三遍等于没有信息。
+  const summary = summaryLabel(t, detail)
+  const riskLines = [detail.riskSummary, impactLabel(t, detail), detail.securitySummary]
+    .filter((line): line is string => typeof line === 'string' && line !== '')
+    .filter((line, index, all) => line !== summary && all.indexOf(line) === index)
+
+  const snapshotLines = detail.frozenPayloadSummary ?? []
+  const factLines = detail.currentFactsSummary ?? []
+  const diffLines = detail.currentDiff ?? []
+  const evidenceUnavailable = evidenceStatus !== 'available'
+
   return (
     <div className="flex min-h-full flex-col gap-4">
-      <div className="grid gap-1">
-        <div className="font-mono text-xs text-ink-3">{detail.requestId}</div>
-        <div className="text-sm font-semibold text-ink-1">{summaryLabel(t, detail)}</div>
+      {/* 头部三行分三层：摘要是唯一大标题（抽屉标题只放操作名，不再重复全文）；
+          徽章行承载状态与风险锚点；编号/哈希/过期时间合并为一行机器元信息。 */}
+      <div className="grid gap-1.5">
+        <div className="text-sm font-semibold leading-5 text-ink-1">{summary}</div>
         <div className="flex flex-wrap gap-2">
-          <Badge variant="outline">{statusLabel(t, detail.status)}</Badge>
-          <Badge variant={detail.riskLevel === 'critical' ? 'destructive' : 'secondary'}>
-            {riskBadgeLabel(t, detail.riskLevel)}
-          </Badge>
+          <Badge variant={riskBadgeVariant(detail.riskLevel)}>{riskBadgeLabel(t, detail.riskLevel)}</Badge>
+          {expired && isPending ? (
+            <Badge variant="crit">{statusLabel(t, 'expired')}</Badge>
+          ) : (
+            <Badge variant="outline">{statusLabel(t, detail.status)}</Badge>
+          )}
+        </div>
+        <div className="truncate font-mono text-[10px] text-ink-4" title={`${detail.requestId} · ${detail.frozenPayloadSha256}`}>
+          {detail.requestId}
+          {detail.expiresAt !== null ? ` · ${t('delivery.approvals.detail.expiresAt', { time: formatTime(detail.expiresAt) })}` : ''}
         </div>
       </div>
-      <DetailSection title={t('delivery.approvals.detail.sections.riskImpact')}>
-        <p className="text-sm text-ink-2">{detail.riskSummary}</p>
-        <p className="text-sm text-ink-2">{impactLabel(t, detail)}</p>
-        <p className="text-sm text-ink-2">{detail.securitySummary}</p>
-      </DetailSection>
-      <DetailSection title={t('delivery.approvals.detail.sections.snapshot')}>
-        <dl className="grid gap-1 text-sm">
-          {(detail.frozenPayloadSummary ?? []).map((line) => (
-            <div className="grid grid-cols-[7rem_1fr] gap-2" key={line.label}>
-              <dt className="text-ink-3">{line.label}</dt>
-              <dd className="text-ink-1">{line.value}</dd>
-            </div>
+      {/* 过期横幅：失效申请的「已过期」是比快照内容更重要的第一信息，
+          放最顶部而不是埋在按钮上方的一行小字里 */}
+      {expired && isPending ? (
+        <p className="flex items-start gap-2 rounded-md border border-crit-bd bg-crit-bg px-2.5 py-2 text-sm text-crit">
+          <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+          {t('delivery.approvals.detail.expiredBanner')}
+        </p>
+      ) : null}
+      {riskLines.length > 0 ? (
+        <DetailSection title={t('delivery.approvals.detail.sections.riskImpact')}>
+          {riskLines.map((line) => (
+            <p className="text-sm text-ink-2" key={line}>{line}</p>
           ))}
-        </dl>
-      </DetailSection>
-      <DetailSection title={t('delivery.approvals.detail.sections.currentFacts')}>
-        <dl className="grid gap-1 text-sm">
-          {(detail.currentFactsSummary ?? []).map((line) => (
-            <div className="grid grid-cols-[7rem_1fr] gap-2" key={line.label}>
-              <dt className="text-ink-3">{line.label}</dt>
-              <dd className="text-ink-1">{line.value}</dd>
-            </div>
-          ))}
-        </dl>
-      </DetailSection>
-      <DetailSection title={t('delivery.approvals.detail.sections.diff')}>
-        <div className="grid gap-2 text-sm">
-          {(detail.currentDiff ?? []).map((line) => (
-            <div
-              className={[
-                'grid grid-cols-[7rem_1fr_1fr] gap-2 rounded-md px-2 py-1',
-                line.changed ? 'bg-destructive/10 text-destructive' : 'bg-muted/50',
-              ].join(' ')}
-              key={line.label}
-            >
-              <span>{line.label}</span>
-              <span>{line.snapshot}</span>
-              <span>{line.current}</span>
-            </div>
-          ))}
-        </div>
-      </DetailSection>
+        </DetailSection>
+      ) : null}
+      {snapshotLines.length > 0 ? (
+        <DetailSection title={t('delivery.approvals.detail.sections.snapshot')}>
+          <dl className="grid gap-1 text-sm">
+            {snapshotLines.map((line) => (
+              <div className="grid grid-cols-[7rem_1fr] gap-2" key={line.label}>
+                <dt className="text-ink-3">{line.label}</dt>
+                <dd className="break-all text-ink-1">{line.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </DetailSection>
+      ) : null}
+      {/* 实时证据不可用时合并为一个说明性空态：空标题区块比「暂无数据」更误导，
+          审批人会以为是数据丢了而不是该操作类型不提供实时事实 */}
+      {evidenceUnavailable ? (
+        <DetailSection title={t('delivery.approvals.detail.sections.currentFacts')}>
+          <p className="rounded-md bg-muted px-2.5 py-2 text-xs leading-5 text-ink-3">
+            {t('delivery.approvals.detail.evidenceUnavailable')}
+          </p>
+        </DetailSection>
+      ) : (
+        <>
+          {factLines.length > 0 ? (
+            <DetailSection title={t('delivery.approvals.detail.sections.currentFacts')}>
+              <dl className="grid gap-1 text-sm">
+                {factLines.map((line) => (
+                  <div className="grid grid-cols-[7rem_1fr] gap-2" key={line.label}>
+                    <dt className="text-ink-3">{line.label}</dt>
+                    <dd className="break-all text-ink-1">{line.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </DetailSection>
+          ) : null}
+          {diffLines.length > 0 ? (
+            <DetailSection title={t('delivery.approvals.detail.sections.diff')}>
+              <div className="grid gap-2 text-sm">
+                {diffLines.map((line) => (
+                  <div
+                    className={[
+                      'grid grid-cols-[7rem_1fr_1fr] gap-2 rounded-md px-2 py-1',
+                      line.changed ? 'bg-destructive/10 text-destructive' : 'bg-muted/50',
+                    ].join(' ')}
+                    key={line.label}
+                  >
+                    <span>{line.label}</span>
+                    <span className="break-all">{line.snapshot}</span>
+                    <span className="break-all">{line.current}</span>
+                  </div>
+                ))}
+              </div>
+            </DetailSection>
+          ) : null}
+        </>
+      )}
       <DetailSection title={t('delivery.approvals.detail.sections.timeline')}>
         <ol className="grid gap-2 text-sm">
           {(detail.timeline ?? []).map((item, index) => (
@@ -649,7 +770,7 @@ function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps
           {t('delivery.approvals.detail.resultLink')}
         </a>
       ) : null}
-      {blockedReason ? (
+      {blockedReason && !(expired && isPending) ? (
         <p className="flex items-start gap-2 rounded-md bg-muted px-2.5 py-2 text-sm text-ink-2">
           <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
           {blockedReason}
@@ -896,7 +1017,13 @@ export default function ApprovalsPage() {
             />
           ) : null
         }
-        detailTitle={selected ? summaryLabel(t, selected) : t('delivery.approvals.detail.title')}
+        // 抽屉标题只放操作名：完整摘要在详情头部作为唯一大标题，
+        // 两处重复同一段长文本（含资源路径/UUID）会互相稀释。
+        detailTitle={
+          selected
+            ? (operationLabel(t, selected.operationKind) ?? t('delivery.approvals.detail.title'))
+            : t('delivery.approvals.detail.title')
+        }
         onClose={() => {
           void navigate('/approvals')
         }}
