@@ -90,6 +90,11 @@ func StartControlPlane(cfg ControlPlaneConfig) (*ControlPlane, error) {
 		"BEACON_AUTH_SECRET="+cfg.AuthSecret,
 		"BEACON_BOOTSTRAP_TOKEN="+cfg.BootstrapToken,
 		"BEACON_LOG_LEVEL=INFO",
+		// 配置下发能力总开关（FR-284）：产品默认关闭（配置下发迁入 JianManager 的分层定案），
+		// 而 e2e 全部用例验收的恰恰是交付/覆盖/热重载这些下发能力本身——不打开等于
+		// 用例全部在验收一个被关停的子系统，agent 端只能看到推送流静默。
+		// 显式经 env 打开；放在 ExtraEnv 之前，个别用例仍可覆盖回 false 验证关闭态行为。
+		"BEACON_FEATURE_CONFIG_DELIVERY_ENABLED=true",
 		// 抓取端点独立监听（ADR-0090）：**必须**显式注入一个不冲突的地址。
 		// 其默认值 127.0.0.1:8849 是固定的，而每个 e2e 用例起一个独立控制面进程；
 		// 并行跑多个包（或本机已有实例占着 8849）时，后起者会因 bind 失败直接启动失败。
