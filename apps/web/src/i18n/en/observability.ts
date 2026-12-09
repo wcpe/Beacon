@@ -369,6 +369,7 @@ export const observability = {
       'approval.request': 'Submit approval request',
       'approval.approve': 'Approve approval request',
       'approval.reject': 'Reject approval request',
+      'approval.expire': 'Approval request expired',
       // Identity state machine
       'identity.registered': 'Identity registered',
       'identity.approved': 'Approve identity join',
