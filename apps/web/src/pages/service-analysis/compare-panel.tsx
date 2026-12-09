@@ -100,7 +100,10 @@ export default function ComparePanel({ serverIds }: ComparePanelProps) {
       for (const row of rows) {
         composite.set(compositeKeyOf(nsOf(row), sidOf(row)), row)
         const sid = sidOf(row)
-        if (!bare.has(sid)) {
+        // 裸键多命中时取 namespaceId 最小者（审查回归）：健康列表与资产列表分页/排序
+        // 口径不保证一致，按插入序「第一命中」会让同一列混用两台同名服的数据。
+        const prev = bare.get(sid)
+        if (!prev || nsOf(row) < nsOf(prev)) {
           bare.set(sid, row)
         }
       }
@@ -111,8 +114,33 @@ export default function ComparePanel({ serverIds }: ComparePanelProps) {
           : bare.get(key.serverId)
       }
     }
-    const serverMap = byLiteral(serversQuery.data?.items ?? [], (s) => s.namespaceId, (s) => s.serverId)
-    const healthMap = byLiteral(healthQuery.data?.items ?? [], (h) => h.namespaceId, (h) => h.serverId)
+    // 裸键列的 namespace 解析（审查回归）：先在两个数据集的并集上定出该 serverId 的
+    // 最小 namespaceId，两个查找共用同一台实体——否则资产行与健康行分页覆盖不同时，
+    // 同一列会混用两台同名服的数据。
+    const bareNs = new Map<string, number>()
+    for (const row of [...(serversQuery.data?.items ?? []), ...(healthQuery.data?.items ?? [])]) {
+      const prev = bareNs.get(row.serverId)
+      if (prev === undefined || row.namespaceId < prev) {
+        bareNs.set(row.serverId, row.namespaceId)
+      }
+    }
+    const serverLookup = byLiteral(serversQuery.data?.items ?? [], (s) => s.namespaceId, (s) => s.serverId)
+    const healthLookup = byLiteral(healthQuery.data?.items ?? [], (h) => h.namespaceId, (h) => h.serverId)
+    const resolve = <T,>(lookup: (literal: string) => T | undefined, rows: readonly { namespaceId: number; serverId: string }[], literal: string): T | undefined => {
+      const key = parseServerKeyLiteral(literal)
+      if (!key.pinned) {
+        const ns = bareNs.get(key.serverId)
+        if (ns !== undefined) {
+          const hit = rows.find((row) => row.namespaceId === ns && row.serverId === key.serverId)
+          if (hit) {
+            return lookup(compositeKeyOf(hit.namespaceId, hit.serverId))
+          }
+        }
+      }
+      return lookup(literal)
+    }
+    const serverMap = (literal: string) => resolve(serverLookup, serversQuery.data?.items ?? [], literal)
+    const healthMap = (literal: string) => resolve(healthLookup, healthQuery.data?.items ?? [], literal)
     // 详情查询与 serverIds 位置一一对应，直接按字面量索引（响应回声是裸 serverId，不能当键用）
     const detailMap = new Map<string, HealthDetail>()
     detailQueries.forEach((q, index) => {
