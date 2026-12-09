@@ -35,7 +35,15 @@ subprojects {
                 includeGroup("top.wcpe.taboolib.ioc")
                 // 平台 API：agent-e2e 的 FR-274 回退探针需订阅 Bukkit 事件，
                 // 而 TabooLib 的 install("platform-bukkit") 不把 API 传到编译类路径；
-                // 该坐标只在 WCPE 私仓可解析（mavenCentral 无快照版本）。
+                // 该坐标 mavenCentral 无快照版本，私仓为主、Spigot 官方快照仓兜底。
+                includeGroup("org.spigotmc")
+            }
+        }
+        // Spigot 官方快照仓库（org.spigotmc 坐标的规范来源）：私仓代理不可用时兜底——
+        // 2026-12 实测 repo.wcpe.top 对 spigot-api 快照元数据持续 404 瘫痪全量 Agent CI，
+        // 而 hub.spigotmc.org 正常服务。限定 group 避免成为其他坐标的来源。
+        maven("https://hub.spigotmc.org/nexus/content/repositories/snapshots/") {
+            content {
                 includeGroup("org.spigotmc")
             }
         }
