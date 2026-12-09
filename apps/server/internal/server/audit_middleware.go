@@ -259,6 +259,10 @@ var coveredWriteRoutes = map[string]struct{}{
 	"POST /admin/v2/change-orders/{id}/rollback":                  {},
 	"POST /admin/v2/change-orders/{id}/rollback/finish":           {},
 	"POST /admin/v2/change-orders/{id}/rollback/targets":          {},
+	// 通知中心（PR-C）：read-all 由 NotificationService 事务内自记 notification.read-all 专项审计；
+	// 单条已读为低敏感高频操作、刻意不逐条审计（与 config-files/validate 同口径，登记于此显式放行、兜底跳过）。
+	"POST /admin/v2/notifications/{id}/read": {},
+	"POST /admin/v2/notifications/read-all":  {},
 }
 
 // specialActionVerbs 是 RoutePattern 末段静态词到审计动词的特例映射；

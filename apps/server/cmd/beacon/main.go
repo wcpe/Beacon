@@ -318,6 +318,10 @@ func run() error {
 	// 告警事件留痕（FR-89，ADR-0041）：把每条告警额外落 alert_event 供管理台「事件」页历史信息流。
 	alertEventService := service.NewAlertEventService(db, repository.NewAlertEventRepository(db), auditRepo)
 
+	// 站内通知中心（PR-C）：操作员单收件箱真源 + 审批闭环产生器挂钩 + 进程内 SSE 变更推送。
+	// 与 alert_event 正交不混表：告警记系统健康事实，通知记工作流状态变化（铃铛双 Tab 并存）。
+	notificationService := service.NewNotificationService(db, repository.NewNotificationRepository(db), auditRepo)
+
 	// 并发身份冲突检测（FR-177，spec §4.5）：bootId 活跃注册表（进程内真源，map+锁，不引中间件）+
 	// 冲突窗口从设置 store 热读 + 冲突告警复用告警留痕出口。装配后 register/report 路径即启用往复检测。
 	bootRegistry := bootwatch.New()
@@ -483,6 +487,9 @@ func run() error {
 	// 统一审批核心（FR-206/207）：先落审批请求与审计，再由注册表按 operationKind 调用受控执行适配器。
 	approvalRegistry := authz.NewApprovalRegistry()
 	approvalService := service.NewApprovalService(db, repository.NewApprovalRequestRepository(db), auditRepo, approvalRegistry)
+	// 通知中心产生器挂钩（PR-C）：审批创建 / 决策 / 执行完成 / 过期迁移四个事务点同事务写通知，
+	// 写入失败仅 WARN 不阻断审批主流程；变更帧在各事务提交成功后发布。
+	approvalService.SetNotificationService(notificationService)
 	sensitiveAccessGrants := service.NewSensitiveAccessGrantService(repository.NewSensitiveAccessGrantRepository(db))
 	approvalService.SetSensitiveAccessGrantStore(repository.NewSensitiveAccessGrantRepository(db))
 	service.RegisterMessagePayloadApprovalAdapter(approvalRegistry, repository.NewMessageRepository(db), sensitiveAccessGrants)
@@ -531,6 +538,7 @@ func run() error {
 	mcpProtocolHandler := server.NewMCPProtocolHandler(mcpProxyPolicy, mcpOAuthService, mcpOAuthService, mcpToolRegistry)
 	approvalWorker := service.NewApprovalWorker(approvalService)
 	approvalHandler := handler.NewApprovalHandler(approvalService, apiKeyService)
+	notificationHandler := handler.NewNotificationHandler(notificationService)
 
 	// 配置导入·在线实例反向抓取（FR-39，见 ADR-0027）：命令仓库 + 服务（建命令 / 拉取 / ingest 复用 FileService.Import）+ 处理器。
 	// 建命令提交后经 notifier 唤醒目标 agent 的 SSE 流发 command-pending。
@@ -951,7 +959,7 @@ func run() error {
 	router := server.NewRouter(server.Handlers{
 		Namespace: nsHandler, Env: envHandler, V2: v2ControlPlaneHandler, V2Metrics: v2MetricsHandler, V2Health: v2HealthHandler, V2Sched: v2SchedHandler, V2Connection: v2ConnectionHandler, V2Message: v2MessageHandler, V2Roster: v2RosterHandler, V2ConnectionAdmin: v2ConnectionAdminHandler, V2MessageAdmin: v2MessageAdminHandler, V2Archive: v2ArchiveHandler, V2ConfigCenter: v2ConfigCenterHandler, V2Assets: v2AssetsHandler, V2AgentSettings: v2AgentSettingsHandler, AgentSettings: agentSettingsHandler, Delivery: deliveryHandler, DeliveryStream: deliveryStreamHandler, DeliveryAgent: deliveryAgentHandler, SchedDecision: schedDecisionAdminHandler, Config: configHandler, File: fileHandler, OverrideSet: overrideSetHandler,
 		Agent: agentHandler, Stream: streamHandler, Instance: instanceHandler, Topology: topologyHandler, Zone: zoneHandler, Scheduling: schedulingHandler,
-		Audit: auditHandler, Alert: alertHandler, AlertEvent: alertEventHandler, Metric: metricHandler, System: systemHandler, Observability: observabilityHandler, CommandObserve: commandObserveHandler, Update: updateHandler, Auth: authHandler, APIKey: apiKeyHandler, MCPOAuth: mcpOAuthHandler, MCPConfig: mcpConfigHandler, MCPProtocol: mcpProtocolHandler, MCPInvocation: mcpInvocationHandler, Approval: approvalHandler, Command: commandHandler, Browse: browseHandler, Asset: assetHandler, FileSync: fileSyncHandler, AgentLog: agentLogHandler, ReverseFetchTask: reverseFetchTaskHandler, ReverseFetchRule: reverseFetchIgnoreRuleHandler, Settings: settingsHandler, ReversibleOp: reversibleOpHandler, ConfigDeliveryExport: configDeliveryExportHandler, HTTPMetrics: metricsSet, Web: embedweb.Handler(dist),
+		Audit: auditHandler, Alert: alertHandler, AlertEvent: alertEventHandler, Metric: metricHandler, System: systemHandler, Observability: observabilityHandler, CommandObserve: commandObserveHandler, Update: updateHandler, Auth: authHandler, APIKey: apiKeyHandler, MCPOAuth: mcpOAuthHandler, MCPConfig: mcpConfigHandler, MCPProtocol: mcpProtocolHandler, MCPInvocation: mcpInvocationHandler, Approval: approvalHandler, Notification: notificationHandler, Command: commandHandler, Browse: browseHandler, Asset: assetHandler, FileSync: fileSyncHandler, AgentLog: agentLogHandler, ReverseFetchTask: reverseFetchTaskHandler, ReverseFetchRule: reverseFetchIgnoreRuleHandler, Settings: settingsHandler, ReversibleOp: reversibleOpHandler, ConfigDeliveryExport: configDeliveryExportHandler, HTTPMetrics: metricsSet, Web: embedweb.Handler(dist),
 	}, cfg.AgentToken, authn, apiKeyService, auditRepo)
 
 	srv := &http.Server{
