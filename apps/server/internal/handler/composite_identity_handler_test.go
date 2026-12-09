@@ -7,7 +7,14 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
+	"github.com/wcpe/Beacon/apps/server/internal/config"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
+	"github.com/wcpe/Beacon/apps/server/internal/runtime/healthview"
+	"github.com/wcpe/Beacon/apps/server/internal/runtime/metricwindow"
+	"github.com/wcpe/Beacon/apps/server/internal/service"
+	"github.com/wcpe/Beacon/apps/server/internal/store"
 )
 
 // seedConnNs 造一条指定 namespace 的连接行（复合身份回归用；openedMs 决定日表）。
@@ -97,11 +104,55 @@ func TestConnServerNamespaceIdValidation(t *testing.T) {
 		{"零值", fmt.Sprintf("serverId=proxy-1&serverNamespaceId=0&from=%s&to=%s", from, to)},
 		{"非数字", fmt.Sprintf("serverId=proxy-1&serverNamespaceId=abc&from=%s&to=%s", from, to)},
 		{"负数", fmt.Sprintf("serverId=proxy-1&serverNamespaceId=-3&from=%s&to=%s", from, to)},
+		{"显式空值", fmt.Sprintf("serverId=proxy-1&serverNamespaceId=&from=%s&to=%s", from, to)},
 	}
 	for _, tc := range cases {
 		_, code := listConnIDs(t, r, tc.query)
 		if code != http.StatusBadRequest {
 			t.Errorf("%s 应 400，实际 %d", tc.name, code)
+		}
+	}
+}
+
+// TestHealthDetailEncodedColonPath 复合字面量经 encodeURIComponent（%3A）到达时必须与
+// 原始冒号等价——chi 路径参数不做百分号解码，真机验收曾在此 404（FR-287 回归钉）。
+// 走真实 V2HealthHandler 全链路：ns1/ns2 各注册一台同名 lobby-1，编码路径必须命中 ns1 视图。
+func TestHealthDetailEncodedColonPath(t *testing.T) {
+	db, err := store.Open(config.DatabaseConfig{
+		Driver: "sqlite", DSN: "file:health_detail_enc?mode=memory&cache=shared",
+		MaxOpenConns: 1, MaxIdleConns: 1, ConnMaxLifetimeSec: 60,
+	})
+	if err != nil {
+		t.Fatalf("打开内存 sqlite 失败: %v", err)
+	}
+	t.Cleanup(func() { store.Close(db) })
+
+	views := healthview.NewStore()
+	views.ReplaceAll([]healthview.View{
+		{ServerID: "lobby-1", NamespaceID: 1, Kind: model.ServerKindBackend, Score: 80},
+		{ServerID: "lobby-1", NamespaceID: 2, Kind: model.ServerKindBackend, Score: 20},
+	})
+	svc := service.NewHealthQueryService(views, metricwindow.New(metricwindow.DefaultCapacity), nil, nil)
+	h := NewV2HealthHandler(svc, nil, newTestSettings(t, db))
+	r := chi.NewRouter()
+	r.Get("/admin/v2/health/{serverId}", h.GetHealthDetail)
+
+	for _, path := range []string{"/admin/v2/health/1%3Alobby-1", "/admin/v2/health/1:lobby-1"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s 应 200，实际 %d body=%s", path, rec.Code, rec.Body.String())
+		}
+		var body struct {
+			NamespaceID uint    `json:"namespaceId"`
+			Score       float64 `json:"score"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("响应解码失败: %v", err)
+		}
+		if body.NamespaceID != 1 {
+			t.Fatalf("%s 应命中 ns1 视图，实际 namespaceId=%d", path, body.NamespaceID)
 		}
 	}
 }

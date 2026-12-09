@@ -67,7 +67,14 @@ func (h *V2HealthHandler) GetHealthDetail(w http.ResponseWriter, r *http.Request
 		render.WriteError(w, r, err)
 		return
 	}
-	detail, err := h.query.HealthDetailInScope(chi.URLParam(r, "serverId"), scope)
+	// chi 路径参数不做百分号解码（按转义路径匹配）：前端 encodeURIComponent 后的
+	// 复合字面量 `1%3Alobby-1` 会以编码形态到达，必须解码还原冒号再按复合解析。
+	// 解码失败（非法转义）回落原样——反正不存在的 serverId 一律 404，语义不扩大。
+	serverID := chi.URLParam(r, "serverId")
+	if unescaped, uerr := url.PathUnescape(serverID); uerr == nil {
+		serverID = unescaped
+	}
+	detail, err := h.query.HealthDetailInScope(serverID, scope)
 	if err != nil {
 		render.WriteError(w, r, err)
 		return
