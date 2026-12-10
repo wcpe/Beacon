@@ -31,6 +31,7 @@ import { getMockDataVolumeCount, type MockScenario } from '../scenario'
 import { isoOffset, pseudoSha256 } from '../support'
 import { deliveryApprovalSpecs } from './delivery-approval-bridge'
 import { enqueueApprovedChangeOrder } from './delivery'
+import { pushNotification } from './notification'
 
 interface ApprovalState {
   rows: ApprovalRequest[]
@@ -412,6 +413,41 @@ function touch(
   row.updatedAt = isoOffset(0)
   row.version += 1
   row.timeline = [...(row.timeline ?? []), event(status, row.updatedAt, actor, actorId, note)]
+  emitApprovalNotification(row, status, note)
+}
+
+/**
+ * 审批状态迁移联动通知（对齐真机 PR-C 产生器语义）：
+ * - executing = 已批准待执行 → approval.decided（info）
+ * - rejected / withdrawn / expired → approval.decided（warning）
+ * - succeeded → approval.finished（info）；failed → approval.finished（critical）
+ * refType/refId 对齐真机约定（approval-request + requestId），铃铛深链据此跳审批详情。
+ */
+function emitApprovalNotification(
+  row: ApprovalRequest,
+  status: Exclude<ApprovalStatus, 'pending'>,
+  note: string,
+): void {
+  if (status === 'executing' || status === 'rejected' || status === 'withdrawn' || status === 'expired') {
+    pushNotification({
+      type: 'approval.decided',
+      level: status === 'executing' ? 'info' : 'warning',
+      summary: row.safeSummary,
+      reason: note,
+      refType: 'approval-request',
+      refId: row.requestId,
+    })
+    return
+  }
+  // 走到这里只剩 succeeded / failed（其余四种已在上方 return），无需再判类型
+  pushNotification({
+    type: 'approval.finished',
+    level: status === 'succeeded' ? 'info' : 'critical',
+    summary: row.safeSummary,
+    reason: note,
+    refType: 'approval-request',
+    refId: row.requestId,
+  })
 }
 
 function listApprovals(request: Request): Response {
@@ -568,6 +604,15 @@ function createApproval(
   const requestId = `apr_demo_${String(ordinal)}`
   const row = makeApproval({ ordinal, requestId, operationKey, resourceType, resourceId, requestReason, riskLevel: 'high', status: 'pending', requesterType: 'human', requesterId: 'admin', namespaceId: null, safeSummary, ageMs: 0 })
   state.rows.unshift(row)
+  // 新申请进队列即有通知（requested，info）：铃铛与通知页实时感知
+  pushNotification({
+    type: 'approval.requested',
+    level: 'info',
+    summary: safeSummary,
+    reason: requestReason,
+    refType: 'approval-request',
+    refId: row.requestId,
+  })
   return HttpResponse.json(row, { status: 202 })
 }
 

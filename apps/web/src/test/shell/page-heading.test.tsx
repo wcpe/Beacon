@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest'
 import { i18next } from '../../i18n'
 import LoginPage from '../../pages/login'
 import LicensePage from '../../pages/license'
+import NotificationsPage from '../../pages/notifications'
 import { ALL_PAGES } from '../../routes'
 import AppShell from '../../shell/app-shell'
 import '../../i18n'
@@ -53,6 +54,13 @@ describe('页面标题地标（h1）', () => {
     const headings = h1s()
     expect(headings).toHaveLength(1)
     expect(headings[0]?.textContent?.trim()).toBe(i18next.t('common.license.pageTitle'))
+  })
+
+  it('/notifications 页面恰有一个 h1（不进侧栏导航、铃铛是唯一入口的站内页）', () => {
+    renderWithProviders(<NotificationsPage />, '/notifications')
+    const headings = h1s()
+    expect(headings).toHaveLength(1)
+    expect(headings[0]?.textContent?.trim()).toBe(i18next.t('notifications.title'))
   })
 
   it('/login 页面恰有一个 h1（独立于 Shell 的公开页）', () => {
