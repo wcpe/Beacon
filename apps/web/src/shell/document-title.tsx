@@ -21,6 +21,10 @@ function titleForPath(pathname: string, t: (key: string) => string): string {
   if (pathname === '/license') {
     return t('common.license.pageTitle')
   }
+  // PR-C：通知中心全量页不进侧栏导航（铃铛是唯一入口），标题走 notifications 域
+  if (pathname === '/notifications') {
+    return t('notifications.title')
+  }
   const page = ALL_PAGES.find(
     (p) => p.path === pathname || (p.path === '/approvals' && pathname.startsWith('/approvals/')),
   )
