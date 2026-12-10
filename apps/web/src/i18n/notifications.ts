@@ -60,4 +60,30 @@ export const notifications = {
     hours: '{{count}} 小时前',
     days: '{{count}} 天前',
   },
+  // 浏览器推送（PR-D）：铃铛菜单底部行 + 运维设置页分区共用
+  push: {
+    // 功能名（两处入口的标题/行标签）
+    label: '浏览器推送',
+    // 总开关旁的简述
+    desc: '页面在后台时，用浏览器通知提醒新事件',
+    // 权限态：未申请——引导按钮与说明
+    enablePrompt: '开启提醒',
+    enableHint: '需要浏览器授权后才能接收推送',
+    // 权限态：已拒绝——开关禁用 + 引导解除
+    deniedHint: '推送已被浏览器阻止，请在浏览器站点设置中解除阻止后刷新页面',
+    // 权限态：API 不可用
+    unsupported: '当前浏览器不支持通知 API',
+    // 权限态：已授权说明（运维设置页状态行）
+    grantedHint: '已获浏览器授权，仅在页面不可见时推送',
+    // 分类子开关（运维设置页）
+    categories: '推送类别',
+    approvalEvents: '审批事件',
+    approvalEventsDesc: '审批申请、裁决、执行与过期的闭环通知',
+    criticalAlerts: '严重告警',
+    criticalAlertsDesc: 'critical 级别的告警事件（如实例失联）',
+    // 告警类推送的标题（subject = serverId 或本地化类型名）
+    alertTitle: '严重告警：{{subject}}',
+    // 运维设置页分区名（左侧分区导航）
+    settingsSection: '浏览器通知',
+  },
 } as const

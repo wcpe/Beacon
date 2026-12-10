@@ -99,6 +99,7 @@ import {
   SheetTitle,
   SheetTrigger,
   Skeleton,
+  Switch,
   SectionHeader,
   SummaryStrip,
   Table,
@@ -297,6 +298,7 @@ function SectionHeaderPreview() {
 
 function FormPreview() {
   const [checked, setChecked] = useState(true)
+  const [switchOn, setSwitchOn] = useState(true)
   const [cluster, setCluster] = useState('prod-a')
   const [region, setRegion] = useState('north')
   return (
@@ -338,6 +340,10 @@ function FormPreview() {
         <label className="flex items-center gap-2 self-end rounded-md border px-3 py-2 text-sm">
           <Checkbox checked={checked} onCheckedChange={(value) => { setChecked(value === true); }} />
           启用失败熔断保护
+        </label>
+        <label className="flex items-center gap-2 self-end rounded-md border px-3 py-2 text-sm">
+          <Switch checked={switchOn} onCheckedChange={setSwitchOn} />
+          即时生效的推送开关
         </label>
         <div className="space-y-2 md:col-span-2">
           <Label htmlFor="wiki-textarea">发布备注</Label>

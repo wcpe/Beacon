@@ -48,4 +48,21 @@ export const notifications = {
     hours: '{{count}} hr ago',
     days: '{{count}} d ago',
   },
+  // Browser push (PR-D): shared by the bell menu footer row and the ops settings section.
+  push: {
+    label: 'Browser push',
+    desc: 'Get browser notifications for new events while the page is in the background',
+    enablePrompt: 'Enable alerts',
+    enableHint: 'Browser permission is required before push can work',
+    deniedHint: 'Notifications are blocked by the browser. Unblock this site in browser settings and reload the page.',
+    unsupported: 'This browser does not support the Notification API',
+    grantedHint: 'Permission granted. Notifications fire only while the page is hidden.',
+    categories: 'Categories',
+    approvalEvents: 'Approval events',
+    approvalEventsDesc: 'Lifecycle notifications for approval requests, decisions, executions and expirations',
+    criticalAlerts: 'Critical alerts',
+    criticalAlertsDesc: 'Critical-level alert events (e.g. instances going dark)',
+    alertTitle: 'Critical alert: {{subject}}',
+    settingsSection: 'Browser notifications',
+  },
 } as const

@@ -2,17 +2,18 @@
 // 三大块：运行参数（热改项）/ 健康权重（编辑 + rev 历史）/ 归档清理（总览 + 任务主从）。
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Archive, Gauge, SlidersHorizontal } from 'lucide-react'
+import { Archive, BellRing, Gauge, SlidersHorizontal } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 import { cn } from '@beacon/ui'
 
+import PushSettingsBlock from '../features/notifications/push-settings'
 import PageTitle from '../shell/page-title'
 import ArchiveBlock from './settings/archive-block'
 import SettingsBlock from './settings/settings-block'
 import WeightsBlock from './settings/weights-block'
 
-type SectionKey = 'params' | 'weights' | 'archive'
+type SectionKey = 'params' | 'weights' | 'archive' | 'notifications'
 
 export default function SettingsPage() {
   const { t } = useTranslation()
@@ -22,6 +23,8 @@ export default function SettingsPage() {
     { key: 'params', label: t('system.settings.paramsTitle'), icon: SlidersHorizontal },
     { key: 'weights', label: t('system.settings.weightsSection'), icon: Gauge },
     { key: 'archive', label: t('system.settings.archiveSection'), icon: Archive },
+    // 浏览器推送（PR-D）：本地偏好设置，与服务端配置无关，归入运维设置页尾部
+    { key: 'notifications', label: t('notifications.push.settingsSection'), icon: BellRing },
   ]
 
   return (
@@ -63,6 +66,7 @@ export default function SettingsPage() {
           {active === 'params' && <SettingsBlock />}
           {active === 'weights' && <WeightsBlock />}
           {active === 'archive' && <ArchiveBlock />}
+          {active === 'notifications' && <PushSettingsBlock />}
         </div>
       </div>
     </section>
