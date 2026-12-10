@@ -3,12 +3,15 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
-import { AlertTriangle, ChevronDown, ChevronRight, ClipboardCheck, Clock3, ShieldAlert, SlidersHorizontal } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight, ClipboardCheck, Clock3, ShieldAlert, SlidersHorizontal, X } from 'lucide-react'
 import {
   Badge,
   Button,
   Checkbox,
   Combobox,
+  Dialog,
+  DialogContent,
+  DialogTitle,
   Input,
   PageHeader,
 } from '@beacon/ui'
@@ -26,7 +29,6 @@ import {
 } from '../api/approvals'
 import ConfirmDialog from './changes/confirm-dialog'
 import DocHelp from '../features/delivery/doc-help'
-import MasterDetail from '../features/shared/master-detail'
 import ListCard from '../features/shared/list-card'
 import Pager from '../features/observability/pager'
 import { notifyError, notifySuccess } from '../lib/notify'
@@ -497,7 +499,7 @@ function ApprovalFilters({ filters, onChange, onReset, countLabel }: ApprovalFil
 }
 
 /**
- * 批准资格：与详情抽屉同源的判定（canApprove + 未漂移 + 证据可用 + 未过期）。
+ * 批准资格：与详情模态框同源的判定（canApprove + 未漂移 + 证据可用 + 未过期）。
  * 行内批准按钮与详情批准按钮共用，避免两处口径漂移。
  */
 function approveEligible(row: ApprovalRequest): boolean {
@@ -520,10 +522,12 @@ interface ApprovalCardProps {
 }
 
 /**
- * 审批卡片行（替换原表格行）：三段式信息层级——
+ * 审批卡片行（替换原表格行）：两段紧凑信息层级——
  * 第一行决策区（勾选 + 风险锚点 + 摘要大字 + 状态徽标 + 行内批准/拒绝 + 详情箭头），
- * 第二行申请理由两行截断（「为什么要批」的决策依据，提升到视觉中心区），
- * 第三行 meta 小字（操作 · 主体 · 时间 · namespace · requestId 审计关联键）。
+ * 第二行「理由一行截断 + meta 小字同排」：理由是「为什么要批」的决策依据占主位（truncate flex-1），
+ * meta（操作 · 主体 · 时间 · 过期倒计时 · namespace · requestId 审计关联键）压缩在后，
+ * 空间不足时从尾部截断（requestId 完整值在详情模态框中）。
+ * 目标行高约 64px，一屏可看 8-10 条。
  *
  * 整卡 role="button"：与 zone-tree TreeRow 同一模式——卡片本体可点（鼠标与键盘），
  * 行内嵌套按钮（批准/拒绝/勾选）stopPropagation 后独立生效。
@@ -539,7 +543,7 @@ function ApprovalCard({ row, selected, checked, onToggleChecked, onOpen, onActio
       ? t('delivery.approvals.list.namespaceGlobal')
       : t('delivery.approvals.list.namespaceRef', { id: String(row.namespaceId) })
   // 仅 pending 且服务端判定可拒绝的行允许勾选（批量拒绝通道）；其余行不渲染勾选框，
-  // 用占位保持三段式首行缩进对齐，避免勾选框时有时无导致摘要在行间跳动。
+  // 用占位保持首行缩进对齐，避免勾选框时有时无导致摘要在行间跳动。
   const selectable = isPending && row.canReject === true
   const summary = summaryLabel(t, row)
   const metaParts = [
@@ -556,7 +560,7 @@ function ApprovalCard({ row, selected, checked, onToggleChecked, onOpen, onActio
       tabIndex={0}
       data-slot="approval-card"
       className={[
-        'group w-full cursor-pointer border-b border-border px-2.5 py-2.5 outline-none transition-colors',
+        'group w-full cursor-pointer border-b border-border px-2.5 py-2 outline-none transition-colors',
         'hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:ring-inset',
         selected ? 'bg-brand-50 hover:bg-brand-50' : '',
       ].join(' ')}
@@ -632,27 +636,29 @@ function ApprovalCard({ row, selected, checked, onToggleChecked, onOpen, onActio
         ) : null}
         <ChevronRight className="size-3.5 shrink-0 text-ink-4" aria-hidden />
       </div>
-      {/* 第二行：申请理由两行截断——单行 truncate 会截掉后半，
-          而理由恰恰是审批人决定批/拒的核心依据；未填写时显空态占位保持行高一致 */}
-      <p
-        className={[
-          'mt-1 line-clamp-2 pl-6 text-xs leading-5',
-          row.requestReason ? 'text-ink-3' : 'text-ink-4 italic',
-        ].join(' ')}
-        title={row.requestReason || undefined}
-      >
-        {row.requestReason || t('delivery.approvals.list.reasonEmpty')}
-      </p>
-      {/* 第三行：meta 小字（操作 · 主体 · 相对时间 · 过期倒计时 · namespace · requestId），
-          全是次要辨识信息，小字降灰一行排开，不与前两行争注意力 */}
-      <p className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1.5 pl-6 text-[11px] text-ink-4" title={row.requesterId}>
-        {metaParts.map((part, index) => (
-          <span key={`${part}-${String(index)}`} className="min-w-0">
-            {index > 0 ? <span aria-hidden>· </span> : null}
-            <span className={index === metaParts.length - 1 ? 'font-mono' : ''}>{part}</span>
-          </span>
-        ))}
-      </p>
+      {/* 第二行：理由一行截断 + meta 小字同排——理由是审批人决定批/拒的核心依据，
+          占主位（flex-1 truncate）；meta 全是次要辨识信息压缩在后，
+          窄屏从尾部截断（完整 requestId 在详情模态框里）。
+          未填写理由时显空态占位保持行高一致 */}
+      <div className="mt-1 flex min-w-0 items-baseline gap-x-2.5 pl-6">
+        <span
+          className={[
+            'min-w-0 flex-1 truncate text-xs leading-4',
+            row.requestReason ? 'text-ink-3' : 'text-ink-4 italic',
+          ].join(' ')}
+          title={row.requestReason || undefined}
+        >
+          {row.requestReason || t('delivery.approvals.list.reasonEmpty')}
+        </span>
+        <span className="flex min-w-0 shrink items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap text-[11px] leading-4 text-ink-4" title={row.requesterId}>
+          {metaParts.map((part, index) => (
+            <span key={`${part}-${String(index)}`} className="shrink-0">
+              {index > 0 ? <span aria-hidden>· </span> : null}
+              <span className={index === metaParts.length - 1 ? 'font-mono text-[10px]' : ''}>{part}</span>
+            </span>
+          ))}
+        </span>
+      </div>
     </div>
   )
 }
@@ -706,7 +712,7 @@ function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps
 
   return (
     <div className="flex min-h-full flex-col gap-4">
-      {/* 头部三行分三层：摘要是唯一大标题（抽屉标题只放操作名，不再重复全文）；
+      {/* 头部三行分三层：摘要是唯一大标题（模态框标题只放操作名，不再重复全文）；
           徽章行承载状态与风险锚点；编号/哈希/过期时间合并为一行机器元信息。 */}
       <div className="grid gap-1.5">
         <div className="text-sm font-semibold leading-5 text-ink-1">{summary}</div>
@@ -821,7 +827,8 @@ function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps
         <p className="text-sm text-ink-3">{t('delivery.approvals.detail.noActions')}</p>
       ) : null}
       {isPending ? (
-        <div data-slot="detail-actions-footer" className="sticky bottom-0 z-10 mt-auto -mx-4 flex flex-wrap gap-2 border-t border-border bg-card/95 px-4 py-3 backdrop-blur">
+        // 吸底操作条：模态框正文滚动区内贴底常驻，负外边距对齐模态内边距，底色跟随模态 popover 表面
+        <div data-slot="detail-actions-footer" className="sticky bottom-0 z-10 mt-auto -mx-4 flex flex-wrap gap-2 border-t border-border bg-popover/95 px-4 py-3 backdrop-blur">
           {detail.canApprove ? (
             <Button
               type="button"
@@ -874,8 +881,8 @@ export default function ApprovalsPage() {
   const queryClient = useQueryClient()
   const [filters, setFilters] = useState<Filters>(initialFilters)
   const [page, setPage] = useState(1)
-  // 行内快操作与详情抽屉共用同一套确认流：动作必须携带目标申请编号——
-  // 行内按钮的申请不一定是抽屉里展开的那一条，不能只按路由 requestId 执行。
+  // 行内快操作与详情模态框共用同一套确认流：动作必须携带目标申请编号——
+  // 行内按钮的申请不一定是模态框里展开的那一条，不能只按路由 requestId 执行。
   const [action, setAction] = useState<{ type: ApprovalAction; targetId: string } | null>(null)
   // 批量勾选（requestId 集合）：仅 pending 且 canReject 的行可勾选
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set())
@@ -904,11 +911,19 @@ export default function ApprovalsPage() {
     },
     onSuccess: async (_data, variables) => {
       setAction(null)
+      // 审批动作完成后关闭详情模态框（仅当动作对象正是模态框展开的申请）：
+      // 批准 → 进入执行态由列表徽标呈现；拒绝 / 撤回 → 终态无需继续展示。
+      // 失败（含 409 冲突）不走这里，模态框保持打开以便查看刷新后的状态。
+      // targetId 类型为 string，与 requestId 相等即隐含 requestId 非空（路由深链打开中）
+      if (variables.targetId === requestId) {
+        void navigate('/approvals')
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['approvals', 'list'] }),
-        // 详情抽屉只在动作的正好是其展开的申请时刷新；
-        // 抽屉未开时 detailQuery 处于禁用态，无条件 refetch 会用空串打到列表端点上
-        variables.targetId === requestId ? detailQuery.refetch() : Promise.resolve(),
+        // 详情缓存必须失效：动作已改变服务端状态（pending → executing/rejected/withdrawn），
+        // 不失效则重新打开该申请会看到陈旧快照。用 invalidate 而非 refetch——
+        // 模态框可能刚关闭，禁用态查询 invalidate 只会标记过期、不发请求。
+        queryClient.invalidateQueries({ queryKey: ['approvals', 'detail', variables.targetId] }),
       ])
     },
     onError: async (error: unknown) => {
@@ -1058,200 +1073,228 @@ export default function ApprovalsPage() {
         description={t('delivery.approvals.pageDesc')}
         actions={<DocHelp topic="approvals" />}
       />
-      <MasterDetail
+      {/* 列表本体：详情改为中心模态框后不再参与主从布局，卡片独占主列 */}
+      <ListCard
         fill
-        master={
-          <ListCard
-            fill
-            toolbar={
-              <ApprovalFilters
-                filters={filters}
-                onChange={(next) => {
-                  setFilters((current) => ({ ...current, ...next }))
-                }}
-                onReset={() => {
-                  setFilters(initialFilters)
-                }}
-                countLabel={
-                  listQuery.data
-                    ? t('delivery.approvals.list.total', { count: total })
-                    : t('delivery.approvals.list.loading')
-                }
-              />
+        toolbar={
+          <ApprovalFilters
+            filters={filters}
+            onChange={(next) => {
+              setFilters((current) => ({ ...current, ...next }))
+            }}
+            onReset={() => {
+              setFilters(initialFilters)
+            }}
+            countLabel={
+              listQuery.data
+                ? t('delivery.approvals.list.total', { count: total })
+                : t('delivery.approvals.list.loading')
             }
-            footer={
-              listQuery.data && total > 0 ? (
-                <Pager page={page} pageCount={pageCount} total={total} onPageChange={setPage} />
-              ) : undefined
-            }
-          >
-            {listQuery.isLoading ? (
-              <div className="grid gap-2 p-4">
-                <div className="h-12 animate-pulse rounded bg-muted" />
-                <div className="h-12 animate-pulse rounded bg-muted" />
-                <div className="h-12 animate-pulse rounded bg-muted" />
-              </div>
-            ) : listQuery.isError ? (
-              <div className="grid gap-2 p-6 text-sm">
-                <p className="text-destructive">{t('delivery.approvals.list.loadFailed')}</p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    void listQuery.refetch()
+          />
+        }
+        footer={
+          listQuery.data && total > 0 ? (
+            <Pager page={page} pageCount={pageCount} total={total} onPageChange={setPage} />
+          ) : undefined
+        }
+      >
+        {listQuery.isLoading ? (
+          <div className="grid gap-2 p-4">
+            <div className="h-12 animate-pulse rounded bg-muted" />
+            <div className="h-12 animate-pulse rounded bg-muted" />
+            <div className="h-12 animate-pulse rounded bg-muted" />
+          </div>
+        ) : listQuery.isError ? (
+          <div className="grid gap-2 p-6 text-sm">
+            <p className="text-destructive">{t('delivery.approvals.list.loadFailed')}</p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                void listQuery.refetch()
+              }}
+            >
+              {t('delivery.approvals.list.retry')}
+            </Button>
+          </div>
+        ) : list.length === 0 ? (
+          <div className="grid justify-items-center gap-4 px-4 py-10 text-center text-sm text-ink-3">
+            <AlertTriangle className="mx-auto size-6" aria-hidden />
+            <p>
+              {/* 默认 pending 筛选下的全局空态；本页不继承页眉命名空间范围。 */}
+              {isDefaultPendingFilter(filters)
+                ? t('delivery.approvals.list.emptyAll')
+                : t('delivery.approvals.list.emptyFiltered')}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setFilters(initialFilters)
+              }}
+            >
+              {t('delivery.approvals.list.clearFilters')}
+            </Button>
+          </div>
+        ) : (
+          <>
+            {/* 批量选择条：吸顶常驻——全选/清除选择控制固定在此；
+                有选择时同条浮出「已选 N 条 + 批量拒绝 + 清除选择」操作区。 */}
+            {visibleSelectableIds.length > 0 ? (
+              <div
+                data-slot="approval-batch-bar"
+                className="sticky top-0 z-10 flex h-9 items-center gap-2 border-b border-border bg-surface-2/70 px-2.5 text-xs text-ink-3"
+              >
+                <Checkbox
+                  checked={allVisibleChecked ? true : someVisibleChecked ? 'indeterminate' : false}
+                  disabled={batchMutation.isPending}
+                  onCheckedChange={() => {
+                    toggleSelectAll()
                   }}
-                >
-                  {t('delivery.approvals.list.retry')}
-                </Button>
-              </div>
-            ) : list.length === 0 ? (
-              <div className="grid justify-items-center gap-4 px-4 py-10 text-center text-sm text-ink-3">
-                <AlertTriangle className="mx-auto size-6" aria-hidden />
-                <p>
-                  {/* 默认 pending 筛选下的全局空态；本页不继承页眉命名空间范围。 */}
-                  {isDefaultPendingFilter(filters)
-                    ? t('delivery.approvals.list.emptyAll')
-                    : t('delivery.approvals.list.emptyFiltered')}
-                </p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setFilters(initialFilters)
+                  onClick={(event) => {
+                    event.stopPropagation()
                   }}
-                >
-                  {t('delivery.approvals.list.clearFilters')}
-                </Button>
-              </div>
-            ) : (
-              <>
-                {/* 批量选择条：吸顶常驻——全选/清除选择控制固定在此；
-                    有选择时同条浮出「已选 N 条 + 批量拒绝 + 清除选择」操作区。 */}
-                {visibleSelectableIds.length > 0 ? (
-                  <div
-                    data-slot="approval-batch-bar"
-                    className="sticky top-0 z-10 flex h-9 items-center gap-2 border-b border-border bg-surface-2/70 px-2.5 text-xs text-ink-3"
-                  >
-                    <Checkbox
-                      checked={allVisibleChecked ? true : someVisibleChecked ? 'indeterminate' : false}
-                      disabled={batchMutation.isPending}
-                      onCheckedChange={() => {
-                        toggleSelectAll()
-                      }}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                      }}
-                      aria-label={t('delivery.approvals.batch.selectAll')}
-                    />
-                    {checkedIds.size > 0 ? (
-                      <>
-                        <span className="tnum font-medium text-ink-2">
-                          {t('delivery.approvals.batch.selectedCount', { count: checkedIds.size })}
-                        </span>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="destructive"
-                          disabled={batchMutation.isPending}
-                          onClick={() => {
-                            batchMutation.reset()
-                            setBatchDialogOpen(true)
-                          }}
-                        >
-                          {t('delivery.approvals.batch.rejectSelected')}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          disabled={batchMutation.isPending}
-                          onClick={() => {
-                            setCheckedIds(new Set())
-                          }}
-                        >
-                          {t('delivery.approvals.batch.clearSelection')}
-                        </Button>
-                      </>
-                    ) : null}
-                  </div>
-                ) : null}
-                {activeRows.map((row) => renderCard(row))}
-                {/* 过期兜底分区：时间已过期但仍 pending 的行不与可审批行混排，
-                    默认收起；标题带计数与「可批量拒绝清理」提示，展开后可勾选走批量流。 */}
-                {expiredPendingRows.length > 0 ? (
-                  <div className="border-t border-border">
-                    <button
+                  aria-label={t('delivery.approvals.batch.selectAll')}
+                />
+                {checkedIds.size > 0 ? (
+                  <>
+                    <span className="tnum font-medium text-ink-2">
+                      {t('delivery.approvals.batch.selectedCount', { count: checkedIds.size })}
+                    </span>
+                    <Button
                       type="button"
-                      className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left text-xs text-ink-3 hover:bg-surface-2"
-                      aria-expanded={expiredOpen}
+                      size="xs"
+                      variant="destructive"
+                      disabled={batchMutation.isPending}
                       onClick={() => {
-                        setExpiredOpen((prev) => !prev)
+                        batchMutation.reset()
+                        setBatchDialogOpen(true)
                       }}
                     >
-                      <ChevronDown
-                        className={[
-                          'size-3.5 transition-transform duration-200',
-                          expiredOpen ? 'rotate-0' : '-rotate-90',
-                        ].join(' ')}
-                        aria-hidden
-                      />
-                      <span className="font-medium text-ink-2">
-                        {t('delivery.approvals.expiredSection.title')}
-                      </span>
-                      <span className="tnum">({expiredPendingRows.length})</span>
-                      <span className="text-ink-4">· {t('delivery.approvals.expiredSection.hint')}</span>
-                    </button>
-                    {expiredOpen ? expiredPendingRows.map((row) => renderCard(row)) : null}
-                  </div>
+                      {t('delivery.approvals.batch.rejectSelected')}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={batchMutation.isPending}
+                      onClick={() => {
+                        setCheckedIds(new Set())
+                      }}
+                    >
+                      {t('delivery.approvals.batch.clearSelection')}
+                    </Button>
+                  </>
                 ) : null}
-              </>
-            )}
-          </ListCard>
-        }
-        detail={
-          requestId === undefined ? null : detailQuery.isLoading ? (
-            <div className="grid gap-3">
-              <div className="h-5 animate-pulse rounded bg-muted" />
-              <div className="h-32 animate-pulse rounded bg-muted" />
-            </div>
-          ) : detailQuery.isError ? (
-            <div className="grid gap-2 text-sm">
-              <p className="text-destructive">{t('delivery.approvals.detail.loadFailed')}</p>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  void detailQuery.refetch()
-                }}
-              >
-                {t('delivery.approvals.detail.retry')}
-              </Button>
-            </div>
-          ) : selected ? (
-            <ApprovalDetail
-              detail={selected}
-              onAction={(next) => {
-                mutation.reset()
-                // 详情分支只在 requestId 存在时渲染（上方守卫），目标即抽屉当前申请
-                setAction({ type: next, targetId: requestId })
-              }}
-              actionPending={mutation.isPending}
-            />
-          ) : null
-        }
-        // 抽屉标题只放操作名：完整摘要在详情头部作为唯一大标题，
-        // 两处重复同一段长文本（含资源路径/UUID）会互相稀释。
-        detailTitle={
-          selected
-            ? (operationLabel(t, selected.operationKind) ?? t('delivery.approvals.detail.title'))
-            : t('delivery.approvals.detail.title')
-        }
-        onClose={() => {
-          void navigate('/approvals')
+              </div>
+            ) : null}
+            {activeRows.map((row) => renderCard(row))}
+            {/* 过期兜底分区：时间已过期但仍 pending 的行不与可审批行混排，
+                默认收起；标题带计数与「可批量拒绝清理」提示，展开后可勾选走批量流。 */}
+            {expiredPendingRows.length > 0 ? (
+              <div className="border-t border-border">
+                <button
+                  type="button"
+                  className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left text-xs text-ink-3 hover:bg-surface-2"
+                  aria-expanded={expiredOpen}
+                  onClick={() => {
+                    setExpiredOpen((prev) => !prev)
+                  }}
+                >
+                  <ChevronDown
+                    className={[
+                      'size-3.5 transition-transform duration-200',
+                      expiredOpen ? 'rotate-0' : '-rotate-90',
+                    ].join(' ')}
+                    aria-hidden
+                  />
+                  <span className="font-medium text-ink-2">
+                    {t('delivery.approvals.expiredSection.title')}
+                  </span>
+                  <span className="tnum">({expiredPendingRows.length})</span>
+                  <span className="text-ink-4">· {t('delivery.approvals.expiredSection.hint')}</span>
+                </button>
+                {expiredOpen ? expiredPendingRows.map((row) => renderCard(row)) : null}
+              </div>
+            ) : null}
+          </>
+        )}
+      </ListCard>
+      {/* 详情居中模态框（替换原侧边抽屉）：快照 JSON / 事实表 / 配置差异需要宽度，
+          sm:max-w-3xl 三栏栅格、max-h-[85vh] 内部滚动；行点击经路由打开（深链直开），
+          Esc / 关闭按钮 / 遮罩点击关闭后回到列表；审批动作完成后同语义关闭。
+          Radix modal 会锁背景焦点，嵌套 ConfirmDialog（alertdialog）由 Radix 自身
+          分层与焦点栈托管，内层先关、外层后关。 */}
+      <Dialog
+        open={requestId !== undefined}
+        onOpenChange={(open) => {
+          if (!open) {
+            void navigate('/approvals')
+          }
         }}
-        closeLabel={t('delivery.approvals.detail.close')}
-      />
-      {/* 单条审批确认（批准 / 拒绝 / 撤回）：行内快操作与详情抽屉共用同一弹窗，目标随动作携带 */}
+      >
+        <DialogContent
+          aria-describedby={undefined}
+          showCloseButton={false}
+          className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+        >
+          {/* 头部：标题只放操作名（完整摘要在详情头部作为唯一大标题，
+              两处重复同一段长文本含资源路径/UUID 会互相稀释）；
+              关闭按钮带 i18n 无障碍名，不用 ui 默认英文 sr-only 文案 */}
+          <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
+            <DialogTitle className="text-[13px] font-semibold text-ink-1">
+              {selected
+                ? (operationLabel(t, selected.operationKind) ?? t('delivery.approvals.detail.title'))
+                : t('delivery.approvals.detail.title')}
+            </DialogTitle>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              className="shrink-0"
+              aria-label={t('delivery.approvals.detail.close')}
+              onClick={() => {
+                void navigate('/approvals')
+              }}
+            >
+              <X className="size-4" />
+            </Button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+            {/* requestId 三元守卫与 Dialog open 同源：TS 借此收窄 targetId 类型，
+                模态框未打开时此分支本就不挂载 */}
+            {requestId === undefined ? null : detailQuery.isLoading ? (
+              <div className="grid gap-3">
+                <div className="h-5 animate-pulse rounded bg-muted" />
+                <div className="h-32 animate-pulse rounded bg-muted" />
+              </div>
+            ) : detailQuery.isError ? (
+              <div className="grid gap-2 text-sm">
+                <p className="text-destructive">{t('delivery.approvals.detail.loadFailed')}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    void detailQuery.refetch()
+                  }}
+                >
+                  {t('delivery.approvals.detail.retry')}
+                </Button>
+              </div>
+            ) : selected ? (
+              <ApprovalDetail
+                detail={selected}
+                onAction={(next) => {
+                  mutation.reset()
+                  // 详情分支只在 requestId 存在时渲染（上方守卫），目标即模态框当前申请
+                  setAction({ type: next, targetId: requestId })
+                }}
+                actionPending={mutation.isPending}
+              />
+            ) : null}
+          </div>
+        </DialogContent>
+      </Dialog>
+      {/* 单条审批确认（批准 / 拒绝 / 撤回）：行内快操作与详情模态框共用同一弹窗，目标随动作携带 */}
       <ConfirmDialog
         open={action !== null}
         onOpenChange={(open) => {
