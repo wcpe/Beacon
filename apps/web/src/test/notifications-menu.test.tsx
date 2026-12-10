@@ -1,4 +1,5 @@
-// 页眉铃铛双 Tab 迷你中心（PR-C）：通知 / 告警并存，角标合计、行点击已读深链、
+// 页眉铃铛双 Tab 迷你中心（PR-C + PR-E 行交互改版）：通知 / 告警并存，角标合计、
+// 行内展开/收起（点击行不再跳走）、行尾直达跳转与展开区「前往审批」深链、
 // 全部已读流、SSE 优先 + 断流回退 20s 轮询、zh/en 镜像。
 // 告警 Tab 行为是原 FR-195 的保留面（预览 + 行内一键已读/处理），本文件一并锁住。
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -74,6 +75,16 @@ async function openMenu(user: ReturnType<typeof userEvent.setup>) {
     throw new Error('通知菜单未打开')
   }
   return within(el)
+}
+
+
+/** 向上取铃铛通知行容器：用 instanceof 收窄而不是 as/! 断言（仓库 eslint 同时禁用两种写法） */
+function menuNotificationRow(element: HTMLElement): HTMLElement {
+  const row = element.closest('[data-slot="notification-row"]')
+  if (!(row instanceof HTMLElement)) {
+    throw new Error('未找到通知行容器')
+  }
+  return row
 }
 
 /** 把 /admin/v1/alert-events 钉成确定的 open/resolved 组合（角标合计断言需要确定数） */
@@ -212,7 +223,7 @@ describe('铃铛双 Tab', () => {
 })
 
 describe('通知行交互', () => {
-  it('点击未读通知行：标记已读并深链到审批详情', async () => {
+  it('点击未读通知行：就地展开并标记已读，但不跳走（菜单保持打开、路径不变）', async () => {
     pinAlertEvents(2, 0)
     renderMenu()
     const user = userEvent.setup()
@@ -220,22 +231,75 @@ describe('通知行交互', () => {
 
     // 找到「提审变更单 #5002」所在行（refId apr_change_9101）并点击
     const summaryEl = await menu.findByText('提审变更单 #5002：经济系统配置调优', {}, { timeout: 3000 })
-    const row = summaryEl.closest('[data-slot="notification-row"]')
-    expect(row).not.toBeNull()
-    await user.click(row as HTMLElement)
+    const row = menuNotificationRow(summaryEl)
+    expect(row).toHaveAttribute('aria-expanded', 'false')
+    await user.click(row)
 
-    // 深链：审批类通知跳 /approvals/apr_change_9101，菜单随之关闭
-    await waitFor(() => {
-      expect(screen.getByTestId('current-path')).toHaveTextContent('/approvals/apr_change_9101')
-    })
+    // 就地展开：紧凑版详情区出现（状态描述句 + 前往审批按钮），菜单保持打开
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    expect(await menu.findByText('该申请已提交，正等待审批人裁决', {}, { timeout: 3000 })).toBeInTheDocument()
+    expect(menu.getByText('前往审批')).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="notifications-menu"]')).not.toBeNull()
 
-    // 已读生效：未读计数从 4 变 3（SSE 广播写缓存；轮询路径由 invalidate 兜底）
+    // 点击行绝不跳走：路径仍是 /dashboard
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/dashboard')
+
+    // 已读生效：未读计数从 4 变 3（角标 6 → 5；SSE 广播写缓存，轮询路径由 invalidate 兜底）
     await waitFor(
       () => {
         expect(document.querySelector('[data-slot="notifications-badge"]')).toHaveTextContent('5')
       },
       { timeout: 3000 },
     )
+
+    // 再点收起：详情区消失、aria-expanded 复位
+    await user.click(row)
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-slot="notification-detail"]').length).toBe(0)
+    })
+  })
+
+  it('行尾直达图标按钮：一键深链审批详情并关闭菜单，不触发展开与已读', async () => {
+    pinAlertEvents(2, 0)
+    renderMenu()
+    const user = userEvent.setup()
+    const menu = await openMenu(user)
+
+    const summaryEl = await menu.findByText('提审变更单 #5002：经济系统配置调优', {}, { timeout: 3000 })
+    const row = menuNotificationRow(summaryEl)
+    const jump = row.parentElement?.querySelector('[data-slot="notification-jump"]')
+    if (!(jump instanceof HTMLElement)) {
+      throw new Error('未找到行尾直达跳转图标按钮')
+    }
+    await user.click(jump)
+
+    // 直达深链 → /approvals/apr_change_9101；菜单随跳转关闭
+    await waitFor(() => {
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/approvals/apr_change_9101')
+    })
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="notifications-menu"]')).toBeNull()
+    })
+  })
+
+  it('展开区内「前往审批」按钮：展开后跳转深链并关闭菜单', async () => {
+    pinAlertEvents(2, 0)
+    renderMenu()
+    const user = userEvent.setup()
+    const menu = await openMenu(user)
+
+    const summaryEl = await menu.findByText('提审变更单 #5002：经济系统配置调优', {}, { timeout: 3000 })
+    const row = menuNotificationRow(summaryEl)
+    await user.click(row)
+    const goButton = await menu.findByText('前往审批', {}, { timeout: 3000 })
+    await user.click(goButton)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/approvals/apr_change_9101')
+    })
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="notifications-menu"]')).toBeNull()
+    })
   })
 
   it('全部已读：未读清零、toast 汇总、行不再标未读', async () => {
@@ -377,6 +441,14 @@ describe('i18n 镜像', () => {
     expect((await screen.findAllByText('New approval request')).length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: 'Mark all read' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'View all' })).toHaveAttribute('href', '/notifications')
+
+    // 行内展开区的英文镜像：状态描述句与「Go to approval」按钮
+    const summaryEl = await screen.findByText('提审变更单 #5002：经济系统配置调优', {}, { timeout: 3000 })
+    const row = menuNotificationRow(summaryEl)
+    await user.click(row)
+    expect(await screen.findByText('The request was submitted and awaits a decision', {}, { timeout: 3000 })).toBeInTheDocument()
+    // 「Go to approval」在行尾直达图标与展开区按钮上共用，取全部存在即可
+    expect(screen.getAllByRole('button', { name: 'Go to approval' }).length).toBeGreaterThan(0)
   })
 })
 

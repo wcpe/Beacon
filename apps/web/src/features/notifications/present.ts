@@ -61,6 +61,19 @@ export function notificationTitle(item: NotificationItem, t: TFunction): string 
   return t(`notifications.types.${item.type}`, { defaultValue: item.type })
 }
 
+/** 按 type 渲染的本地化状态描述句（仅展开区展示）；未知类型回退空串（不渲染该行） */
+export function notificationStatusDesc(item: NotificationItem, t: TFunction): string {
+  return t(`notifications.statusDesc.${item.type}`, { defaultValue: '' })
+}
+
+/** refType 本地化标签（展开区 meta「关联对象」前半段）；未知类型回退原始 refType 串 */
+export function notificationRefTypeLabel(item: NotificationItem, t: TFunction): string {
+  if (item.refType === null || item.refType === '') {
+    return ''
+  }
+  return t(`notifications.refTypes.${item.refType}`, { defaultValue: item.refType })
+}
+
 /**
  * 行点击深链目标：审批类 → /approvals/{requestId}（已注册子路由，命中详情聚焦）；
  * 无关联对象或未知 refType 返回 null（只标已读、不跳转）。

@@ -3,7 +3,7 @@
 export const notifications = {
   title: 'Notifications',
   pageDesc:
-    'Operator inbox for approval lifecycle events. Click a row to mark it read and jump to the linked object; operational alerts are handled on the alert events page.',
+    'Operator inbox for approval lifecycle events. Click a row to expand details in place and mark it read; the arrow button at the row end jumps straight to the linked object. Operational alerts are handled on the alert events page.',
   tabs: {
     notifications: 'Notifications',
     alerts: 'Alerts',
@@ -30,7 +30,25 @@ export const notifications = {
     markRead: 'Mark read',
     markAllRead: 'Mark all read',
     viewAll: 'View all',
-    openRef: 'Open detail',
+    goRef: 'Go to approval',
+  },
+  // Expanded panel: meta field labels and hints.
+  detail: {
+    type: 'Type',
+    level: 'Level',
+    time: 'Time',
+    ref: 'Linked object',
+    noRef: 'No linked object — nothing to jump to',
+  },
+  refTypes: {
+    'approval-request': 'Approval request',
+  },
+  // Per-type status sentence, shown only inside the expanded panel.
+  statusDesc: {
+    'approval.requested': 'The request was submitted and awaits a decision',
+    'approval.decided': 'The request was decided; see the summary for the outcome',
+    'approval.finished': 'The request finished executing; see the summary for the outcome',
+    'approval.expired': 'The request expired without a decision; the operation was not executed',
   },
   empty: 'No notifications yet',
   emptyUnread: 'No unread notifications',
