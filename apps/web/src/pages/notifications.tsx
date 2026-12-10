@@ -1,11 +1,13 @@
 // 通知中心全量页（/notifications）：审批闭环事件的操作员收件箱。
-// 不进侧边导航（铃铛是唯一入口）；状态/类型过滤 + 分页 + 全部已读 + 行点击已读深链。
+// 不进侧边导航（铃铛是唯一入口）；状态/类型过滤 + 分页 + 全部已读。
+// 行交互（PR-E 改版）：点击行就地展开/收起详情（未读行同时标记已读，不再跳走），
+// 跳转只走两个显式入口——行尾直达图标按钮与展开区内「前往审批」按钮。
 // 后端只存结构化快照，标题与类型文案按 type 在前端本地化渲染（见 features/notifications/present）。
 import { useMemo, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { Bell, CheckCheck, Inbox } from 'lucide-react'
+import { ArrowUpRight, Bell, CheckCheck, ChevronDown, Inbox } from 'lucide-react'
 
 import { Badge, Button, PageHeader, TableSkeleton } from '@beacon/ui'
 import type { NotificationItem, NotificationReadFilter, NotificationType } from '@beacon/contracts'
@@ -15,6 +17,7 @@ import FilterSelect from '../features/observability/filter-select'
 import ListCard from '../features/shared/list-card'
 import PageAsyncSection from '../features/shared/page-async-section'
 import Pager from '../features/observability/pager'
+import NotificationDetailPanel from '../features/notifications/notification-detail-panel'
 import {
   formatNotificationTimeAgo,
   isUnread,
@@ -45,6 +48,8 @@ export default function NotificationsPage() {
   const [status, setStatus] = useState<NotificationReadFilter>('all')
   const [type, setType] = useState<NotificationType | 'all'>('all')
   const [page, setPage] = useState(1)
+  // 每行独立的展开状态（行 id 集合）；翻页/过滤切换后行重挂载，残留 id 无副作用
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(new Set())
 
   const query = useQuery({
     queryKey: ['notifications', 'list', 'page', status, type, page],
@@ -84,14 +89,25 @@ export default function NotificationsPage() {
     },
   })
 
-  const openNotification = (item: NotificationItem) => {
+  // 行点击 = 就地展开/收起（未读行同时标记已读）；跳转只发生在显式入口上，行点击绝不跳走
+  const toggleNotification = (item: NotificationItem) => {
     if (isUnread(item)) {
       readMutation.mutate(item.id)
     }
-    const target = notificationDeepLink(item)
-    if (target !== null) {
-      void navigate(target)
-    }
+    setExpandedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(item.id)) {
+        next.delete(item.id)
+      } else {
+        next.add(item.id)
+      }
+      return next
+    })
+  }
+
+  // 行尾直达图标按钮 / 展开区内「前往审批」按钮：直接深链跳转
+  const jumpToRef = (target: string) => {
+    void navigate(target)
   }
 
   // 空态文案按过滤状态区分（未读过滤下没有行 ≠ 没有通知）
@@ -189,53 +205,85 @@ export default function NotificationsPage() {
               {rows.map((item) => {
                 const Icon = notificationIcon(item.type)
                 const unread = isUnread(item)
-                const hasLink = notificationDeepLink(item) !== null
+                const expanded = expandedIds.has(item.id)
+                const jumpTarget = notificationDeepLink(item)
+                const detailId = `notification-detail-${String(item.id)}`
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`flex w-full cursor-pointer items-start gap-3 px-2 py-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 ${unread ? 'bg-brand-50/40' : ''}`}
-                    data-slot="notification-page-row"
-                    data-unread={unread ? 'true' : 'false'}
-                    onClick={() => {
-                      openNotification(item)
-                    }}
-                  >
-                    <Icon
-                      className={`mt-0.5 size-4 shrink-0 ${notificationLevelIconClass(item.level)}`}
-                      aria-hidden
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-2">
-                        <span className={`text-[13px] ${unread ? 'font-semibold text-ink-1' : 'font-medium text-ink-2'}`}>
-                          {notificationTitle(item, t)}
+                  <div key={item.id} className={unread ? 'bg-brand-50/40' : ''}>
+                    <div className="flex items-start">
+                      {/* 行头按钮：点击就地展开/收起（HTML 不允许按钮嵌套，故跳转图标按钮是它的兄弟节点） */}
+                      <button
+                        type="button"
+                        className="flex w-full min-w-0 cursor-pointer items-start gap-3 px-2 py-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+                        data-slot="notification-page-row"
+                        data-unread={unread ? 'true' : 'false'}
+                        aria-expanded={expanded}
+                        aria-controls={detailId}
+                        onClick={() => {
+                          toggleNotification(item)
+                        }}
+                      >
+                        <Icon
+                          className={`mt-0.5 size-4 shrink-0 ${notificationLevelIconClass(item.level)}`}
+                          aria-hidden
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span className={`text-[13px] ${unread ? 'font-semibold text-ink-1' : 'font-medium text-ink-2'}`}>
+                              {notificationTitle(item, t)}
+                            </span>
+                            <Badge variant={notificationLevelBadgeVariant(item.level)} className="text-[10px]">
+                              {t(`notifications.level.${item.level}`)}
+                            </Badge>
+                            {unread ? (
+                              <span
+                                className="size-1.5 shrink-0 rounded-full bg-brand"
+                                data-slot="notification-unread-dot"
+                                aria-label={t('notifications.unreadMark')}
+                              />
+                            ) : null}
+                          </span>
+                          <span className="mt-1 line-clamp-2 block text-[13px] text-ink-2" title={item.summary}>
+                            {item.summary}
+                          </span>
+                          {item.reason !== null && item.reason !== '' ? (
+                            <span className="mt-0.5 line-clamp-2 block text-[12px] text-ink-3" title={item.reason}>
+                              {item.reason}
+                            </span>
+                          ) : null}
+                          <span className="mt-1 flex items-center gap-2 text-[11px] text-ink-4">
+                            <span title={item.createdAt}>{formatNotificationTimeAgo(t, item.createdAt)}</span>
+                            {item.refId !== null ? <span className="font-mono">{item.refId}</span> : null}
+                          </span>
                         </span>
-                        <Badge variant={notificationLevelBadgeVariant(item.level)} className="text-[10px]">
-                          {t(`notifications.level.${item.level}`)}
-                        </Badge>
-                        {unread ? (
-                          <span
-                            className="size-1.5 shrink-0 rounded-full bg-brand"
-                            data-slot="notification-unread-dot"
-                            aria-label={t('notifications.unreadMark')}
-                          />
-                        ) : null}
-                      </span>
-                      <span className="mt-1 line-clamp-2 block text-[13px] text-ink-2" title={item.summary}>
-                        {item.summary}
-                      </span>
-                      {item.reason !== null && item.reason !== '' ? (
-                        <span className="mt-0.5 line-clamp-2 block text-[12px] text-ink-3" title={item.reason}>
-                          {item.reason}
-                        </span>
+                        <ChevronDown
+                          className={`mt-1 size-3.5 shrink-0 text-ink-4 transition-transform duration-200 ${expanded ? 'rotate-0' : '-rotate-90'}`}
+                          aria-hidden
+                        />
+                      </button>
+                      {/* 行尾直达跳转图标按钮：一键深链不经过展开；stopPropagation 保证不触发行头展开/已读 */}
+                      {jumpTarget !== null ? (
+                        <button
+                          type="button"
+                          className="mt-2.5 mr-1.5 grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-ink-4 transition-colors hover:bg-accent hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+                          data-slot="notification-jump"
+                          title={t('notifications.actions.goRef')}
+                          aria-label={t('notifications.actions.goRef')}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            jumpToRef(jumpTarget)
+                          }}
+                        >
+                          <ArrowUpRight className="size-3.5" aria-hidden />
+                        </button>
                       ) : null}
-                      <span className="mt-1 flex items-center gap-2 text-[11px] text-ink-4">
-                        <span title={item.createdAt}>{formatNotificationTimeAgo(t, item.createdAt)}</span>
-                        {item.refId !== null ? <span className="font-mono">{item.refId}</span> : null}
-                        {hasLink ? <span className="text-brand">{t('notifications.actions.openRef')} ›</span> : null}
-                      </span>
-                    </span>
-                  </button>
+                    </div>
+                    {expanded ? (
+                      <div id={detailId}>
+                        <NotificationDetailPanel item={item} onJump={jumpToRef} />
+                      </div>
+                    ) : null}
+                  </div>
                 )
               })}
             </div>

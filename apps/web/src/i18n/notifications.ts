@@ -3,8 +3,8 @@
 export const notifications = {
   // 页面标题（/notifications 页大标题与浏览器标签共用）
   title: '通知中心',
-  // /notifications 页说明：交代深链与已读语义
-  pageDesc: '审批闭环事件的操作员收件箱。点击通知行标记已读并跳转到关联对象；告警类运维信号在告警事件页处理。',
+  // /notifications 页说明：交代行内展开、已读与跳转语义
+  pageDesc: '审批闭环事件的操作员收件箱。点击通知行就地展开详情并标记已读，行尾箭头按钮直接跳转到关联对象；告警类运维信号在告警事件页处理。',
   // 铃铛下拉的双 Tab
   tabs: {
     notifications: '通知',
@@ -37,7 +37,28 @@ export const notifications = {
     markRead: '标记已读',
     markAllRead: '全部已读',
     viewAll: '查看全部',
-    openRef: '查看详情',
+    // 前往关联对象（行尾直达图标按钮 + 展开区内跳转按钮共用）
+    goRef: '前往审批',
+  },
+  // 展开区：meta 字段标签与详情提示
+  detail: {
+    type: '类型',
+    level: '级别',
+    time: '时间',
+    ref: '关联对象',
+    // 无 refType/refId 的广播型通知没有可跳转对象
+    noRef: '无关联对象，无跳转目标',
+  },
+  // 关联对象类型（meta 区按 refType 本地化；未知类型回退原始串）
+  refTypes: {
+    'approval-request': '审批申请',
+  },
+  // 状态描述句（按 type 渲染的本地化说明，只出现在展开区）
+  statusDesc: {
+    'approval.requested': '该申请已提交，正等待审批人裁决',
+    'approval.decided': '该申请已完成裁决，结果以摘要为准',
+    'approval.finished': '该申请已执行完毕，执行结果以摘要为准',
+    'approval.expired': '申请已过期未完成审批，操作未执行',
   },
   // 空态（按过滤状态区分）
   empty: '暂无通知',
