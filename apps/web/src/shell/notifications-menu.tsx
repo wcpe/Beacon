@@ -33,6 +33,7 @@ import {
   notificationLevelIconClass,
   notificationTitle,
 } from '../features/notifications/present'
+import { PushMenuRow } from '../features/notifications/push-settings'
 import { useUnreadNotificationCount } from '../features/notifications/use-unread-count'
 import { notifyError, notifySuccess } from '../lib/notify'
 import { useGlobalOpsMetrics } from './use-global-ops-metrics'
@@ -411,6 +412,9 @@ export default function NotificationsMenu() {
             </div>
           </TabsContent>
         </Tabs>
+
+        {/* 浏览器推送设置行（PR-D）：与告警/通知两个 Tab 都相关，放在整个菜单底部（Tab 之外） */}
+        <PushMenuRow />
       </DropdownMenuContent>
     </DropdownMenu>
   )
