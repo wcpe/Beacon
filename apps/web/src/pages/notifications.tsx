@@ -111,7 +111,7 @@ export default function NotificationsPage() {
           </span>
           {t('notifications.listTitle')}
         </span>
-        {total > 0 && <span className="text-xs text-ink-3">{t('notifications.total', { count: total })}</span>}
+        {total > 0 && <span className="text-xs text-ink-3">{t('notifications.total', { total })}</span>}
         <div className="ml-auto">
           <Button
             type="button"

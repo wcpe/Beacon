@@ -161,6 +161,9 @@ describe('/notifications 全量页', () => {
     const user = userEvent.setup()
     // huge 场景 1008 条 → 分页器出现
     await within(document.body).findByText(/第 1 \/ \d+ 页 · 共 1\d{3} 条/, {}, { timeout: 3000 })
+    // 头部计数必须完成插值（防回归：{{total}} 原样泄漏）
+    await within(document.body).findByText('共 1008 条', {}, { timeout: 3000 })
+    expect(document.body.textContent).not.toContain('{{total}}')
 
     // 翻页后行集变化（第一页头部条目消失）
     const firstSummary = (await within(document.body).findAllByText('归档离线 backend-37，退出默认观测范围', {}, { timeout: 3000 }))[0]
