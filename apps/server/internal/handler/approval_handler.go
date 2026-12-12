@@ -195,7 +195,10 @@ func (h *ApprovalHandler) Detail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if view == nil {
+		// 证据适配器缺失或读取失败时退回列表投影，但详情仍须带脱敏冻结载荷——
+		// 审批人靠它看清「批准的是什么」，缺字段会让意图卡整块空白。
 		view = toApprovalView(detail, principal)
+		view["frozenPayload"] = redactApprovalPayload(detail.Payload)
 	}
 	if grantSvc, ok := h.svc.(ApprovalSensitiveAccessGrantService); ok {
 		grant, grantErr := grantSvc.DetailSensitiveAccessGrant(approvalRef(r), principal)
@@ -377,6 +380,8 @@ func toApprovalDetailView(req model.ApprovalRequest, principal auth.Principal, e
 	view["frozenPayloadSummary"] = snapshot
 	view["currentFactsSummary"] = evidence.CurrentFactsSummary
 	view["currentDiff"] = approvalCurrentDiff(snapshot, evidence)
+	// 详情独占字段：冻结载荷经集中脱敏管道后以 JSON 对象投影（列表投影 toApprovalView 不输出）。
+	view["frozenPayload"] = redactApprovalPayload(req.Payload)
 	return view
 }
 
@@ -420,17 +425,39 @@ func safeSnapshotSummary(req model.ApprovalRequest) []map[string]string {
 	}
 }
 
+// approvalTimeline 由审批行推导决策时间线。
+//
+// 决策事件的 type 必须与真实语义一致：撤回（withdrawn）在库里不写 decider 字段、
+// decided_at 也不回写，只有 finished_at，因此不能沿用「有决策时间就是 approved」的旧假设。
+// 撤回人即申请人本人，故 actor 取 requester 而非空的 decider。
 func approvalTimeline(req model.ApprovalRequest) []map[string]any {
 	timeline := []map[string]any{{"type": "requested", "at": req.CreatedAt, "actorType": req.RequesterType, "actorId": req.RequesterID, "note": req.RequestReason}}
-	if req.DecidedAt != nil {
-		typeName := "approved"
-		if req.Status == model.ApprovalStatusRejected {
-			typeName = model.ApprovalStatusRejected
+	decisionType, decidedAt := approvalDecisionEvent(req)
+	if decidedAt != nil {
+		actorType, actorID := req.DeciderType, req.DeciderID
+		if decisionType == model.ApprovalStatusWithdrawn {
+			// 撤回没有决策者：decider 字段为空，改用申请人身份描述这条事件。
+			actorType, actorID = req.RequesterType, req.RequesterID
 		}
-		timeline = append(timeline, map[string]any{"type": typeName, "at": req.DecidedAt, "actorType": req.DeciderType, "actorId": req.DeciderID, "note": req.DecisionReason})
+		timeline = append(timeline, map[string]any{"type": decisionType, "at": decidedAt, "actorType": actorType, "actorId": actorID, "note": req.DecisionReason})
 	}
-	if req.FinishedAt != nil {
+	if req.FinishedAt != nil && req.Status != decisionType {
+		// 终态与决策事件同型时不重复出条目（如撤回/驳回时 finished_at 与决策时刻几乎同刻），
+		// 避免前端时间线把同一次动作渲染成两行。
 		timeline = append(timeline, map[string]any{"type": req.Status, "at": req.FinishedAt, "actorType": nil, "actorId": nil, "note": req.FailureSummary})
 	}
 	return timeline
+}
+
+// approvalDecisionEvent 推导决策事件的 type 与发生时刻。
+// 撤回用 finished_at 作为决策时刻（服务层撤回路径不写 decided_at），其余决策用 decided_at。
+func approvalDecisionEvent(req model.ApprovalRequest) (string, *time.Time) {
+	switch req.Status {
+	case model.ApprovalStatusWithdrawn:
+		return model.ApprovalStatusWithdrawn, req.FinishedAt
+	case model.ApprovalStatusRejected:
+		return model.ApprovalStatusRejected, req.DecidedAt
+	default:
+		return "approved", req.DecidedAt
+	}
 }
