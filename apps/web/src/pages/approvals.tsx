@@ -1,17 +1,16 @@
 // 审批中心（/approvals）：汇总所有范围待审批申请的全局收件箱与详情主从视图。
 // 本页是唯一审批入口，不继承页眉环境 / 命名空间筛选；保留申请自身的命名空间信息供辨识。
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AlertTriangle, ChevronDown, ChevronRight, ClipboardCheck, Clock3, ShieldAlert, SlidersHorizontal, X } from 'lucide-react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { Dialog as DialogPrimitive } from 'radix-ui'
 import {
   Badge,
   Button,
   Checkbox,
   Combobox,
-  Dialog,
-  DialogContent,
-  DialogTitle,
   Input,
   PageHeader,
 } from '@beacon/ui'
@@ -32,6 +31,7 @@ import DocHelp from '../features/delivery/doc-help'
 import ListCard from '../features/shared/list-card'
 import Pager from '../features/observability/pager'
 import { notifyError, notifySuccess } from '../lib/notify'
+import { reducedFade, scrimVariants, sheetVariants, sheetVariantsReduced, springSheet } from '../features/shared/motion-presets'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { delivery as zhDelivery } from '../i18n/delivery'
@@ -879,6 +879,16 @@ export default function ApprovalsPage() {
   const { requestId } = useParams<{ requestId: string }>()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const reduceMotion = useReducedMotion()
+  // 深链直开（书签 / 刷新 / 通知跳转）时跳过 sheet 入场动画：
+  // 页面加载时模态已在路由里，从底部「飞进来」反而违和——already-open 语义直接呈现。
+  // 模态一旦关闭过即复位：同会话内再点卡片打开时正常播弹簧。
+  const skipEntryAnimRef = useRef(requestId !== undefined)
+  useEffect(() => {
+    if (requestId === undefined) {
+      skipEntryAnimRef.current = false
+    }
+  }, [requestId])
   const [filters, setFilters] = useState<Filters>(initialFilters)
   const [page, setPage] = useState(1)
   // 行内快操作与详情模态框共用同一套确认流：动作必须携带目标申请编号——
@@ -1065,7 +1075,15 @@ export default function ApprovalsPage() {
         : t('delivery.approvals.confirm.withdrawDesc')
 
   return (
-    <section className="grid gap-4 md:flex md:h-full md:min-h-0 md:flex-col">
+    // 模态打开时列表整体轻微缩小 + 降透明度（iOS 式背景下压 push，§12 材质层级）：
+    // Dialog 本体经 portal 挂在 body 下，不受此 transform 影响；页内无 fixed 后代，
+    // 弹层（Combobox 等）同为 portal 渲染，缩放不会破坏其定位。
+    <section
+      className={[
+        'grid gap-4 transition-[transform,opacity] duration-300 ease-spring md:flex md:h-full md:min-h-0 md:flex-col',
+        requestId !== undefined ? 'scale-[0.98] opacity-95' : '',
+      ].join(' ')}
+    >
       {/* 页面身份标识：标题与说明统一由 PageHeader 承担，文档入口挂在右侧操作区。 */}
       <PageHeader
         icon={<ClipboardCheck />}
@@ -1220,12 +1238,23 @@ export default function ApprovalsPage() {
           </>
         )}
       </ListCard>
-      {/* 详情居中模态框（替换原侧边抽屉）：快照 JSON / 事实表 / 配置差异需要宽度，
+      {/* 详情居中模态框（iOS sheet 式弹簧滑入）：快照 JSON / 事实表 / 配置差异需要宽度，
           sm:max-w-3xl 三栏栅格、max-h-[85vh] 内部滚动；行点击经路由打开（深链直开），
           Esc / 关闭按钮 / 遮罩点击关闭后回到列表；审批动作完成后同语义关闭。
           Radix modal 会锁背景焦点，嵌套 ConfirmDialog（alertdialog）由 Radix 自身
-          分层与焦点栈托管，内层先关、外层后关。 */}
-      <Dialog
+          分层与焦点栈托管，内层先关、外层后关。
+
+          动效（apple-design 规范）：
+          - §7 空间一致性：从底部偏下弹簧滑入居中，关闭反向滑回底部——进出同路径；
+          - §3 可打断：motion 弹簧从当前值重定向，动画中途 Esc/点击再开关无跳变；
+          - §4 临界阻尼：click 驱动无惯性，bounce 0 不超调；
+          - 深链直开（刷新/书签）跳过入场动画，already-open 不演一遍飞入；
+          - §14 reduced-motion：位移退化为纯淡入淡出。
+          实现：Radix forceMount + AnimatePresence 共存模式——presence 期间 Radix 焦点锁
+          与 body 滚动锁保持生效直至退场完毕，焦点仍按 Radix 栈正确归还触发卡片。
+          不复用 ui 包 DialogContent（其 tw-animate zoom-in 与本规范冲突且影响面全站），
+          类名参照原实现抄录并剥除动画工具类。 */}
+      <DialogPrimitive.Root
         open={requestId !== undefined}
         onOpenChange={(open) => {
           if (!open) {
@@ -1233,67 +1262,89 @@ export default function ApprovalsPage() {
           }
         }}
       >
-        <DialogContent
-          aria-describedby={undefined}
-          showCloseButton={false}
-          className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
-        >
-          {/* 头部：标题只放操作名（完整摘要在详情头部作为唯一大标题，
-              两处重复同一段长文本含资源路径/UUID 会互相稀释）；
-              关闭按钮带 i18n 无障碍名，不用 ui 默认英文 sr-only 文案 */}
-          <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
-            <DialogTitle className="text-[13px] font-semibold text-ink-1">
-              {selected
-                ? (operationLabel(t, selected.operationKind) ?? t('delivery.approvals.detail.title'))
-                : t('delivery.approvals.detail.title')}
-            </DialogTitle>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              className="shrink-0"
-              aria-label={t('delivery.approvals.detail.close')}
-              onClick={() => {
-                void navigate('/approvals')
-              }}
-            >
-              <X className="size-4" />
-            </Button>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-            {/* requestId 三元守卫与 Dialog open 同源：TS 借此收窄 targetId 类型，
-                模态框未打开时此分支本就不挂载 */}
-            {requestId === undefined ? null : detailQuery.isLoading ? (
-              <div className="grid gap-3">
-                <div className="h-5 animate-pulse rounded bg-muted" />
-                <div className="h-32 animate-pulse rounded bg-muted" />
-              </div>
-            ) : detailQuery.isError ? (
-              <div className="grid gap-2 text-sm">
-                <p className="text-destructive">{t('delivery.approvals.detail.loadFailed')}</p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    void detailQuery.refetch()
-                  }}
+        <AnimatePresence>
+          {requestId !== undefined ? (
+            <DialogPrimitive.Portal forceMount>
+              <DialogPrimitive.Overlay forceMount asChild>
+                <motion.div
+                  className="fixed inset-0 isolate z-50 bg-foreground/30 supports-backdrop-filter:backdrop-blur-sm"
+                  variants={scrimVariants}
+                  initial={skipEntryAnimRef.current ? false : 'initial'}
+                  animate="animate"
+                  exit="exit"
+                  transition={reducedFade}
+                />
+              </DialogPrimitive.Overlay>
+              <DialogPrimitive.Content forceMount asChild aria-describedby={undefined}>
+                <motion.div
+                  data-slot="dialog-content"
+                  className="fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-0 overflow-hidden rounded-2xl border border-border/80 bg-popover p-0 text-sm text-popover-foreground shadow-[var(--sh-pop)] ring-1 ring-foreground/10 outline-none sm:max-w-3xl"
+                  variants={reduceMotion ? sheetVariantsReduced : sheetVariants}
+                  initial={skipEntryAnimRef.current ? false : 'initial'}
+                  animate="animate"
+                  exit="exit"
+                  transition={reduceMotion ? reducedFade : springSheet}
                 >
-                  {t('delivery.approvals.detail.retry')}
-                </Button>
-              </div>
-            ) : selected ? (
-              <ApprovalDetail
-                detail={selected}
-                onAction={(next) => {
-                  mutation.reset()
-                  // 详情分支只在 requestId 存在时渲染（上方守卫），目标即模态框当前申请
-                  setAction({ type: next, targetId: requestId })
-                }}
-                actionPending={mutation.isPending}
-              />
-            ) : null}
-          </div>
-        </DialogContent>
-      </Dialog>
+                  {/* 头部：标题只放操作名（完整摘要在详情头部作为唯一大标题，
+                      两处重复同一段长文本含资源路径/UUID 会互相稀释）；
+                      关闭按钮带 i18n 无障碍名，不用 ui 默认英文 sr-only 文案 */}
+                  <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
+                    <DialogPrimitive.Title className="text-[13px] font-semibold text-ink-1">
+                      {selected
+                        ? (operationLabel(t, selected.operationKind) ?? t('delivery.approvals.detail.title'))
+                        : t('delivery.approvals.detail.title')}
+                    </DialogPrimitive.Title>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      className="shrink-0"
+                      aria-label={t('delivery.approvals.detail.close')}
+                      onClick={() => {
+                        void navigate('/approvals')
+                      }}
+                    >
+                      <X className="size-4" />
+                    </Button>
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+                    {/* requestId 三元守卫与 Dialog open 同源：TS 借此收窄 targetId 类型，
+                        模态框未打开时此分支本就不挂载 */}
+                    {detailQuery.isLoading ? (
+                      <div className="grid gap-3">
+                        <div className="h-5 animate-pulse rounded bg-muted" />
+                        <div className="h-32 animate-pulse rounded bg-muted" />
+                      </div>
+                    ) : detailQuery.isError ? (
+                      <div className="grid gap-2 text-sm">
+                        <p className="text-destructive">{t('delivery.approvals.detail.loadFailed')}</p>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => {
+                            void detailQuery.refetch()
+                          }}
+                        >
+                          {t('delivery.approvals.detail.retry')}
+                        </Button>
+                      </div>
+                    ) : selected ? (
+                      <ApprovalDetail
+                        detail={selected}
+                        onAction={(next) => {
+                          mutation.reset()
+                          // 详情分支只在 requestId 存在时渲染（上方守卫），目标即模态框当前申请
+                          setAction({ type: next, targetId: requestId })
+                        }}
+                        actionPending={mutation.isPending}
+                      />
+                    ) : null}
+                  </div>
+                </motion.div>
+              </DialogPrimitive.Content>
+            </DialogPrimitive.Portal>
+          ) : null}
+        </AnimatePresence>
+      </DialogPrimitive.Root>
       {/* 单条审批确认（批准 / 拒绝 / 撤回）：行内快操作与详情模态框共用同一弹窗，目标随动作携带 */}
       <ConfirmDialog
         open={action !== null}
