@@ -20,6 +20,12 @@ export interface ApprovalNameResolver {
   serverName: (id: number | string | null | undefined) => string | null
   /** 证据行 label 里的 `服务 {rowId}` 提主键用 */
   serverRowIdFromLabel: (label: string) => number | null
+  /**
+   * 小区 → 所属大区显示名（拓扑「换区到某大区」的对照需要它）：
+   * 服务器快照只带 zoneId，要跟「审批后的大区」对齐比较，就得反查大区名。
+   * 未知返回 null（调用点自行回落小区名）。
+   */
+  zoneRegionName: (zoneId: number | null | undefined) => string | null
 }
 
 /** 从 `服务 26` / `服务 26 当前生命周期` 这类证据行 label 里取出服务器行主键。 */
@@ -132,6 +138,8 @@ interface NameMaps {
   namespaces: Map<number, string>
   targets: Map<string, string>
   servers: Map<string, ServerLabelEntry>
+  /** 小区 id → 所属大区显示名（拓扑对照的「当前大区」由此反查） */
+  zoneRegions: Map<number, string>
 }
 
 function targetKey(kind: string, id: number): string {
@@ -164,12 +172,15 @@ function buildNameMaps(
     if (label !== '') namespaceMap.set(item.id, label)
   }
   const targetMap = new Map<string, string>()
+  const zoneRegionMap = new Map<number, string>()
   for (const cluster of zoneTree?.clusters ?? []) {
     targetMap.set(targetKey('bc_cluster', cluster.id), cluster.displayName ?? cluster.name)
     for (const region of cluster.regions) {
-      targetMap.set(targetKey('region', region.id), region.displayName ?? region.name)
+      const regionLabel = region.displayName ?? region.name
+      targetMap.set(targetKey('region', region.id), regionLabel)
       for (const zone of region.zones) {
         targetMap.set(targetKey('zone', zone.id), zone.displayName ?? zone.name)
+        zoneRegionMap.set(zone.id, regionLabel)
       }
     }
   }
@@ -184,7 +195,7 @@ function buildNameMaps(
     serverMap.set(`row#${String(server.id)}`, entry)
     serverMap.set(`sid#${server.serverId}`, entry)
   }
-  return { namespaces: namespaceMap, targets: targetMap, servers: serverMap }
+  return { namespaces: namespaceMap, targets: targetMap, servers: serverMap, zoneRegions: zoneRegionMap }
 }
 
 const EMPTY_RESOLVER: ApprovalNameResolver = {
@@ -192,6 +203,7 @@ const EMPTY_RESOLVER: ApprovalNameResolver = {
   targetName: () => null,
   serverName: (id) => (id === null || id === undefined ? null : String(id)),
   serverRowIdFromLabel,
+  zoneRegionName: () => null,
 }
 
 /**
@@ -298,6 +310,10 @@ export function useApprovalNames(row: ApprovalRequest | undefined): ApprovalName
       },
       serverName: resolveServer,
       serverRowIdFromLabel,
+      zoneRegionName: (zoneId) => {
+        if (zoneId === null || zoneId === undefined) return null
+        return maps.zoneRegions.get(zoneId) ?? null
+      },
     }
   }, [row, namespacesQuery.data, zoneTreeQuery.data, lobbyQuery.data, serversQuery.data, embedded])
 }
@@ -326,6 +342,7 @@ export function useListNameResolver(): ApprovalNameResolver {
       // 列表行资源 id 本身就是业务 serverId（game-1 / lobby-1），可读，无需再查
       serverName: (id) => (id === null || id === undefined ? null : String(id)),
       serverRowIdFromLabel,
+      zoneRegionName: () => null,
     }
   }, [namespacesQuery.data])
 }

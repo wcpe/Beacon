@@ -1379,6 +1379,29 @@ export const delivery = {
         evidence: '快照或当前证据不可用/已过期',
         expired: '申请已过期',
       },
+      // 归属变化对照块（拓扑类操作）：左「当前」→ 右「审批后」
+      compare: {
+        title: '归属变化',
+        current: '当前',
+        after: '审批后',
+        // 快照里三个归属 id 全为 null：该服务器确实没有归属，不是「取不到」
+        unassigned: '未分配',
+        note: '右侧为申请意图，实际执行以目标状态校验为准',
+      },
+    },
+    // 主从工作台右栏（常驻详情面板）的空态与快捷键提示
+    panel: {
+      noSelection: '在左侧选择一条申请',
+      filteredOut: '该申请不在当前筛选结果中',
+      loading: '加载审批详情…',
+      loadFailed: '审批详情加载失败',
+      retry: '重试',
+    },
+    shortcuts: {
+      navigate: '↑↓ 切换',
+      approve: '⌘/Ctrl+Enter 批准并执行',
+      // 操作条右侧一行小字（窄屏隐藏，键盘操作才在桌面端）
+      hint: '↑↓ 切换 · ⌘/Ctrl+Enter 批准并执行',
     },
     // 目标状态证据区（快照 / 事实 / 对照合并后的单一分区）
     evidence: {

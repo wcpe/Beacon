@@ -303,6 +303,30 @@ function buildApproval(scenario: MockScenario): ApprovalState {
       safeSummary: '重新启用已禁用身份 identity-disabled-8',
       ageMs: 45 * 60_000,
     }),
+    // 拓扑换区：唯一同时具备「payload 目标」与「快照当前归属」的操作类型，
+    // 详情面板据此渲染「当前 → 审批后」归属对照（其余操作没有这组字段）。
+    makeApproval({
+      ordinal: 9109,
+      requestId: 'apr_rezone_9109',
+      operationKey: 'topology.server_rezone',
+      resourceType: 'server',
+      resourceId: 'game-1',
+      riskLevel: 'high',
+      status: 'pending',
+      requesterType: 'human',
+      requesterId: 'ops-zhao',
+      namespaceId: 1,
+      safeSummary: '把 game-1 换区到大区 2',
+      requestReason: '机房搬迁：game-1 与其依赖的代理需同区',
+      ageMs: 20 * 60_000,
+      // 真机 topology.server_rezone 形态：目标在顶层，当前归属在 serverSnapshot 数组里
+      frozenPayload: {
+        targetId: 2,
+        targetKind: 'region',
+        serverIds: [1],
+        serverSnapshot: [{ id: 1, serverId: 'game-1', zoneId: 1, bcClusterId: 1, lobbyClusterId: null }],
+      },
+    }),
   ]
   if (scenario === 'huge') {
     const statuses: ApprovalStatus[] = ['pending', 'executing', 'succeeded', 'failed']

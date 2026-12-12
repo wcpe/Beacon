@@ -1383,6 +1383,27 @@ export const delivery = {
         evidence: 'The snapshot or current evidence is unavailable or expired',
         expired: 'This request has expired',
       },
+      // Attribution compare block (topology operations): current on the left, after approval on the right
+      compare: {
+        title: 'Attribution change',
+        current: 'Current',
+        after: 'After approval',
+        unassigned: 'Unassigned',
+        note: 'The right-hand side is the requested intent; execution verifies against the actual target state',
+      },
+    },
+    // Empty states and shortcut hints of the master-detail workbench panel
+    panel: {
+      noSelection: 'Select a request on the left',
+      filteredOut: 'This request is not in the current filter results',
+      loading: 'Loading approval detail…',
+      loadFailed: 'Failed to load the approval detail',
+      retry: 'Retry',
+    },
+    shortcuts: {
+      navigate: '↑↓ to switch',
+      approve: '⌘/Ctrl+Enter to approve and run',
+      hint: '↑↓ switch · ⌘/Ctrl+Enter approve and run',
     },
     // 目标状态证据区
     evidence: {
