@@ -30,6 +30,10 @@ import ConfirmDialog from './changes/confirm-dialog'
 import DocHelp from '../features/delivery/doc-help'
 import ListCard from '../features/shared/list-card'
 import Pager from '../features/observability/pager'
+import IntentCard, { buildListSummary } from '../features/approvals/intent-card'
+import EvidencePanel from '../features/approvals/evidence-panel'
+import { useApprovalNames, useListNameResolver, type ApprovalNameResolver } from '../features/approvals/name-resolution'
+import { aggregatedDriftCount } from '../features/approvals/evidence'
 import { notifyError, notifySuccess } from '../lib/notify'
 import { batchBarVariants, batchBarVariantsReduced, heightExpandVariants, heightExpandVariantsReduced, reducedFade, rowExitVariants, rowExitVariantsReduced, scrimVariants, sheetVariants, sheetVariantsReduced, springGentle, springSheet, springSnappy } from '../features/shared/motion-presets'
 import { useTranslation } from 'react-i18next'
@@ -131,11 +135,14 @@ function isKindFallback(row: ApprovalRequest): boolean {
   return row.safeSummary === fallback
 }
 
-function summaryLabel(t: TFunction, row: ApprovalRequest): string {
+function summaryLabel(t: TFunction, row: ApprovalRequest, resolver?: ApprovalNameResolver): string {
   if (!isKindFallback(row)) return row.safeSummary
   const label = operationLabel(t, row.operationKind)
   // 字典没收录（新操作上线）时保持原样，而不是把界面变成空白
   if (label === null) return row.safeSummary
+  // 有名称解析器时走语义化短模板：把 `server/game-1` 这类机器尾巴换成人话；
+  // 没有解析器（详情已用意图卡）时保持「操作名 + 资源路径」的旧形态
+  if (resolver !== undefined) return buildListSummary(t, resolver, row, label)
   const resource =
     row.resourceType === '' && row.resourceId === ''
       ? ''
@@ -499,20 +506,34 @@ function ApprovalFilters({ filters, onChange, onReset, countLabel }: ApprovalFil
 }
 
 /**
- * 批准资格：与详情模态框同源的判定（canApprove + 未漂移 + 证据可用 + 未过期）。
- * 行内批准按钮与详情批准按钮共用，避免两处口径漂移。
+ * 批准资格（详情口径）：canApprove + 未漂移 + 证据可用 + 未过期。
+ * 漂移按前端聚合判定（后端 driftStatus 生产恒 none，只信它等于没拦）。
  */
 function approveEligible(row: ApprovalRequest): boolean {
+  const drifted = aggregatedDriftCount(row.currentDiff ?? []) > 0 || (row.driftStatus ?? 'none') === 'detected'
   return (
     row.canApprove === true &&
-    (row.driftStatus ?? 'none') === 'none' &&
+    !drifted &&
     (row.evidenceStatus ?? 'available') === 'available' &&
     !isApprovalExpired(row)
   )
 }
 
+/**
+ * 列表行内快批的语义边界。
+ *
+ * 列表投影的 `evidenceStatus` 恒 `unavailable`（列表不带实时证据读取），
+ * 于是「行内批准」在过去恒禁用——一块永远点不动的死 UI。现在明确成：
+ * 行内**不提供**批准，只保留拒绝（批量清理通道），高风险必须进详情看证据后再批。
+ * 该常量保留一处判定，防以后有人把批准按钮加回来却忘记证据前提。
+ */
+function inlineApproveAllowed(): boolean {
+  return false
+}
+
 interface ApprovalCardProps {
   row: ApprovalRequest
+  resolver: ApprovalNameResolver
   selected: boolean
   checked: boolean
   onToggleChecked: () => void
@@ -521,19 +542,25 @@ interface ApprovalCardProps {
   actionPending: boolean
 }
 
+/** 高风险行给左侧 2px 语义色边条；风险徽标之外再给一个扫读锚点（低风险不占视觉）。 */
+function riskEdgeClass(risk: ApprovalRequest['riskLevel']): string {
+  if (risk === 'critical') return 'border-l-2 border-l-crit'
+  if (risk === 'high') return 'border-l-2 border-l-warn'
+  return 'border-l-2 border-l-transparent'
+}
+
 /**
- * 审批卡片行（替换原表格行）：两段紧凑信息层级——
- * 第一行决策区（勾选 + 风险锚点 + 摘要大字 + 状态徽标 + 行内批准/拒绝 + 详情箭头），
- * 第二行「理由一行截断 + meta 小字同排」：理由是「为什么要批」的决策依据占主位（truncate flex-1），
- * meta（操作 · 主体 · 时间 · 过期倒计时 · namespace · requestId 审计关联键）压缩在后，
- * 空间不足时从尾部截断（requestId 完整值在详情模态框中）。
- * 目标行高约 64px，一屏可看 8-10 条。
+ * 审批卡片行（列表快速分流用）：
+ * 第一行决策区：勾选 + 风险边条/徽标 + 摘要大字 + 状态徽标 + 行内拒绝 + 详情箭头；
+ * 第二行：风险原因（高风险）/ 失败原因（failed）红色小字，扫列表即可见；
+ * 第三行：申请理由独立两行（决策第一依据）；
+ * 第四行：meta 压缩一行小字（操作 · 申请人 · 相对时间 · 过期倒计时 · 命名空间名）——
+ * requestId 移出列表（详情底部有），列表行审计价值低于空间成本。
  *
  * 整卡 role="button"：与 zone-tree TreeRow 同一模式——卡片本体可点（鼠标与键盘），
- * 行内嵌套按钮（批准/拒绝/勾选）stopPropagation 后独立生效。
- * 键盘激活只在事件目标为卡片本体时触发，避免嵌套按钮的 Enter/Space 被双重消费。
+ * 行内嵌套按钮（拒绝/勾选）stopPropagation 后独立生效。
  */
-function ApprovalCard({ row, selected, checked, onToggleChecked, onOpen, onAction, actionPending }: ApprovalCardProps) {
+function ApprovalCard({ row, resolver, selected, checked, onToggleChecked, onOpen, onAction, actionPending }: ApprovalCardProps) {
   const { t } = useTranslation()
   const expired = isApprovalExpired(row)
   const isPending = row.status === 'pending'
@@ -541,28 +568,36 @@ function ApprovalCard({ row, selected, checked, onToggleChecked, onOpen, onActio
   const namespace =
     row.namespaceId === null || row.namespaceId === undefined
       ? t('delivery.approvals.list.namespaceGlobal')
-      : t('delivery.approvals.list.namespaceRef', { id: String(row.namespaceId) })
+      : (resolver.namespaceName(row.namespaceId) ??
+        t('delivery.approvals.list.namespaceRef', { id: String(row.namespaceId) }))
   // 仅 pending 且服务端判定可拒绝的行允许勾选（批量拒绝通道）；其余行不渲染勾选框，
   // 用占位保持首行缩进对齐，避免勾选框时有时无导致摘要在行间跳动。
   const selectable = isPending && row.canReject === true
-  const summary = summaryLabel(t, row)
+  const summary = summaryLabel(t, row, resolver)
+  // 行内批准只在高风险需要「进详情看证据」的语义下不放行；低风险也走详情（列表无证据）
+  const showInlineApprove = isPending && row.canApprove === true && inlineApproveAllowed()
+  const failureSummary = row.status === 'failed' ? (row.failureSummary ?? null) : null
   const metaParts = [
     operationLabel(t, row.operationKind) ?? row.operationKey,
     `${principalLabel(t, row.requesterType)} · ${compactId(row.requesterId)}`,
     formatRelativeTime(t, row.createdAt),
     expiryText !== null ? t('delivery.approvals.list.expiryMeta', { time: expiryText }) : null,
     namespace,
-    row.requestId,
   ].filter((part): part is string => part !== null && part !== '')
+  const drifted = aggregatedDriftCount(row.currentDiff ?? []) > 0
   return (
     <div
       role="button"
       tabIndex={0}
       data-slot="approval-card"
+      data-risk={row.riskLevel}
       className={[
         'group w-full cursor-pointer border-b border-border px-2.5 py-2 outline-none transition-colors',
         // 按压即时反馈（§1）：行级元素不用 scale（文本会抖动），按下时背景加深一档
         'hover:bg-surface-2 active:bg-surface-3 focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:ring-inset',
+        riskEdgeClass(row.riskLevel),
+        // 过期行整体降透明度：「这条已经不该处理了」先于内容被感知
+        expired && isPending ? 'opacity-60' : '',
         selected ? 'bg-brand-50 hover:bg-brand-50 active:bg-brand-100' : '',
       ].join(' ')}
       onClick={onOpen}
@@ -599,6 +634,11 @@ function ApprovalCard({ row, selected, checked, onToggleChecked, onOpen, onActio
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink-1" title={summary}>
           {summary}
         </span>
+        {drifted ? (
+          <Badge variant="destructive" className="shrink-0 text-[10px]">
+            {t('delivery.approvals.list.driftBadge')}
+          </Badge>
+        ) : null}
         {expired && isPending ? (
           <Badge variant="crit" className="shrink-0 text-[10px]">
             {statusLabel(t, 'expired')}
@@ -608,11 +648,12 @@ function ApprovalCard({ row, selected, checked, onToggleChecked, onOpen, onActio
             {statusLabel(t, row.status)}
           </Badge>
         )}
-        {isPending && row.canApprove === true ? (
+        {showInlineApprove ? (
           <Button
             type="button"
             size="xs"
             disabled={!approveEligible(row) || actionPending}
+            title={t('delivery.approvals.list.approveRequiresDetail')}
             onClick={(event) => {
               event.stopPropagation()
               onAction('approve')
@@ -637,28 +678,36 @@ function ApprovalCard({ row, selected, checked, onToggleChecked, onOpen, onActio
         ) : null}
         <ChevronRight className="size-3.5 shrink-0 text-ink-4" aria-hidden />
       </div>
-      {/* 第二行：理由一行截断 + meta 小字同排——理由是审批人决定批/拒的核心依据，
-          占主位（flex-1 truncate）；meta 全是次要辨识信息压缩在后，
-          窄屏从尾部截断（完整 requestId 在详情模态框里）。
+      {/* 失败原因红色小字：失败申请的最关键信息不该只存在于详情时间线里 */}
+      {failureSummary !== null ? (
+        <p data-slot="approval-card-failure" className="mt-1 line-clamp-1 pl-6 text-[11px] leading-4 text-crit">
+          {failureSummary}
+        </p>
+      ) : null}
+      {/* 申请理由独立两行：它是审批人决定批/拒的第一依据，正文色 + sm 字号，
           未填写理由时显空态占位保持行高一致 */}
-      <div className="mt-1 flex min-w-0 items-baseline gap-x-2.5 pl-6">
-        <span
-          className={[
-            'min-w-0 flex-1 truncate text-xs leading-4',
-            row.requestReason ? 'text-ink-3' : 'text-ink-4 italic',
-          ].join(' ')}
-          title={row.requestReason || undefined}
-        >
-          {row.requestReason || t('delivery.approvals.list.reasonEmpty')}
-        </span>
-        <span className="flex min-w-0 shrink items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap text-[11px] leading-4 text-ink-4" title={row.requesterId}>
-          {metaParts.map((part, index) => (
-            <span key={`${part}-${String(index)}`} className="shrink-0">
-              {index > 0 ? <span aria-hidden>· </span> : null}
-              <span className={index === metaParts.length - 1 ? 'font-mono text-[10px]' : ''}>{part}</span>
-            </span>
-          ))}
-        </span>
+      <p
+        data-slot="approval-card-reason"
+        className={[
+          'mt-1 line-clamp-2 pl-6 text-sm leading-5',
+          row.requestReason ? 'text-ink-2' : 'text-ink-4 italic',
+        ].join(' ')}
+        title={row.requestReason || undefined}
+      >
+        {row.requestReason || t('delivery.approvals.list.reasonEmpty')}
+      </p>
+      {/* meta 压缩一行小字：操作 · 申请人 · 相对时间 · 过期倒计时 · 命名空间；不含 requestId */}
+      <div
+        data-slot="approval-card-meta"
+        className="mt-0.5 flex min-w-0 items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap pl-6 text-[11px] leading-4 text-ink-4"
+        title={row.requesterId}
+      >
+        {metaParts.map((part, index) => (
+          <span key={`${part}-${String(index)}`} className="shrink-0">
+            {index > 0 ? <span aria-hidden>· </span> : null}
+            {part}
+          </span>
+        ))}
       </div>
     </div>
   )
@@ -681,23 +730,22 @@ interface ApprovalDetailProps {
 
 function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps) {
   const { t } = useTranslation()
+  const resolver = useApprovalNames(detail)
   const evidenceStatus = detail.evidenceStatus ?? 'available'
-  const driftStatus = detail.driftStatus ?? 'none'
   const isPending = detail.status === 'pending'
   const expired = isApprovalExpired(detail)
-  const canApprove =
-    detail.canApprove === true &&
-    driftStatus === 'none' &&
-    evidenceStatus === 'available' &&
-    !expired
-  const blockedReason =
-    driftStatus === 'detected'
-      ? t('delivery.approvals.detail.blocked.drift')
-      : evidenceStatus !== 'available'
-        ? t('delivery.approvals.detail.blocked.evidence')
-        : expired
-          ? t('delivery.approvals.detail.blocked.expired')
-          : null
+  // 漂移由前端从 currentDiff 聚合：后端 driftStatus 在生产恒 none（死字段），
+  // 只信它会让「事实已经变了」的申请照样能批。取或保留对老后端的兼容。
+  const driftCount = aggregatedDriftCount(detail.currentDiff ?? [])
+  const drifted = driftCount > 0 || (detail.driftStatus ?? 'none') === 'detected'
+  const canApprove = detail.canApprove === true && !drifted && evidenceStatus === 'available' && !expired
+  const blockedReason = drifted
+    ? t('delivery.approvals.detail.blocked.drift')
+    : evidenceStatus !== 'available'
+      ? t('delivery.approvals.detail.blocked.evidence')
+      : expired
+        ? t('delivery.approvals.detail.blocked.expired')
+        : null
 
   // 风险与影响三段文案：过滤空串、去重、剔除与头部摘要同文的行——
   // 服务端快照回落（kind + 资源路径）与摘要逐字相同，重复铺三遍等于没有信息。
@@ -706,15 +754,18 @@ function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps
     .filter((line): line is string => typeof line === 'string' && line !== '')
     .filter((line, index, all) => line !== summary && all.indexOf(line) === index)
 
-  const snapshotLines = detail.frozenPayloadSummary ?? []
-  const factLines = detail.currentFactsSummary ?? []
-  const diffLines = detail.currentDiff ?? []
-  const evidenceUnavailable = evidenceStatus !== 'available'
+  const timeline = detail.timeline ?? []
+  // 时间线默认折叠（下面给出的「最后一条结果」例外）：审批人是来看「现在要批什么」，
+  // 流转记录是补充追溯。失败申请的 failureSummary 则在顶部醒目展示，不靠用户展开时间线去找。
+  const [timelineOpen, setTimelineOpen] = useState(false)
+  const lastTimelineItem = timeline.length > 0 ? timeline[timeline.length - 1] : undefined
+  const failed = detail.status === 'failed'
+  const failureSummary = detail.failureSummary ?? null
 
   return (
     <div className="flex min-h-full flex-col gap-4">
-      {/* 头部三行分三层：摘要是唯一大标题（模态框标题只放操作名，不再重复全文）；
-          徽章行承载状态与风险锚点；编号/哈希/过期时间合并为一行机器元信息。 */}
+      {/* 头部：摘要 + 徽章行。机器元信息（编号/哈希/版本）不再抢占首屏，
+          统一挪到详情底部一行等宽小字（见下方的 approval-machine-meta）。 */}
       <div className="grid gap-1.5">
         <div className="text-sm font-semibold leading-5 text-ink-1">{summary}</div>
         <div className="flex flex-wrap gap-2">
@@ -725,10 +776,6 @@ function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps
             <Badge variant="outline">{statusLabel(t, detail.status)}</Badge>
           )}
         </div>
-        <div className="truncate font-mono text-[10px] text-ink-4" title={`${detail.requestId} · ${detail.frozenPayloadSha256}`}>
-          {detail.requestId}
-          {detail.expiresAt !== null ? ` · ${t('delivery.approvals.detail.expiresAt', { time: formatTime(detail.expiresAt) })}` : ''}
-        </div>
       </div>
       {/* 过期横幅：失效申请的「已过期」是比快照内容更重要的第一信息，
           放最顶部而不是埋在按钮上方的一行小字里 */}
@@ -738,6 +785,48 @@ function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps
           {t('delivery.approvals.detail.expiredBanner')}
         </p>
       ) : null}
+      {/* 执行失败摘要置顶：失败原因埋在时间线的 note 里等于没人看 */}
+      {failed && (failureSummary !== null || detail.attempt !== undefined) ? (
+        <div
+          data-slot="approval-failure-summary"
+          className="flex items-start gap-2 rounded-md border border-crit-bd bg-crit-bg px-2.5 py-2 text-sm text-crit"
+        >
+          <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>
+            {failureSummary ?? t('delivery.approvals.detail.failedNoReason')}
+            {detail.attempt !== undefined ? (
+              <span className="ml-1 text-xs">
+                {t('delivery.approvals.detail.attemptCount', { count: detail.attempt })}
+              </span>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
+      {/* 操作意图：一句话 + 参数表（要做什么），与下方证据区（目标现在怎么样）分离但同屏 */}
+      <IntentCard row={detail} resolver={resolver} fallbackSentence={summary} />
+      {/* 申请理由独立成卡：它是最长最有信息量的自由文本，不截断、不与机器元信息抢位置 */}
+      <section data-slot="approval-reason-card" className="grid gap-1 border-b border-border pb-3">
+        <div className="flex flex-wrap items-baseline gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-3">
+            {t('delivery.approvals.detail.sections.reason')}
+          </h3>
+          <span className="text-[11px] text-ink-4">
+            {t('delivery.approvals.detail.requestedBy', {
+              principal: principalLabel(t, detail.requesterType),
+              name: compactId(detail.requesterId),
+            })}
+            {detail.createdAt !== undefined ? ` · ${formatTime(detail.createdAt)}` : ''}
+          </span>
+        </div>
+        <p
+          className={[
+            'whitespace-pre-wrap text-sm leading-5',
+            detail.requestReason ? 'text-ink-1' : 'text-ink-4 italic',
+          ].join(' ')}
+        >
+          {detail.requestReason || t('delivery.approvals.list.reasonEmpty')}
+        </p>
+      </section>
       {riskLines.length > 0 ? (
         <DetailSection title={t('delivery.approvals.detail.sections.riskImpact')}>
           {riskLines.map((line) => (
@@ -745,79 +834,60 @@ function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps
           ))}
         </DetailSection>
       ) : null}
-      {snapshotLines.length > 0 ? (
-        <DetailSection title={t('delivery.approvals.detail.sections.snapshot')}>
-          <dl className="grid gap-1 text-sm">
-            {snapshotLines.map((line) => (
-              <div className="grid grid-cols-[7rem_1fr] gap-2" key={line.label}>
-                <dt className="text-ink-3">{line.label}</dt>
-                <dd className="break-all text-ink-1">{line.value}</dd>
-              </div>
-            ))}
-          </dl>
-        </DetailSection>
-      ) : null}
-      {/* 实时证据不可用时合并为一个说明性空态：空标题区块比「暂无数据」更误导，
-          审批人会以为是数据丢了而不是该操作类型不提供实时事实 */}
-      {evidenceUnavailable ? (
-        <DetailSection title={t('delivery.approvals.detail.sections.currentFacts')}>
-          <p className="rounded-md bg-muted px-2.5 py-2 text-xs leading-5 text-ink-3">
-            {t('delivery.approvals.detail.evidenceUnavailable')}
-          </p>
-        </DetailSection>
-      ) : (
-        <>
-          {factLines.length > 0 ? (
-            <DetailSection title={t('delivery.approvals.detail.sections.currentFacts')}>
-              <dl className="grid gap-1 text-sm">
-                {factLines.map((line) => (
-                  <div className="grid grid-cols-[7rem_1fr] gap-2" key={line.label}>
-                    <dt className="text-ink-3">{line.label}</dt>
-                    <dd className="break-all text-ink-1">{line.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </DetailSection>
+      {/* 目标状态：快照 / 事实 / 对照合并为单一分区（内部按有无变化分两种形态） */}
+      <EvidencePanel detail={detail} resolver={resolver} driftCount={driftCount} drifted={drifted} />
+      {/* 流转记录：默认折叠。终态申请折叠时仍露最后一条结果（那一条就是结局），
+          pending 申请折叠时只留标题——审批人是来看「现在要批什么」，流转是补充追溯。
+          失败申请已在顶部展示 failureSummary，折叠不会丢关键信息。 */}
+      {timeline.length > 0 ? (
+        <section className="grid gap-2 border-b border-border pb-3">
+          <button
+            type="button"
+            className="flex w-fit cursor-pointer items-center gap-1"
+            aria-expanded={timelineOpen}
+            aria-label={t('delivery.approvals.detail.sections.timeline')}
+            onClick={() => {
+              setTimelineOpen((prev) => !prev)
+            }}
+          >
+            <ChevronDown
+              className={['size-3.5 text-ink-4 transition-transform duration-200', timelineOpen ? 'rotate-0' : '-rotate-90'].join(' ')}
+              aria-hidden
+            />
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-3">
+              {t('delivery.approvals.detail.sections.timeline')}
+            </h3>
+            <span className="text-[11px] text-ink-4">({timeline.length})</span>
+          </button>
+          {timelineOpen ? (
+            <ol data-slot="approval-timeline" className="grid gap-2 text-sm">
+              {timeline.map((item, index) => (
+                <li className="grid grid-cols-[auto_1fr] gap-2" key={`${item.at}-${String(index)}`}>
+                  <Clock3 className="mt-0.5 size-4 text-ink-4" aria-hidden />
+                  <span>
+                    <strong>{timelineTypeLabel(t, item.type)}</strong> · {formatTime(item.at)}
+                    {item.note ? ` · ${item.note}` : ''}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          ) : !isPending && lastTimelineItem !== undefined ? (
+            // 终态申请折叠态只露最后一条：结局本身就是信息，不必让用户先点一下
+            <ol data-slot="approval-timeline" className="grid gap-2 text-sm">
+              <li className="grid grid-cols-[auto_1fr] gap-2">
+                <Clock3 className="mt-0.5 size-4 text-ink-4" aria-hidden />
+                <span>
+                  <strong>{timelineTypeLabel(t, lastTimelineItem.type)}</strong> · {formatTime(lastTimelineItem.at)}
+                  {lastTimelineItem.note ? ` · ${lastTimelineItem.note}` : ''}
+                </span>
+              </li>
+            </ol>
           ) : null}
-          {diffLines.length > 0 ? (
-            <DetailSection title={t('delivery.approvals.detail.sections.diff')}>
-              <div className="grid gap-2 text-sm">
-                {diffLines.map((line) => (
-                  <div
-                    className={[
-                      'grid grid-cols-[7rem_1fr_1fr] gap-2 rounded-md px-2 py-1',
-                      line.changed ? 'bg-destructive/10 text-destructive' : 'bg-muted/50',
-                    ].join(' ')}
-                    key={line.label}
-                  >
-                    <span>{line.label}</span>
-                    <span className="break-all">{line.snapshot}</span>
-                    <span className="break-all">{line.current}</span>
-                  </div>
-                ))}
-              </div>
-            </DetailSection>
-          ) : null}
-        </>
-      )}
-      <DetailSection title={t('delivery.approvals.detail.sections.timeline')}>
-        <ol className="grid gap-2 text-sm">
-          {(detail.timeline ?? []).map((item, index) => (
-            <li className="grid grid-cols-[auto_1fr] gap-2" key={`${item.at}-${String(index)}`}>
-              <Clock3 className="mt-0.5 size-4 text-ink-4" aria-hidden />
-              <span>
-                <strong>{timelineTypeLabel(t, item.type)}</strong> · {formatTime(item.at)}
-                {item.note ? ` · ${item.note}` : ''}
-              </span>
-            </li>
-          ))}
-        </ol>
-      </DetailSection>
-      {detail.resultRef ? (
-        <a className="text-sm text-brand underline-offset-2 hover:underline" href={detail.resultRef}>
-          {t('delivery.approvals.detail.resultLink')}
-        </a>
+        </section>
       ) : null}
+      {/* resultRef 不是 URL（形如 `apr-result-<id>` 的不透明引用），当 <a href> 渲染必 404；
+          http(s) 才给链接，其余渲染成等宽小字 + 一键复制。 */}
+      {detail.resultRef ? <ResultRefBlock resultRef={detail.resultRef} /> : null}
       {blockedReason && !(expired && isPending) ? (
         <p className="flex items-start gap-2 rounded-md bg-muted px-2.5 py-2 text-sm text-ink-2">
           <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -827,6 +897,8 @@ function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps
       {isPending && !detail.canApprove && !detail.canReject && !detail.canWithdraw ? (
         <p className="text-sm text-ink-3">{t('delivery.approvals.detail.noActions')}</p>
       ) : null}
+      {/* 机器元信息固定详情最底部：编号 / 哈希 / 版本 / 过期时间合并一行等宽小字，可复制 */}
+      <MachineMeta detail={detail} />
       {isPending ? (
         // 吸底操作条：模态框正文滚动区内贴底常驻，负外边距对齐模态内边距，底色跟随模态 popover 表面
         <div data-slot="detail-actions-footer" className="sticky bottom-0 z-10 mt-auto -mx-4 flex flex-wrap gap-2 border-t border-border bg-popover/95 px-4 py-3 backdrop-blur">
@@ -867,6 +939,77 @@ function ApprovalDetail({ detail, onAction, actionPending }: ApprovalDetailProps
           ) : null}
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * resultRef 渲染：只有「能真正打开」的引用才给链接。
+ *
+ * 真机的 `resultRef` 是形如 `apr-result-<id>` 的不透明引用，当 `<a href>` 渲染必 404。
+ * 判定口径：`http(s)://` 外链与以单斜杠开头的站内路由都可点（mock / 部分领域确实回这种
+ * 深链），其余一律渲染成等宽小字 + 复制，绝不做「点了必然 404」的假链接。
+ */
+function ResultRefBlock({ resultRef }: { resultRef: string }) {
+  const { t } = useTranslation()
+  const isLink = /^https?:\/\//i.test(resultRef) || /^\/[^/]/.test(resultRef)
+  if (isLink) {
+    return (
+      <a className="text-sm text-brand underline-offset-2 hover:underline" href={resultRef}>
+        {t('delivery.approvals.detail.resultLink')}
+      </a>
+    )
+  }
+  return (
+    <div data-slot="approval-result-ref" className="flex flex-wrap items-center gap-2 text-sm">
+      <span className="text-ink-3">{t('delivery.approvals.detail.resultRef')}</span>
+      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-ink-2">{resultRef}</code>
+      <CopyButton value={resultRef} />
+    </div>
+  )
+}
+
+/** 一键复制：clipboard 在非安全上下文 / 测试环境可能缺失，缺失时静默不报错。 */
+function CopyButton({ value }: { value: string }) {
+  const { t } = useTranslation()
+  const [copied, setCopied] = useState(false)
+  return (
+    <Button
+      type="button"
+      size="xs"
+      variant="ghost"
+      onClick={() => {
+        const clipboard = navigator.clipboard as unknown as Clipboard | undefined
+        if (clipboard === undefined) return
+        void clipboard.writeText(value).then(
+          () => {
+            setCopied(true)
+          },
+          () => {
+            // 复制失败不阻断：用户仍可手动选中文本
+          },
+        )
+      }}
+    >
+      {copied ? t('delivery.approvals.detail.copied') : t('delivery.approvals.detail.copy')}
+    </Button>
+  )
+}
+
+/** 机器元信息：编号 / 载荷哈希 / 版本 / 过期时间，一行等宽小字，可整行复制。 */
+function MachineMeta({ detail }: { detail: ApprovalRequest }) {
+  const { t } = useTranslation()
+  const parts = [
+    detail.requestId,
+    t('delivery.approvals.detail.payloadHash', { hash: compactId(detail.frozenPayloadSha256) }),
+    t('delivery.approvals.detail.version', { version: String(detail.version) }),
+    detail.expiresAt !== null ? t('delivery.approvals.detail.expiresAt', { time: formatTime(detail.expiresAt) }) : null,
+  ].filter((part): part is string => part !== null && part !== '')
+  const joined = parts.join(' · ')
+  return (
+    <div data-slot="approval-machine-meta" className="flex flex-wrap items-center gap-2 text-[10px] text-ink-4">
+      <span className="break-all font-mono">{joined}</span>
+      <CopyButton value={joined} />
     </div>
   )
 }
@@ -992,6 +1135,9 @@ export default function ApprovalsPage() {
 
   const selected = detailQuery.data
   const list = listQuery.data?.items ?? []
+  // 列表行的名称解析器：只拉一次全量 namespaces（按 queryKey 与详情共用缓存），
+  // 逐行发 scoped 请求会让 20 行翻页变成 20 次额外请求
+  const listResolver = useListNameResolver()
   const total = listQuery.data?.total ?? 0
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
@@ -1056,6 +1202,7 @@ export default function ApprovalsPage() {
     >
       <ApprovalCard
         row={row}
+        resolver={listResolver}
         selected={row.requestId === requestId}
         checked={checkedIds.has(row.requestId)}
         onToggleChecked={() => {

@@ -73,6 +73,14 @@ function makeApproval(input: {
   resultRef?: string | null
   evidenceStatus?: ApprovalRequest['evidenceStatus']
   driftStatus?: ApprovalRequest['driftStatus']
+  /** 脱敏后的冻结载荷（仅详情投影输出；对齐真机字段形态，供意图卡与参数表消费） */
+  frozenPayload?: Record<string, unknown>
+  /** 执行前校验说明（真机在部分操作上输出） */
+  preconditionSummary?: string
+  /** 执行失败摘要（仅在 failed 终态有值） */
+  failureSummary?: string | null
+  /** 执行尝试次数 */
+  attempt?: number
 }): ApprovalRequest {
   const requestedAt = isoOffset(-input.ageMs)
   const updatedAt = input.status === 'pending' ? requestedAt : isoOffset(-Math.max(30 * 60_000, input.ageMs - HOUR))
@@ -112,6 +120,11 @@ function makeApproval(input: {
     createdAt: requestedAt,
     updatedAt,
     resultRef: input.resultRef ?? null,
+    // 冻结载荷：与真机详情投影同形态（已脱敏的扁平键值 + 内嵌 server 快照）
+    frozenPayload: input.frozenPayload,
+    preconditionSummary: input.preconditionSummary,
+    failureSummary: input.failureSummary ?? null,
+    attempt: input.attempt,
     frozenPayloadSummary: [
       line('目标资源', `${input.resourceType}:${input.resourceId}`),
       line('操作', input.operationKey),
@@ -175,6 +188,9 @@ function buildApproval(scenario: MockScenario): ApprovalState {
       namespaceId: 1,
       safeSummary: '提审变更单 #5002：经济系统配置调优',
       ageMs: 2 * HOUR,
+      // 真机形态：delivery 类 payload 顶层即机器参数；pending_approval 下事实行为空的通道
+      frozenPayload: { orderId: 5002, expectedStatus: 'pending_approval', snapshotHash: 'sha256:9f2c1d' },
+      preconditionSummary: '变更单当前状态必须仍为待审批',
     }),
     makeApproval({
       ordinal: 9102,
@@ -189,6 +205,11 @@ function buildApproval(scenario: MockScenario): ApprovalState {
       namespaceId: 1,
       safeSummary: '归档离线 backend-37，退出默认观测范围',
       ageMs: 30 * 60_000,
+      // 真机 server.archive 形态：嵌套 server 快照自带 displayName（脱敏后仍保留展示名）
+      frozenPayload: {
+        archiveReason: '长期离线，退出默认观测范围',
+        server: { id: 37, serverId: 'backend-37', displayName: '后端 37 号', lifecycle: 'active' },
+      },
     }),
     makeApproval({
       ordinal: 9103,
@@ -234,6 +255,9 @@ function buildApproval(scenario: MockScenario): ApprovalState {
       safeSummary: '控制面升级到 release-0.21.7',
       ageMs: 3 * DAY,
       resultRef: '/system/version',
+      // 失败申请的失败摘要与尝试次数：详情顶部置顶、列表行红字
+      failureSummary: '升级校验失败：控制面版本回滚点不可用，已自动回滚',
+      attempt: 2,
     }),
     makeApproval({
       ordinal: 9106,

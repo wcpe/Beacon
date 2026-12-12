@@ -1278,6 +1278,10 @@ export const delivery = {
       // 卡片 meta 行：{{time}} 为 timeUntil 倒计时；已过期行由「已过期」徽标表达，不再重复倒计时
       expiryMeta: '{{time}}过期',
       reasonEmpty: '未填写申请理由',
+      // 列表行漂移徽标（前端从 currentDiff 聚合）
+      driftBadge: '已漂移',
+      // 行内不渲染批准时的语义说明：高风险必须进详情看证据
+      approveRequiresDetail: '需在详情中查看证据后审批',
     },
     // 批量选择 / 批量拒绝（仅 pending 且可拒绝的行可勾选）
     batch: {
@@ -1346,8 +1350,24 @@ export const delivery = {
         currentFacts: '当前事实',
         diff: '快照 / 当前差异',
         timeline: '时间线',
+        // 快照 / 事实 / 差异三区块合并后的单一分区标题（「目标现在怎么样」）
+        targetState: '目标状态',
+        // 申请理由独立成卡的分区标题
+        reason: '申请理由',
       },
+      // 申请理由卡的申请人一行：{{principal}} 取 principal.*，{{name}} 为缩短后的主体 id
+      requestedBy: '{{principal}} · {{name}}',
       resultLink: '查看领域结果与审计',
+      // resultRef 不是网址（形如 apr-result-<id> 的不透明引用）时的标签与复制动作
+      resultRef: '结果引用',
+      copy: '复制',
+      copied: '已复制',
+      // 底部机器元信息一行：哈希与版本
+      payloadHash: '载荷 {{hash}}',
+      version: 'v{{version}}',
+      // 失败申请顶部的失败摘要与尝试次数
+      failedNoReason: '执行失败（未提供失败摘要）',
+      attemptCount: '第 {{count}} 次尝试',
       noActions: '当前主体没有可执行的审批操作。',
       // 列表 / 详情共用的过期与相对时间表达
       expiresAt: '过期时间 {{time}}',
@@ -1358,6 +1378,145 @@ export const delivery = {
         drift: '当前事实已漂移，需按当前事实重新申请',
         evidence: '快照或当前证据不可用/已过期',
         expired: '申请已过期',
+      },
+    },
+    // 目标状态证据区（快照 / 事实 / 对照合并后的单一分区）
+    evidence: {
+      // 差异对照表的三列表头
+      columns: {
+        item: '项目',
+        atRequest: '申请时',
+        now: '现在',
+      },
+      // 漂移徽标：前端从 currentDiff 聚合，不依赖后端 driftStatus
+      driftBadge: '{{count}} 项漂移',
+      // 后端只报 driftStatus=detected 但没有逐行明细时的兜底徽标
+      driftBadgeGeneric: '已漂移',
+      // 未变化事实默认折叠的一行摘要
+      unchangedCollapsed: '目标状态与申请时一致 · {{count}} 项',
+      // 无变化时的压缩分区（N 项一致）
+      consistent: '目标状态 · {{count}} 项一致',
+      noFacts: '目标状态：该操作未提供快照或实时事实',
+      // 只有申请时快照才有的行（实时事实无对应行），单独小字列出
+      snapshotOnly: '申请时快照（{{count}} 项）',
+      // 证据行值的中文化：命名空间数字主键 → 显示名
+      namespaceValue: '{{name}} (命名空间 {{id}})',
+      // 证据行值的中文化：服务器行值补显示名
+      serverValue: '{{name}} ({{id}})',
+    },
+    // 证据行里出现的枚举值中文化
+    enums: {
+      // 生命周期：与 system.lifecycle.status 复用同一套中文口径
+      lifecycle: {
+        active: '有效',
+        archived: '已归档',
+        tombstoned: '已墓碑',
+      },
+      // 交付变更单状态（证据行 `当前状态=pending_approval` 等）
+      orderStatus: {
+        pending_approval: '待审批',
+        approved: '已批准',
+        rolling: '下发中',
+        paused: '已暂停',
+        succeeded: '已完成',
+        failed: '失败',
+        cancelled: '已取消',
+        rolled_back: '已回滚',
+      },
+    },
+    // 操作意图卡：一句话意图 + 参数表
+    intent: {
+      title: '操作意图',
+      // 交付变更单深链（pending_approval 下证据事实为空，这是唯一能看到变更内容的通道）
+      openChangeOrder: '查看变更单 {{order}}',
+      // 未收录进白名单的参数折叠入口
+      moreParams: '更多参数（{{count}} 项）',
+      precondition: '执行前校验：{{text}}',
+      booleanYes: '是',
+      booleanNo: '否',
+      listSeparator: '、',
+      // 服务器超过 3 台时收敛为计数
+      serverCount: '{{count}} 台服务器',
+      // 目标解析失败时的兜底展示（迁移到「未分配」也走同一句）
+      targetUnassigned: '未分配',
+      // 目标类型的机器枚举中文化（targetKind）
+      targetKinds: {
+        zone: '小区',
+        region: '大区',
+        bc_cluster: 'BC 集群',
+        lobby_cluster: '大厅集群',
+        server: '服务器',
+        namespace: '命名空间',
+        change_order: '变更单',
+      },
+      // 参数名：键为白名单内的语义键（PARAM_LABELS 的取值）
+      params: {
+        target: '目标',
+        targetKind: '目标类型',
+        targetType: '目标类型',
+        server: '服务器',
+        servers: '服务器',
+        isDefaultEntry: '设为默认入口',
+        archiveReason: '归档原因',
+        reason: '原因',
+        order: '变更单',
+        batch: '批次',
+        expectedStatus: '期望状态',
+        expectedVersion: '期望版本',
+        expectedLifecycle: '期望生命周期',
+        forceUnbindOccupier: '强制解绑占用',
+        identity: '身份',
+        namespace: '命名空间',
+        namespaceCode: '命名空间编码',
+        change: '变更',
+        draining: '排空状态',
+        mode: '模式',
+      },
+      // 一句话意图模板：键 = operationKind，值带插值
+      templates: {
+        deliveryApprove: '批准交付变更单 {{order}}',
+        deliveryResume: '继续交付变更单 {{order}}',
+        deliveryConfirmBatch: '确认变更单 {{order}} 的第 {{batch}} 批',
+        deliveryConfirmBatchNoBatch: '确认变更单 {{order}} 的下一批',
+        deliveryRollback: '回滚变更单 {{order}}',
+        deliveryRollbackFinish: '结束变更单 {{order}} 的回滚',
+        deliveryDraftDelete: '删除变更单 {{order}} 的草稿',
+        identityApprove: '确认接入身份 {{identity}}',
+        identityUnbind: '解绑身份 {{identity}}',
+        identityEnable: '启用身份 {{identity}}',
+        identityResolveConflict: '处置身份冲突 {{identity}}',
+        identityAllowReapply: '允许身份 {{identity}} 重新申请',
+        topologyServerAssign: '把 {{servers}} 分配到 {{target}}',
+        topologyLobbyMemberMove: '把服务器 {{server}} 迁入 {{target}}',
+        topologyServerRezone: '把 {{servers}} 换区到 {{target}}',
+        topologyDefaultEntrySet: '把服务器 {{server}} 设为默认入口',
+        topologyDefaultEntryUnset: '取消服务器 {{server}} 的默认入口',
+        topologyDrainingDisable: '取消服务器 {{server}} 的排空',
+        fileImport: '导入文件 {{target}}',
+        serverArchive: '归档服务器 {{server}}',
+        serverRestore: '恢复服务器 {{server}}',
+        serverPermanentDelete: '永久删除服务器 {{server}}',
+        namespaceArchive: '归档命名空间 {{namespace}}',
+        namespaceRestore: '恢复命名空间 {{namespace}}',
+        namespacePermanentDelete: '永久删除命名空间 {{namespace}}',
+        mcpClientCreate: '创建 MCP 客户端 {{client}}',
+        mcpClientRotate: '轮换 MCP 客户端 {{client}} 的密钥',
+        credentialCreate: '创建 API 密钥 {{name}}',
+        credentialRotate: '轮换 API 密钥 {{name}}',
+      },
+      // 列表行的简短形态：只有动作 + 资源（目标部分列表省略，详情看）
+      listTemplates: {
+        deliveryApprove: '批准变更单 #{{resource}}',
+        deliveryResume: '继续变更单 #{{resource}}',
+        deliveryConfirmBatch: '确认变更单 #{{resource}} 的批次',
+        deliveryRollback: '回滚变更单 #{{resource}}',
+        deliveryRollbackFinish: '结束变更单 #{{resource}} 的回滚',
+        deliveryDraftDelete: '删除变更单 #{{resource}} 草稿',
+        lobbyMemberMove: '迁入 {{resource}}',
+        serverArchive: '归档 {{resource}}',
+        serverRestore: '恢复 {{resource}}',
+        serverPermanentDelete: '永久删除 {{resource}}',
+        drainingDisable: '取消 {{resource}} 的排空',
       },
     },
     // 审批动作（按钮与二次确认弹窗共用）
