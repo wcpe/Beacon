@@ -47,6 +47,11 @@
   /* 卡片与弹层双层软阴影（映射自 B 的 --sh-card / --sh-pop） */
   --shadow-card: var(--sh-card);
   --shadow-pop: var(--sh-pop);
+  /* 弹簧感缓动（映射为 ease-spring 工具类）：临界阻尼弹簧的 CSS 近似——
+     起速快、尾段无超调地收敛，对齐 Apple damping 1.0 的手感。
+     只用于留在 CSS 体系内的小动画（弹层进出场 / 箭头旋转 / 背景下压）；
+     需要可打断、继承速度的真弹簧（模态滑入 / 高度展开）走 motion 库。 */
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -375,5 +380,24 @@
     /* 峰值缩放归零由变量接管，keyframes 仍是同一份 */
     --value-jump-peak: 1;
     animation-duration: 300ms;
+  }
+
+  /* tw-animate-css 进出场统一降级（apple-design §14：位移/缩放类动效替换为短促淡入淡出）。
+     关键帧 enter/exit 的位移、缩放、旋转、模糊全部经 --tw-enter/exist-* 变量插值，
+     此处把变量归零——动画退化为纯透明度变化；时长钳到 150ms 保持「状态切换过」的因果感。
+     与 value-jump 同理只动变量，不动 keyframes。 */
+  [class*='animate-in'],
+  [class*='animate-out'] {
+    --tw-enter-translate-x: 0;
+    --tw-enter-translate-y: 0;
+    --tw-enter-scale: 1;
+    --tw-enter-rotate: 0deg;
+    --tw-enter-blur: 0;
+    --tw-exit-translate-x: 0;
+    --tw-exit-translate-y: 0;
+    --tw-exit-scale: 1;
+    --tw-exit-rotate: 0deg;
+    --tw-exit-blur: 0;
+    animation-duration: 150ms;
   }
 }
