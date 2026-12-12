@@ -130,13 +130,13 @@ function readNumberArray(payload: Record<string, unknown>, key: string): number[
 }
 
 /** targetKind 的中文名（目标类型本身也是机器枚举，直接摆给审批人等于没解释）。 */
-function targetKindLabel(t: TFunction, kind: string | null): string | null {
+export function targetKindLabel(t: TFunction, kind: string | null): string | null {
   if (kind === null) return null
   return t(`delivery.approvals.intent.targetKinds.${kind}`, { defaultValue: kind })
 }
 
 /** 目标展示：解析到显示名就用名，否则回落 `{目标类型} #{id}` / `#{id}`。 */
-function describeTarget(
+export function describeTarget(
   t: TFunction,
   resolver: ApprovalNameResolver,
   kind: string | null,
@@ -498,40 +498,47 @@ interface IntentCardProps {
   resolver: ApprovalNameResolver
   /** 无 payload / 未覆盖模板时的一句话回落文案 */
   fallbackSentence: string
+  /** 外部已算好的模型（详情面板把同一模型用作面板标题，避免重复构建） */
+  model?: IntentModel
+  /** 一句话已提为面板级标题时置 true，卡内不再重复渲染同一句 */
+  hideSentence?: boolean
 }
 
 /**
  * 操作意图卡（详情第一屏，过期横幅之下、证据之上）：
  * 一句话意图 + 参数表 + 执行前校验说明（preconditionSummary）。
  */
-export default function IntentCard({ row, resolver, fallbackSentence }: IntentCardProps) {
+export default function IntentCard({ row, resolver, fallbackSentence, model, hideSentence = false }: IntentCardProps) {
   const { t } = useTranslation()
-  const model = useMemo(
+  const computed = useMemo(
     () => buildIntentModel(t, resolver, row, fallbackSentence),
     [t, resolver, row, fallbackSentence],
   )
+  const resolved = model ?? computed
   return (
     <section data-slot="approval-intent-card" className="grid gap-2 rounded-lg border border-border bg-surface-2/60 px-3 py-2.5">
       <div className="flex items-start gap-2">
         <h3 className="text-xs font-semibold tracking-wide text-ink-3">{t('delivery.approvals.intent.title')}</h3>
       </div>
-      <p data-slot="approval-intent-sentence" className="text-sm font-medium leading-5 text-ink-1">
-        {model.sentence}
-      </p>
+      {hideSentence ? null : (
+        <p data-slot="approval-intent-sentence" className="text-sm font-medium leading-5 text-ink-1">
+          {resolved.sentence}
+        </p>
+      )}
       {/* 变更单深链：delivery 类 pending_approval 下事实行为空，这是审批人看到变更内容的唯一通道 */}
-      {model.changeOrderId !== null ? (
+      {resolved.changeOrderId !== null ? (
         <a
           data-slot="approval-intent-change-order-link"
           className="inline-flex w-fit items-center gap-1 text-xs text-brand underline-offset-2 hover:underline"
-          href={`/changes?order=${String(model.changeOrderId)}`}
+          href={`/changes?order=${String(resolved.changeOrderId)}`}
         >
-          {t('delivery.approvals.intent.openChangeOrder', { order: `#${String(model.changeOrderId)}` })}
+          {t('delivery.approvals.intent.openChangeOrder', { order: `#${String(resolved.changeOrderId)}` })}
           <ExternalLink className="size-3" aria-hidden />
         </a>
       ) : null}
-      {model.params.length > 0 ? (
+      {resolved.params.length > 0 ? (
         <dl data-slot="approval-intent-params" className="grid gap-1 text-sm">
-          {model.params.map((param) => (
+          {resolved.params.map((param) => (
             <div className="grid grid-cols-[6rem_1fr] gap-2" key={param.key}>
               <dt className="text-ink-3">{param.label}</dt>
               <dd className="break-all text-ink-1">{param.value}</dd>
@@ -539,13 +546,13 @@ export default function IntentCard({ row, resolver, fallbackSentence }: IntentCa
           ))}
         </dl>
       ) : null}
-      {model.extraParams.length > 0 ? (
+      {resolved.extraParams.length > 0 ? (
         <details className="text-xs text-ink-3">
           <summary className="cursor-pointer select-none">
-            {t('delivery.approvals.intent.moreParams', { count: model.extraParams.length })}
+            {t('delivery.approvals.intent.moreParams', { count: resolved.extraParams.length })}
           </summary>
           <dl className="mt-1 grid gap-1">
-            {model.extraParams.map((param) => (
+            {resolved.extraParams.map((param) => (
               <div className="grid grid-cols-[6rem_1fr] gap-2" key={param.key}>
                 <dt className="font-mono text-[11px] text-ink-4">{param.label}</dt>
                 <dd className="break-all text-ink-2">{param.value}</dd>

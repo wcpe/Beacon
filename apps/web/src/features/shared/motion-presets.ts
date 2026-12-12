@@ -5,20 +5,16 @@
 //   - response 0.3~0.45s 对应 motion 的 duration 弹簧参数（注意：弹簧没有固定时长，
 //     这里的 duration 是「到达目标的速度感」，落定时长由参数涌现，不是关键帧时长）；
 //   - reduced-motion 降级：位移/缩放全部替换为短促纯透明度交叉淡入（§14）。
+//
+// 审批详情已从模态弹窗改为主从工作台的常驻面板，原先的 sheet / scrim 进出场预设
+// 在全仓再无引用，随之删除；若将来再加模态面板，请重新引入而不是复活一段死代码。
 import type { Transition, Variants } from 'motion/react'
 
-/** 临界阻尼弹簧：无超调，快速收敛。模态滑入 / 高度展开的主弹簧。 */
+/** 临界阻尼弹簧：无超调，快速收敛。高度展开等容器级动效的主弹簧。 */
 export const springSnappy: Transition = {
   type: 'spring',
   bounce: 0,
   duration: 0.4,
-}
-
-/** sheet 大位移弹簧：稍缓一档，大屏面位移不抢戏。 */
-export const springSheet: Transition = {
-  type: 'spring',
-  bounce: 0,
-  duration: 0.45,
 }
 
 /** 小元素弹簧：箭头旋转、批量条滑入等小幅度运动，再快半拍。 */
@@ -32,29 +28,6 @@ export const springGentle: Transition = {
 export const reducedFade: Transition = {
   duration: 0.15,
   ease: 'easeOut',
-}
-
-/**
- * sheet 进出场 variants（详情模态用）：进出场同路径——从底部偏下位置弹簧滑入居中，
- * 关闭时反向滑回底部（§7 空间一致性）。reduced 变体退化为纯淡入淡出。
- */
-export const sheetVariants: Variants = {
-  initial: { y: '18%', opacity: 0 },
-  animate: { y: '0%', opacity: 1 },
-  exit: { y: '18%', opacity: 0 },
-}
-
-export const sheetVariantsReduced: Variants = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1 },
-  exit: { opacity: 0 },
-}
-
-/** 遮罩淡入淡出（进出场 always 都是纯透明度，reduced 下只是更快）。 */
-export const scrimVariants: Variants = {
-  initial: { opacity: 0 },
-  animate: { opacity: 1 },
-  exit: { opacity: 0 },
 }
 
 /**
