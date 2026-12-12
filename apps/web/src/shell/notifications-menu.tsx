@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowUpRight, Bell, Check, CheckCheck, ChevronDown, CircleAlert, Info, TriangleAlert } from 'lucide-react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 
 import {
   Badge,
@@ -38,6 +39,7 @@ import {
 import { PushMenuRow } from '../features/notifications/push-settings'
 import { useUnreadNotificationCount } from '../features/notifications/use-unread-count'
 import { notifyError, notifySuccess } from '../lib/notify'
+import { heightExpandVariants, heightExpandVariantsReduced, reducedFade, springSnappy } from '../features/shared/motion-presets'
 import { useGlobalOpsMetrics } from './use-global-ops-metrics'
 
 const PREVIEW_LIMIT = 5
@@ -70,6 +72,7 @@ export default function NotificationsMenu() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const reduceMotion = useReducedMotion()
   const { metrics } = useGlobalOpsMetrics()
   const openAlertCount = metrics.openAlerts
   const { count: unreadNotificationCount } = useUnreadNotificationCount()
@@ -327,11 +330,23 @@ export default function NotificationsMenu() {
                           </button>
                         ) : null}
                       </div>
-                      {expanded ? (
-                        <div id={detailId}>
-                          <NotificationDetailPanel item={item} compact onJump={jumpToRef} />
-                        </div>
-                      ) : null}
+                      {/* 行内展开详情（紧凑变体）：与全量页同款弹簧高度动画，
+                          AnimatePresence 托管 exit；reduced-motion 短淡入无高度动画。 */}
+                      <AnimatePresence initial={false}>
+                        {expanded ? (
+                          <motion.div
+                            variants={reduceMotion ? heightExpandVariantsReduced : heightExpandVariants}
+                            initial="initial"
+                            animate="animate"
+                            exit="exit"
+                            transition={reduceMotion ? reducedFade : springSnappy}
+                          >
+                            <div id={detailId}>
+                              <NotificationDetailPanel item={item} compact onJump={jumpToRef} />
+                            </div>
+                          </motion.div>
+                        ) : null}
+                      </AnimatePresence>
                     </div>
                   )
                 })}

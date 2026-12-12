@@ -31,7 +31,7 @@ import DocHelp from '../features/delivery/doc-help'
 import ListCard from '../features/shared/list-card'
 import Pager from '../features/observability/pager'
 import { notifyError, notifySuccess } from '../lib/notify'
-import { reducedFade, scrimVariants, sheetVariants, sheetVariantsReduced, springSheet } from '../features/shared/motion-presets'
+import { heightExpandVariants, heightExpandVariantsReduced, reducedFade, scrimVariants, sheetVariants, sheetVariantsReduced, springSheet, springSnappy } from '../features/shared/motion-presets'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { delivery as zhDelivery } from '../i18n/delivery'
@@ -1232,7 +1232,23 @@ export default function ApprovalsPage() {
                   <span className="tnum">({expiredPendingRows.length})</span>
                   <span className="text-ink-4">· {t('delivery.approvals.expiredSection.hint')}</span>
                 </button>
-                {expiredOpen ? expiredPendingRows.map((row) => renderCard(row)) : null}
+                <AnimatePresence initial={false}>
+                  {expiredOpen ? (
+                    // 过期行区弹簧高度展开（§ 父子从属动效）：展开时高度 0→auto + 渐显，
+                    // 收起反向；reduced-motion 退化为短淡入无高度动画。
+                    // 行级 key 与主列表共用，无法按行挂 presence，故容器级整体高度动画；
+                    // initial={false}：首屏已展开状态（如会话内保留）不播入场。
+                    <motion.div
+                      variants={reduceMotion ? heightExpandVariantsReduced : heightExpandVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      transition={reduceMotion ? reducedFade : springSnappy}
+                    >
+                      {expiredPendingRows.map((row) => renderCard(row))}
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
               </div>
             ) : null}
           </>
