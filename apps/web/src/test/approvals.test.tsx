@@ -461,9 +461,12 @@ describe('/approvals 审批中心', () => {
     // 已过期徽标保留红色语义
     expect(within(expiredCard).getByText('已过期', { selector: '[data-slot="badge"]' })).toBeInTheDocument()
 
-    // 再点收起：过期行重新隐藏
+    // 再点收起：过期行重新隐藏（弹簧收起动画期间元素短暂滞留 DOM，
+    // 与 dialog 关闭断言同例，用 waitFor 等退场完毕——219/316 行已有此先例）
     await user.click(screen.getByRole('button', { name: /可批量拒绝清理/ }))
-    expect(screen.queryByText('证据已过期的配置发布申请')).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByText('证据已过期的配置发布申请')).not.toBeInTheDocument()
+    })
   })
 
   it('批量选择后批量拒绝：整批共用理由调用 batch-reject 端点并清空选择', async () => {

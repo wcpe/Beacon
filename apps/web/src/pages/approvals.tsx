@@ -31,7 +31,7 @@ import DocHelp from '../features/delivery/doc-help'
 import ListCard from '../features/shared/list-card'
 import Pager from '../features/observability/pager'
 import { notifyError, notifySuccess } from '../lib/notify'
-import { heightExpandVariants, heightExpandVariantsReduced, reducedFade, scrimVariants, sheetVariants, sheetVariantsReduced, springSheet, springSnappy } from '../features/shared/motion-presets'
+import { batchBarVariants, batchBarVariantsReduced, heightExpandVariants, heightExpandVariantsReduced, reducedFade, rowExitVariants, rowExitVariantsReduced, scrimVariants, sheetVariants, sheetVariantsReduced, springGentle, springSheet, springSnappy } from '../features/shared/motion-presets'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { delivery as zhDelivery } from '../i18n/delivery'
@@ -561,8 +561,9 @@ function ApprovalCard({ row, selected, checked, onToggleChecked, onOpen, onActio
       data-slot="approval-card"
       className={[
         'group w-full cursor-pointer border-b border-border px-2.5 py-2 outline-none transition-colors',
-        'hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:ring-inset',
-        selected ? 'bg-brand-50 hover:bg-brand-50' : '',
+        // 按压即时反馈（§1）：行级元素不用 scale（文本会抖动），按下时背景加深一档
+        'hover:bg-surface-2 active:bg-surface-3 focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:ring-inset',
+        selected ? 'bg-brand-50 hover:bg-brand-50 active:bg-brand-100' : '',
       ].join(' ')}
       onClick={onOpen}
       onKeyDown={(event) => {
@@ -1042,23 +1043,34 @@ export default function ApprovalsPage() {
   }
 
   const renderCard = (row: ApprovalRequest) => (
-    <ApprovalCard
+    // motion 包装层是行退场动画的载体（卡片本体是普通 div，presence 无法驱动它）：
+    // 审批动作成功行从 pending 视图移除时，opacity + 高度收缩退场；
+    // initial=false 只影响整树首挂，后续新进单行仍带轻微淡入（新申请到达可感知）。
+    <motion.div
       key={row.requestId}
-      row={row}
-      selected={row.requestId === requestId}
-      checked={checkedIds.has(row.requestId)}
-      onToggleChecked={() => {
-        toggleRowChecked(row.requestId)
-      }}
-      onOpen={() => {
-        void navigate(`/approvals/${encodeURIComponent(row.requestId)}`)
-      }}
-      onAction={(type) => {
-        mutation.reset()
-        setAction({ type, targetId: row.requestId })
-      }}
-      actionPending={mutation.isPending || batchMutation.isPending}
-    />
+      variants={reduceMotion ? rowExitVariantsReduced : rowExitVariants}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+      transition={reduceMotion ? reducedFade : springGentle}
+    >
+      <ApprovalCard
+        row={row}
+        selected={row.requestId === requestId}
+        checked={checkedIds.has(row.requestId)}
+        onToggleChecked={() => {
+          toggleRowChecked(row.requestId)
+        }}
+        onOpen={() => {
+          void navigate(`/approvals/${encodeURIComponent(row.requestId)}`)
+        }}
+        onAction={(type) => {
+          mutation.reset()
+          setAction({ type, targetId: row.requestId })
+        }}
+        actionPending={mutation.isPending || batchMutation.isPending}
+      />
+    </motion.div>
   )
 
   const actionTitle =
@@ -1157,12 +1169,19 @@ export default function ApprovalsPage() {
         ) : (
           <>
             {/* 批量选择条：吸顶常驻——全选/清除选择控制固定在此；
-                有选择时同条浮出「已选 N 条 + 批量拒绝 + 清除选择」操作区。 */}
-            {visibleSelectableIds.length > 0 ? (
-              <div
-                data-slot="approval-batch-bar"
-                className="sticky top-0 z-10 flex h-9 items-center gap-2 border-b border-border bg-surface-2/70 px-2.5 text-xs text-ink-3"
-              >
+                有选择时同条浮出「已选 N 条 + 批量拒绝 + 清除选择」操作区。
+                出现/消失走弹簧滑入滑出（§1 状态突变需连续反馈），reduced-motion 纯淡入。 */}
+            <AnimatePresence initial={false}>
+              {visibleSelectableIds.length > 0 ? (
+                <motion.div
+                  data-slot="approval-batch-bar"
+                  className="sticky top-0 z-10 flex h-9 items-center gap-2 border-b border-border bg-surface-2/70 px-2.5 text-xs text-ink-3"
+                  variants={reduceMotion ? batchBarVariantsReduced : batchBarVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  transition={reduceMotion ? reducedFade : springGentle}
+                >
                 <Checkbox
                   checked={allVisibleChecked ? true : someVisibleChecked ? 'indeterminate' : false}
                   disabled={batchMutation.isPending}
@@ -1204,9 +1223,16 @@ export default function ApprovalsPage() {
                     </Button>
                   </>
                 ) : null}
-              </div>
-            ) : null}
-            {activeRows.map((row) => renderCard(row))}
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
+            {/* 行列表挂 AnimatePresence：审批动作成功后行从 pending 视图移除时
+                播 opacity+高度收缩退场（§16 completion 反馈——「已处理掉」的因果链可见）。
+                key 按查询参数重置：翻页/换筛选导致整列替换时不播退场（那是导航不是处理），
+                整树重挂 initial=false 也不播入场；只有同参数视图内的单行增删才播动画。 */}
+            <AnimatePresence initial={false} key={JSON.stringify(listParams)}>
+              {activeRows.map((row) => renderCard(row))}
+            </AnimatePresence>
             {/* 过期兜底分区：时间已过期但仍 pending 的行不与可审批行混排，
                 默认收起；标题带计数与「可批量拒绝清理」提示，展开后可勾选走批量流。 */}
             {expiredPendingRows.length > 0 ? (
