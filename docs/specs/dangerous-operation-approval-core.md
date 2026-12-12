@@ -190,7 +190,7 @@ Permit 是进程内不可序列化值，至少绑定 requestId、operationKey、
 
 ## 10. UX 数据契约
 
-审批页至少支持“待我处理、我的申请、全部记录”三视图；列表显示 operation 安全名称、风险、申请人、目标、影响计数、剩余时间与状态。详情显示冻结摘要、版本/hash、原因、决定和 resultRef，不显示原始 payload。领域 adapter 在申请时写入脱敏 evidenceSnapshot，并以持久化目标引用只读生成 current facts/diff；读取失败标 `unavailable`，页面禁用批准，不得解析冻结载荷补造事实。human 在详情执行“批准并执行”或拒绝的权限由响应字段决定，machine 登录态不显示决定入口，后端仍硬拒。
+审批页至少支持“待我处理、我的申请、全部记录”三视图；列表显示 operation 安全名称、风险、申请人、目标、影响计数、剩余时间与状态。详情显示冻结摘要、版本/hash、原因、决定和 resultRef，不显示原始 payload；**详情可额外输出经集中脱敏管道（`redactApprovalPayload`）处理后的冻结载荷投影 `frozenPayload`**——机器参数（目标 id/kind/serverIds 等）原样透出，命中敏感键词表（content/secret/token/password/plaintext/body/fileContent/privateKey/apiKey 及变体）的值一律替换为 sha256 前 12 位摘要标记，超长字符串、超深嵌套与超 2KB 载荷按形状清洗；`payload` 键不入词表，值为对象时递归其子键、值为叶子标量时按正文同等脱敏。字段仅详情接口输出，列表投影不含，原始 payload 仍绝不外发。领域 adapter 在申请时写入脱敏 evidenceSnapshot，并以持久化目标引用只读生成 current facts/diff；读取失败标 `unavailable`，页面禁用批准，不得解析冻结载荷补造事实。human 在详情执行“批准并执行”或拒绝的权限由响应字段决定，machine 登录态不显示决定入口，后端仍硬拒。
 
 批准后页面立即显示 executing，并轮询详情直至 succeeded/failed；页面刷新不得丢状态。失败、拒绝、过期只提供“按当前事实重新申请”，不能原单重试。大列表必须分页，空态/加载/错误/过期并发冲突均有明确中文文案。
 
