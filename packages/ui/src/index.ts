@@ -57,6 +57,12 @@ export {
   CardTitle,
 } from './components/ui/card'
 export { Checkbox } from './components/ui/checkbox'
+export {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  SectionLabel,
+} from './components/ui/collapsible'
 export { Combobox, type ComboboxOption, type ComboboxProps } from './components/ui/combobox'
 export {
   Dialog,

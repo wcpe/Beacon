@@ -8,11 +8,17 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { AlertTriangle, ChevronDown, Clock3, MoveRight, ShieldAlert } from 'lucide-react'
+import { AlertTriangle, Clock3, MoveRight, ShieldAlert } from 'lucide-react'
 
 import type { ApprovalRequest } from '@beacon/contracts'
 
-import { Badge, Button } from '@beacon/ui'
+import {
+  Badge,
+  Button,
+  Collapsible,
+  CollapsibleTrigger,
+  SectionLabel,
+} from '@beacon/ui'
 
 import EvidencePanel from './evidence-panel'
 import IntentCard, { buildIntentModel, describeTarget, type IntentModel } from './intent-card'
@@ -159,9 +165,7 @@ function AttributionCompare({ detail, resolver }: CompareBlockProps) {
 
   return (
     <section data-slot="approval-compare" className="grid gap-2 rounded-lg border border-border bg-surface-2/60 px-3 py-2.5">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-3">
-        {t('delivery.approvals.detail.compare.title')}
-      </h3>
+      <SectionLabel>{t('delivery.approvals.detail.compare.title')}</SectionLabel>
       <div className="flex items-stretch gap-2">
         <div data-slot="approval-compare-current" className="grid min-w-0 flex-1 gap-0.5 rounded-md bg-muted/60 px-2.5 py-2">
           <span className="text-[11px] text-ink-4">{t('delivery.approvals.detail.compare.current')}</span>
@@ -183,7 +187,7 @@ function AttributionCompare({ detail, resolver }: CompareBlockProps) {
 function DetailSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="grid gap-2 border-b border-border pb-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-3">{title}</h3>
+      <SectionLabel>{title}</SectionLabel>
       {children}
     </section>
   )
@@ -366,9 +370,7 @@ export default function ApprovalDetail({ detail, onAction, actionPending, canApp
           {/* 申请理由独立成卡：它是最长最有信息量的自由文本，不截断、不与机器元信息抢位置 */}
           <section data-slot="approval-reason-card" className="grid gap-1 border-b border-border pb-3">
             <div className="flex flex-wrap items-baseline gap-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-3">
-                {t('delivery.approvals.detail.sections.reason')}
-              </h3>
+              <SectionLabel>{t('delivery.approvals.detail.sections.reason')}</SectionLabel>
               <span className="text-[11px] text-ink-4">
                 {t('delivery.approvals.detail.requestedBy', {
                   principal: principalLabel(t, detail.requesterType),
@@ -399,25 +401,14 @@ export default function ApprovalDetail({ detail, onAction, actionPending, canApp
               pending 申请折叠时只留标题——审批人是来看「现在要批什么」，流转是补充追溯。
               失败申请已在顶部展示 failureSummary，折叠不会丢关键信息。 */}
           {timeline.length > 0 ? (
-            <section className="grid gap-2 border-b border-border pb-3">
-              <button
-                type="button"
-                className="flex w-fit cursor-pointer items-center gap-1"
-                aria-expanded={timelineOpen}
+            <Collapsible open={timelineOpen} onOpenChange={setTimelineOpen} className="gap-2 border-b border-border pb-3">
+              <CollapsibleTrigger
+                heading
                 aria-label={t('delivery.approvals.detail.sections.timeline')}
-                onClick={() => {
-                  setTimelineOpen((prev) => !prev)
-                }}
+                count={`(${String(timeline.length)})`}
               >
-                <ChevronDown
-                  className={['size-3.5 text-ink-4 transition-transform duration-200', timelineOpen ? 'rotate-0' : '-rotate-90'].join(' ')}
-                  aria-hidden
-                />
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-3">
-                  {t('delivery.approvals.detail.sections.timeline')}
-                </h3>
-                <span className="text-[11px] text-ink-4">({timeline.length})</span>
-              </button>
+                {t('delivery.approvals.detail.sections.timeline')}
+              </CollapsibleTrigger>
               {timelineOpen ? (
                 <ol data-slot="approval-timeline" className="grid gap-2 text-sm">
                   {timeline.map((item, index) => (
@@ -442,7 +433,7 @@ export default function ApprovalDetail({ detail, onAction, actionPending, canApp
                   </li>
                 </ol>
               ) : null}
-            </section>
+            </Collapsible>
           ) : null}
           {/* resultRef 不是 URL（形如 `apr-result-<id>` 的不透明引用），当 <a href> 渲染必 404；
               http(s) 才给链接，其余渲染成等宽小字 + 一键复制。 */}

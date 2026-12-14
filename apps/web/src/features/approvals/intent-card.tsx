@@ -14,6 +14,8 @@ import { ExternalLink } from 'lucide-react'
 
 import type { ApprovalRequest } from '@beacon/contracts'
 
+import { Collapsible, CollapsibleContent, CollapsibleTrigger, SectionLabel } from '@beacon/ui'
+
 import { composeServerLabel, embeddedServerEntries, type ApprovalNameResolver } from './name-resolution'
 
 /** 参数表的单行。 */
@@ -518,7 +520,7 @@ export default function IntentCard({ row, resolver, fallbackSentence, model, hid
   return (
     <section data-slot="approval-intent-card" className="grid gap-2 rounded-lg border border-border bg-surface-2/60 px-3 py-2.5">
       <div className="flex items-start gap-2">
-        <h3 className="text-xs font-semibold tracking-wide text-ink-3">{t('delivery.approvals.intent.title')}</h3>
+        <SectionLabel>{t('delivery.approvals.intent.title')}</SectionLabel>
       </div>
       {hideSentence ? null : (
         <p data-slot="approval-intent-sentence" className="text-sm font-medium leading-5 text-ink-1">
@@ -547,19 +549,21 @@ export default function IntentCard({ row, resolver, fallbackSentence, model, hid
         </dl>
       ) : null}
       {resolved.extraParams.length > 0 ? (
-        <details className="text-xs text-ink-3">
-          <summary className="cursor-pointer select-none">
+        <Collapsible className="gap-1">
+          <CollapsibleTrigger level="plain">
             {t('delivery.approvals.intent.moreParams', { count: resolved.extraParams.length })}
-          </summary>
-          <dl className="mt-1 grid gap-1">
-            {resolved.extraParams.map((param) => (
-              <div className="grid grid-cols-[6rem_1fr] gap-2" key={param.key}>
-                <dt className="font-mono text-[11px] text-ink-4">{param.label}</dt>
-                <dd className="break-all text-ink-2">{param.value}</dd>
-              </div>
-            ))}
-          </dl>
-        </details>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <dl className="grid gap-1">
+              {resolved.extraParams.map((param) => (
+                <div className="grid grid-cols-[6rem_1fr] gap-2" key={param.key}>
+                  <dt className="font-mono text-[11px] text-ink-4">{param.label}</dt>
+                  <dd className="break-all text-ink-2">{param.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </CollapsibleContent>
+        </Collapsible>
       ) : null}
       {row.preconditionSummary !== undefined && row.preconditionSummary !== '' ? (
         <p data-slot="approval-precondition" className="text-xs leading-5 text-ink-3">

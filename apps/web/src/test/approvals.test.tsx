@@ -1221,8 +1221,13 @@ describe('/approvals 详情信息架构', () => {
     )
     renderPage(['/approvals/apr_ia_9200'])
 
-    // 详情正常出现（富化是增强不是硬依赖），命名空间回落为原始数字
+    // 详情正常出现（富化是增强不是硬依赖），命名空间回落为原始数字。
+    // 一致区默认折叠（收起态内容不挂 DOM，与折叠原语 semantic 一致），展开后才看明细。
     expect(await within(detailPanel()).findByRole('heading', { name: '目标状态' })).toBeInTheDocument()
+    const consistent = detailPanel().querySelector('[data-slot="approval-evidence-consistent"]')
+    expect(consistent).not.toBeNull()
+    const user = userEvent.setup()
+    await user.click(within(consistent as HTMLElement).getByRole('button'))
     expect(within(detailPanel()).getByText('命名空间')).toBeInTheDocument()
     // 目标解析不到时回落为「大厅集群 #901」形态，仍可读
     const intent = detailPanel().querySelector('[data-slot="approval-intent-card"]')
