@@ -3,13 +3,11 @@
 // - 无变化（绝大多数已成功 / 无漂移申请）：压缩为「目标状态 · N 项一致」一行，不再铺三个同构区块；
 // - 有变化：变化对照前置（三列 项目 / 申请时 / 现在），未变化事实折叠，快照独有行单独小字；
 // - 证据不可用（config/file 类）：保持说明性空态，不做无效折叠。
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown } from 'lucide-react'
 
 import type { ApprovalDiffLine, ApprovalRequest, ApprovalSnapshotLine } from '@beacon/contracts'
 
-import { Badge } from '@beacon/ui'
+import { Badge, Collapsible, CollapsibleContent, CollapsibleTrigger, SectionLabel } from '@beacon/ui'
 
 import { bucketEvidence, readableLabel, readableValue } from './evidence'
 import type { ApprovalNameResolver } from './name-resolution'
@@ -61,27 +59,20 @@ function DiffRow({ line, resolver }: { line: ApprovalDiffLine; resolver: Approva
 /** 快照独有行：实时事实没有对应行，单独小字列出（这些本来就是信息，不该丢）。 */
 function SnapshotOnlyBlock({ lines, resolver }: { lines: ApprovalSnapshotLine[]; resolver: ApprovalNameResolver }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
   return (
     <div data-slot="approval-snapshot-only" className="grid gap-1">
-      <button
-        type="button"
-        className="flex w-fit cursor-pointer items-center gap-1 text-xs text-ink-3 hover:text-ink-2"
-        aria-expanded={open}
-        onClick={() => {
-          setOpen((prev) => !prev)
-        }}
-      >
-        <ChevronDown className={['size-3 transition-transform duration-200', open ? 'rotate-0' : '-rotate-90'].join(' ')} aria-hidden />
-        {t('delivery.approvals.evidence.snapshotOnly', { count: lines.length })}
-      </button>
-      {open ? (
-        <dl className="grid gap-1 text-xs">
-          {lines.map((line) => (
-            <LineRow key={line.label} label={line.label} value={line.value} resolver={resolver} />
-          ))}
-        </dl>
-      ) : null}
+      <Collapsible className="gap-1">
+        <CollapsibleTrigger level="plain">
+          {t('delivery.approvals.evidence.snapshotOnly', { count: lines.length })}
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <dl className="grid gap-1 text-xs">
+            {lines.map((line) => (
+              <LineRow key={line.label} label={line.label} value={line.value} resolver={resolver} />
+            ))}
+          </dl>
+        </CollapsibleContent>
+      </Collapsible>
     </div>
   )
 }
@@ -96,7 +87,6 @@ export default function EvidencePanel({ detail, resolver, driftCount, drifted }:
   const buckets = bucketEvidence(snapshotLines, factLines, diffLines)
   // 无 diff 时把事实行当作「一致」的项数：它们与申请时相同（没有 diff 就没有变化）
   const consistentCount = diffLines.length === 0 ? factLines.length : buckets.unchanged.length
-  const [unchangedOpen, setUnchangedOpen] = useState(false)
   // 变化对照前置只在真的有逐行变化时成立；后端只报 driftStatus=detected 而没有逐行明细时，
   // 退回「一致 + 漂移提示」形态——绝不为一个空对照表铺三列表头
   const hasChangedRows = buckets.changed.length > 0
@@ -104,9 +94,7 @@ export default function EvidencePanel({ detail, resolver, driftCount, drifted }:
   return (
     <section className="grid gap-2 border-b border-border pb-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-3">
-          {t('delivery.approvals.detail.sections.targetState')}
-        </h3>
+        <SectionLabel>{t('delivery.approvals.detail.sections.targetState')}</SectionLabel>
         {/* 漂移警示：前端从 currentDiff 聚合，不依赖后端死字段 driftStatus */}
         {drifted ? (
           <Badge data-slot="approval-drift-badge" variant="destructive" className="text-[10px]">
@@ -136,60 +124,53 @@ export default function EvidencePanel({ detail, resolver, driftCount, drifted }:
           </div>
           {consistentCount > 0 ? (
             <div data-slot="approval-evidence-unchanged" className="grid gap-1">
-              <button
-                type="button"
-                className="flex w-fit cursor-pointer items-center gap-1 text-xs text-ink-3 hover:text-ink-2"
-                aria-expanded={unchangedOpen}
-                onClick={() => {
-                  setUnchangedOpen((prev) => !prev)
-                }}
-              >
-                <ChevronDown
-                  className={['size-3 transition-transform duration-200', unchangedOpen ? 'rotate-0' : '-rotate-90'].join(' ')}
-                  aria-hidden
-                />
-                {t('delivery.approvals.evidence.unchangedCollapsed', { count: consistentCount })}
-              </button>
-              {unchangedOpen ? (
-                <div className="grid gap-1">
-                  {diffLines.length > 0
-                    ? buckets.unchanged.map((line) => (
-                        // 未变化行与申请时相同，不再重复快照列，只给 label + 当前值
-                        <div className="grid grid-cols-[7rem_1fr] gap-2 rounded-md bg-muted/50 px-2 py-1" key={line.label}>
-                          <span>{readableLabel(line.label, resolver)}</span>
-                          <span className="break-all">{readableValue(t, line.label, line.current, resolver)}</span>
-                        </div>
-                      ))
-                    : factLines.map((line) => (
-                        <div className="grid grid-cols-[7rem_1fr] gap-2 rounded-md bg-muted/50 px-2 py-1" key={line.label}>
-                          <span>{readableLabel(line.label, resolver)}</span>
-                          <span className="break-all">{readableValue(t, line.label, line.value, resolver)}</span>
-                        </div>
-                      ))}
-                </div>
-              ) : null}
+              <Collapsible className="gap-1">
+                <CollapsibleTrigger level="plain">
+                  {t('delivery.approvals.evidence.unchangedCollapsed', { count: consistentCount })}
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <div className="grid gap-1">
+                    {diffLines.length > 0
+                      ? buckets.unchanged.map((line) => (
+                          // 未变化行与申请时相同，不再重复快照列，只给 label + 当前值
+                          <div className="grid grid-cols-[7rem_1fr] gap-2 rounded-md bg-muted/50 px-2 py-1" key={line.label}>
+                            <span>{readableLabel(line.label, resolver)}</span>
+                            <span className="break-all">{readableValue(t, line.label, line.current, resolver)}</span>
+                          </div>
+                        ))
+                      : factLines.map((line) => (
+                          <div className="grid grid-cols-[7rem_1fr] gap-2 rounded-md bg-muted/50 px-2 py-1" key={line.label}>
+                            <span>{readableLabel(line.label, resolver)}</span>
+                            <span className="break-all">{readableValue(t, line.label, line.value, resolver)}</span>
+                          </div>
+                        ))}
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
             </div>
           ) : null}
         </>
       ) : (
         <>
           {/* 无变化：压缩为一行摘要 + 可展开明细（不再铺 快照/事实/diff 三个同构区块） */}
-          <details data-slot="approval-evidence-consistent" className="text-xs text-ink-3">
-            <summary className="cursor-pointer select-none">
+          <Collapsible data-slot="approval-evidence-consistent" className="gap-1">
+            <CollapsibleTrigger level="plain">
               {factLines.length === 0 && diffLines.length === 0 && snapshotLines.length === 0
                 ? t('delivery.approvals.evidence.noFacts')
                 : t('delivery.approvals.evidence.consistent', { count: consistentCount })}
-            </summary>
-            <dl className="mt-1.5 grid gap-1 text-sm">
-              {diffLines.length > 0
-                ? buckets.unchanged.map((line) => (
-                    <LineRow key={line.label} label={line.label} value={line.current} resolver={resolver} />
-                  ))
-                : factLines.map((line) => (
-                    <LineRow key={line.label} label={line.label} value={line.value} resolver={resolver} />
-                  ))}
-            </dl>
-          </details>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <dl className="grid gap-1 text-sm">
+                {diffLines.length > 0
+                  ? buckets.unchanged.map((line) => (
+                      <LineRow key={line.label} label={line.label} value={line.current} resolver={resolver} />
+                    ))
+                  : factLines.map((line) => (
+                      <LineRow key={line.label} label={line.label} value={line.value} resolver={resolver} />
+                    ))}
+              </dl>
+            </CollapsibleContent>
+          </Collapsible>
           {buckets.snapshotOnly.length > 0 ? (
             <SnapshotOnlyBlock lines={buckets.snapshotOnly} resolver={resolver} />
           ) : null}

@@ -24,6 +24,9 @@ import {
   Badge,
   Button,
   Checkbox,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   Combobox,
   Input,
   PageHeader,
@@ -1233,46 +1236,40 @@ export default function ApprovalsPage() {
               {/* 过期兜底分区：时间已过期但仍 pending 的行不与可审批行混排，
                   默认收起；标题带计数与「可批量拒绝清理」提示，展开后可勾选走批量流。 */}
               {expiredPendingRows.length > 0 ? (
-                <div className="border-t border-border">
-                  <button
-                    type="button"
-                    className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left text-xs text-ink-3 hover:bg-surface-2"
-                    aria-expanded={expiredOpen}
-                    onClick={() => {
-                      setExpiredOpen((prev) => !prev)
-                    }}
+                <Collapsible
+                  open={expiredOpen}
+                  onOpenChange={setExpiredOpen}
+                  className="gap-0 border-t border-border"
+                >
+                  <CollapsibleTrigger
+                    block
+                    heading
+                    count={`(${String(expiredPendingRows.length)})`}
+                    hint={`· ${t('delivery.approvals.expiredSection.hint')}`}
+                    className="px-2.5 py-2 hover:bg-surface-2"
                   >
-                    <ChevronDown
-                      className={[
-                        'size-3.5 transition-transform duration-200',
-                        expiredOpen ? 'rotate-0' : '-rotate-90',
-                      ].join(' ')}
-                      aria-hidden
-                    />
-                    <span className="font-medium text-ink-2">
-                      {t('delivery.approvals.expiredSection.title')}
-                    </span>
-                    <span className="tnum">({expiredPendingRows.length})</span>
-                    <span className="text-ink-4">· {t('delivery.approvals.expiredSection.hint')}</span>
-                  </button>
-                  <AnimatePresence initial={false}>
-                    {expiredOpen ? (
-                      // 过期行区弹簧高度展开（§ 父子从属动效）：展开时高度 0→auto + 渐显，
-                      // 收起反向；reduced-motion 退化为短淡入无高度动画。
-                      // 行级 key 与主列表共用，无法按行挂 presence，故容器级整体高度动画；
-                      // initial={false}：首屏已展开状态（如会话内保留）不播入场。
-                      <motion.div
-                        variants={reduceMotion ? heightExpandVariantsReduced : heightExpandVariants}
-                        initial="initial"
-                        animate="animate"
-                        exit="exit"
-                        transition={reduceMotion ? reducedFade : springSnappy}
-                      >
-                        {expiredPendingRows.map((row) => renderCard(row))}
-                      </motion.div>
-                    ) : null}
-                  </AnimatePresence>
-                </div>
+                    {t('delivery.approvals.expiredSection.title')}
+                  </CollapsibleTrigger>
+                  {/* 过期行区弹簧高度展开（§ 父子从属动效）：展开时高度 0→auto + 渐显，
+                      收起反向；reduced-motion 退化为短淡入无高度动画。
+                      行级 key 与主列表共用，无法按行挂 presence，故容器级整体高度动画；
+                      initial={false}：首屏已展开状态（如会话内保留）不播入场。 */}
+                  <CollapsibleContent>
+                    <AnimatePresence initial={false}>
+                      {expiredOpen ? (
+                        <motion.div
+                          variants={reduceMotion ? heightExpandVariantsReduced : heightExpandVariants}
+                          initial="initial"
+                          animate="animate"
+                          exit="exit"
+                          transition={reduceMotion ? reducedFade : springSnappy}
+                        >
+                          {expiredPendingRows.map((row) => renderCard(row))}
+                        </motion.div>
+                      ) : null}
+                    </AnimatePresence>
+                  </CollapsibleContent>
+                </Collapsible>
               ) : null}
               </>
             )}

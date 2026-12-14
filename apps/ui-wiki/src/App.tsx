@@ -52,6 +52,9 @@ import {
   CardTitle,
   Checkbox,
   cn,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   Combobox,
   DataTable,
   type DataTableColumn,
@@ -101,6 +104,7 @@ import {
   Skeleton,
   Switch,
   SectionHeader,
+  SectionLabel,
   SummaryStrip,
   Table,
   TableBody,
@@ -291,6 +295,51 @@ function SectionHeaderPreview() {
           title="区段标题 lg"
           count="页内主区段"
         />
+      </div>
+    </ComponentShell>
+  )
+}
+
+function CollapsiblePreview() {
+  return (
+    <ComponentShell>
+      <div className="space-y-5">
+        {/* 区段级标题触发器：标题 + 计数 + 说明小字 */}
+        <Collapsible defaultOpen>
+          <CollapsibleTrigger count="3" hint="可批量拒绝清理">
+            已过期申请
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <div className="grid gap-1 rounded-md bg-muted/50 px-2.5 py-2 text-xs text-ink-3">
+              <span>第一条过期行</span>
+              <span>第二条过期行</span>
+              <span>第三条过期行</span>
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+        {/* 正文级触发器：默认收起；block 让整行可点 */}
+        <Collapsible>
+          <CollapsibleTrigger level="plain" block count="2">
+            申请时快照（快照独有行）
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <dl className="grid gap-1 text-xs">
+              <div className="grid grid-cols-[6rem_1fr] gap-2">
+                <dt className="text-ink-3">批次</dt>
+                <dd className="text-ink-1">2</dd>
+              </div>
+              <div className="grid grid-cols-[6rem_1fr] gap-2">
+                <dt className="text-ink-3">来源</dt>
+                <dd className="text-ink-1">game-1</dd>
+              </div>
+            </dl>
+          </CollapsibleContent>
+        </Collapsible>
+        {/* 不可折叠的纯区段标题 */}
+        <div className="space-y-2">
+          <SectionLabel>区段小标题（SectionLabel）</SectionLabel>
+          <p className="text-sm text-ink-2">正文内容。</p>
+        </div>
       </div>
     </ComponentShell>
   )
@@ -785,6 +834,16 @@ const items: MuseumItem[] = [
     ],
     states: ['value', 'placeholder', 'clearable', 'checked', 'strict select'],
     preview: <FormPreview />,
+  },
+  {
+    id: 'collapsible',
+    title: '折叠与区段小标题',
+    group: '基础控件',
+    description:
+      '折叠原语：触发器（标题 + 计数 + 说明小字，箭头随开合旋转）与内容区（高度过渡，reduced-motion 降级）。另有不可折叠的 SectionLabel 区段小标题。',
+    exports: ['Collapsible', 'CollapsibleTrigger', 'CollapsibleContent', 'SectionLabel'],
+    states: ['default open', 'default closed', 'block trigger', 'plain level', 'with count + hint', 'section label'],
+    preview: <CollapsiblePreview />,
   },
   {
     id: 'overlays',
