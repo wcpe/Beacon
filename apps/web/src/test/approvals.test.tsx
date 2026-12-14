@@ -13,6 +13,7 @@ import ApprovalsPage from '../pages/approvals'
 import { setObservationScope } from '../features/env/observation-scope'
 import { i18next } from '../i18n'
 import { setLocale } from '../state/locale'
+import { resetApprovalsViewModeForTests } from '../state/approvals-view'
 import { allHandlers, resetMockData, setMockScenario, type MockScenario } from '@beacon/devmock'
 
 import '../i18n'
@@ -1476,6 +1477,166 @@ describe('/approvals 源码不再硬编码中文文案', () => {
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/[^\n]*/g, '')
     expect(code).not.toMatch(/[\u4e00-\u9fff]/)
+  })
+})
+
+// 视图切换：工作台（默认，右栏常驻）↔ 表格（详情抽屉）
+describe('/approvals 视图切换', () => {
+  const VIEW_KEY = 'beacon.approvals.viewMode'
+
+  /** 视图切换控件容器 */
+  function viewSwitch(): HTMLElement {
+    const node = document.querySelector('[data-slot="approval-view-switch"]')
+    if (!(node instanceof HTMLElement)) throw new Error('视图切换控件未渲染')
+    return node
+  }
+
+  /** 表格视图容器（表格模式才有） */
+  function tableView(): HTMLElement | null {
+    const node = document.querySelector('[data-slot="approval-table"]')
+    return node instanceof HTMLElement ? node : null
+  }
+
+  /** 表格里的某一行（按申请编号定位） */
+  function tableRow(requestId: string): HTMLElement {
+    const node = document.querySelector(
+      `[data-slot="approval-table"] tr[data-request-id="${CSS.escape(requestId)}"]`,
+    )
+    if (!(node instanceof HTMLElement)) throw new Error(`表格里没有 ${requestId} 这一行`)
+    return node
+  }
+
+  afterEach(async () => {
+    // setup.ts 不清 localStorage，视图偏好是模块级单例，必须逐用例复位
+    resetApprovalsViewModeForTests()
+    await i18next.changeLanguage('zh-CN')
+  })
+
+  it('默认是工作台视图：没有表格，工作台结构在', async () => {
+    renderPage()
+
+    expect(await screen.findByText('提审变更单 #5002：经济系统配置调优')).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="approval-workbench"]')).not.toBeNull()
+    expect(tableView()).toBeNull()
+    // 切换控件自身带当前模式，便于读屏与断言
+    expect(viewSwitch()).toHaveAttribute('data-mode', 'workbench')
+    expect(within(viewSwitch()).getByRole('button', { name: '工作台' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(viewSwitch()).getByRole('button', { name: '表格' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('点「表格」后出现表格、工作台结构消失，并把偏好写进 localStorage', async () => {
+    renderPage()
+    const user = userEvent.setup()
+
+    await screen.findByText('提审变更单 #5002：经济系统配置调优')
+    await user.click(within(viewSwitch()).getByRole('button', { name: '表格' }))
+
+    await waitFor(() => {
+      expect(tableView()).not.toBeNull()
+    })
+    // 两种视图互斥：工作台的双栏结构整体让位，而不是叠在一起
+    expect(document.querySelector('[data-slot="approval-workbench"]')).toBeNull()
+    expect(document.querySelector('[data-slot="approval-queue"]')).toBeNull()
+    expect(viewSwitch()).toHaveAttribute('data-mode', 'table')
+    expect(localStorage.getItem(VIEW_KEY)).toBe('table')
+
+    // 切回工作台：结构回来、偏好改写
+    await user.click(within(viewSwitch()).getByRole('button', { name: '工作台' }))
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="approval-workbench"]')).not.toBeNull()
+    })
+    expect(tableView()).toBeNull()
+    expect(localStorage.getItem(VIEW_KEY)).toBe('workbench')
+  })
+
+  it('预置 localStorage 为 table 时首屏直接是表格', async () => {
+    // 模块级快照只在 import 时读过一次 storage，故用 reset 的封装把偏好写进去再挂载页面
+    resetApprovalsViewModeForTests('table')
+    renderPage()
+
+    await waitFor(() => {
+      expect(tableView()).not.toBeNull()
+    })
+    expect(document.querySelector('[data-slot="approval-workbench"]')).toBeNull()
+    expect(viewSwitch()).toHaveAttribute('data-mode', 'table')
+    // 表格模式不自动打开抽屉：首屏不该被 560px 侧栏盖住整张表
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('非法偏好值回落到默认的工作台视图', async () => {
+    localStorage.setItem(VIEW_KEY, 'kanban')
+    // reset 不传参只清内存快照与 storage；这里改回非法值以验证读取侧的回落
+    resetApprovalsViewModeForTests()
+    localStorage.setItem(VIEW_KEY, 'kanban')
+    renderPage()
+
+    await screen.findByText('提审变更单 #5002：经济系统配置调优')
+    expect(viewSwitch()).toHaveAttribute('data-mode', 'workbench')
+    expect(document.querySelector('[data-slot="approval-workbench"]')).not.toBeNull()
+  })
+
+  it('表格模式点行打开详情抽屉并复用同一份详情内容', async () => {
+    resetApprovalsViewModeForTests('table')
+    renderPage()
+    const user = userEvent.setup()
+
+    const row = await waitFor(() => tableRow('apr_change_9101'))
+    await user.click(row)
+
+    // 抽屉内是同一个 approval-detail-panel 锚点（作用域变了、语义没变）
+    const panel = await waitFor(() => {
+      const node = document.querySelector('[data-slot="sheet-content"] [data-slot="approval-detail-panel"]')
+      if (!(node instanceof HTMLElement)) throw new Error('详情抽屉未打开')
+      return node
+    })
+    expect(await within(panel).findByText('风险与影响')).toBeInTheDocument()
+    // 被点的那一行给出选中态：抽屉里看的就是它
+    expect(tableRow('apr_change_9101')).toHaveAttribute('data-selected', 'true')
+  })
+
+  it('深链 /approvals/:id 在表格模式下直接开抽屉', async () => {
+    resetApprovalsViewModeForTests('table')
+    renderPage(['/approvals/apr_change_9101'])
+
+    const panel = await waitFor(() => {
+      const node = document.querySelector('[data-slot="sheet-content"] [data-slot="approval-detail-panel"]')
+      if (!(node instanceof HTMLElement)) throw new Error('详情抽屉未打开')
+      return node
+    })
+    expect(await within(panel).findByText('风险与影响')).toBeInTheDocument()
+  })
+
+  it('表格模式下批量选择与工作台共用同一份勾选范围', async () => {
+    resetApprovalsViewModeForTests('table')
+    renderPage()
+    const user = userEvent.setup()
+
+    // 批量条随「有可选行」出现：等数据行落地，loading 骨架阶段还没有可勾选的东西
+    await waitFor(() => {
+      expect(tableRow('apr_change_9101')).toBeInTheDocument()
+    })
+    await user.click(await screen.findByRole('checkbox', { name: '全选可批量操作的申请' }))
+    // 表格里过期行不折叠，全选范围因此包含过期分区内的可选行（9101/9106/9108/9109/9107）
+    expect(screen.getByText('已选 5 条')).toBeInTheDocument()
+  })
+
+  it('表格模式的列头、切换控件与过期提示走同一套 i18n', async () => {
+    setLocale('en')
+    await act(async () => {
+      await i18next.changeLanguage('en')
+    })
+    resetApprovalsViewModeForTests('table')
+    renderPage()
+
+    await waitFor(() => {
+      expect(tableView()).not.toBeNull()
+    })
+    const headText = document.querySelector('[data-slot="approval-table"] thead')?.textContent ?? ''
+    expect(headText).toContain('Summary')
+    expect(headText).toContain('Risk')
+    expect(headText).toContain('Actions')
+    expect(headText).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(within(viewSwitch()).getByRole('button', { name: 'Table' })).toHaveAttribute('aria-pressed', 'true')
   })
 })
 
