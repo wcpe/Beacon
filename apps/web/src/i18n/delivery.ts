@@ -1242,6 +1242,27 @@ export const delivery = {
       createdAt: '创建时间',
       expiresAt: '过期',
     },
+    // 视图切换：同一份队列的两种呈现（工作台逐条细看 / 表格横着比）
+    view: {
+      switchLabel: '视图模式',
+      workbench: '工作台',
+      table: '表格',
+    },
+    // 表格视图列头（与上方 columns 段无关：那一段是旧列表页遗留，已无引用）
+    table: {
+      col: {
+        select: '勾选',
+        summary: '摘要',
+        status: '状态',
+        risk: '风险',
+        reason: '申请理由',
+        principal: '主体',
+        createdAt: '时间',
+        actions: '操作',
+      },
+      // 过期行不折叠地排在末尾，操作列用一句话代替按钮
+      expiredHint: '已过期',
+    },
     // 筛选控件：键名 = 字段名（aria-label 用），Placeholder 后缀 = 占位符，All 后缀 = 「不筛选」哨兵选项
     filters: {
       advanced: '高级筛选',
