@@ -5,9 +5,18 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
-import { ChevronDown, ChevronRight, ScanSearch } from 'lucide-react'
+import { ScanSearch } from 'lucide-react'
 
-import { Badge, Button, Input, cn } from '@beacon/ui'
+import {
+  Badge,
+  Button,
+  Collapsible,
+  CollapsibleChevron,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  Input,
+  cn,
+} from '@beacon/ui'
 
 import { fetchServers } from '../../api/cluster'
 import type { ChangeOrderItem } from '../../api/delivery-changes'
@@ -200,40 +209,45 @@ export default function WizardStepSource({
               const expanded = expandedIds.includes(item.id)
               return (
                 <li key={item.id}>
-                  <div className="flex items-center gap-2 px-3 py-1.5 text-sm">
-                    <Badge variant={ACTION_VARIANT[item.action ?? 'update']} className="w-12 justify-center">
-                      {t(`delivery.changes.wizard.source.action${actionKey(item.action)}`)}
-                    </Badge>
-                    <span className={cn('min-w-0 flex-1 truncate font-mono text-xs', item.action === 'delete' && 'line-through opacity-70')}>
-                      {item.path}
-                    </span>
-                    <span className="tnum shrink-0 text-xs text-ink-3">
-                      {item.sizeBytes === null ? '-' : formatBytes(item.sizeBytes)}
-                    </span>
-                    {orderId !== null && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="shrink-0 px-2 text-xs"
-                        aria-expanded={expanded}
-                        onClick={() => {
-                          setExpandedIds((prev) =>
-                            prev.includes(item.id) ? prev.filter((v) => v !== item.id) : [...prev, item.id],
-                          )
-                        }}
-                      >
-                        {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                        {expanded
-                          ? t('delivery.preview.change.collapseFile')
-                          : t('delivery.preview.change.previewFile')}
-                      </Button>
-                    )}
-                  </div>
-                  {expanded && orderId !== null && (
-                    <div className="border-t border-dashed border-border bg-surface-2/50 px-3 py-2.5">
-                      <FileDiffPreview orderId={orderId} item={item} />
+                  <Collapsible
+                    open={expanded}
+                    onOpenChange={(next) => {
+                      if (next === expanded) return
+                      setExpandedIds((prev) =>
+                        prev.includes(item.id) ? prev.filter((v) => v !== item.id) : [...prev, item.id],
+                      )
+                    }}
+                    className="gap-0"
+                  >
+                    <div className="flex items-center gap-2 px-3 py-1.5 text-sm">
+                      <Badge variant={ACTION_VARIANT[item.action ?? 'update']} className="w-12 justify-center">
+                        {t(`delivery.changes.wizard.source.action${actionKey(item.action)}`)}
+                      </Badge>
+                      <span className={cn('min-w-0 flex-1 truncate font-mono text-xs', item.action === 'delete' && 'line-through opacity-70')}>
+                        {item.path}
+                      </span>
+                      <span className="tnum shrink-0 text-xs text-ink-3">
+                        {item.sizeBytes === null ? '-' : formatBytes(item.sizeBytes)}
+                      </span>
+                      {orderId !== null && (
+                        <CollapsibleTrigger asChild>
+                          <Button size="sm" variant="ghost" className="shrink-0 px-2 text-xs">
+                            <CollapsibleChevron className="size-3.5 text-current" />
+                            {expanded
+                              ? t('delivery.preview.change.collapseFile')
+                              : t('delivery.preview.change.previewFile')}
+                          </Button>
+                        </CollapsibleTrigger>
+                      )}
                     </div>
-                  )}
+                    {orderId !== null && (
+                      <CollapsibleContent>
+                        <div className="border-t border-dashed border-border bg-surface-2/50 px-3 py-2.5">
+                          <FileDiffPreview orderId={orderId} item={item} />
+                        </div>
+                      </CollapsibleContent>
+                    )}
+                  </Collapsible>
                 </li>
               )
             })}

@@ -4,9 +4,16 @@
 // 清单数据由 apps/web/src/data/third-party-licenses.json 预生成，构建期内嵌。
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronRight, ExternalLink, Search } from 'lucide-react'
+import { ExternalLink, Search } from 'lucide-react'
 
-import { Badge, Input } from '@beacon/ui'
+import {
+  Badge,
+  Collapsible,
+  CollapsibleChevron,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  Input,
+} from '@beacon/ui'
 
 import licenseData from '../data/third-party-licenses.json'
 import PageTitle from '../shell/page-title'
@@ -209,41 +216,45 @@ function DepTable({
                   className={index % 2 === 0 ? 'bg-card' : 'bg-surface-2/50'}
                 >
                   <td className="px-4 py-2.5 align-top">
-                    <button
-                      type="button"
-                      className="inline-flex max-w-full items-start gap-1.5 text-left text-brand hover:underline"
-                      onClick={() => {
+                    {/* 折叠包在单元格内（不能包 <tr>，表格语义会破）：
+                        触发器带 aria-expanded/data-state，箭头随状态旋转 */}
+                    <Collapsible
+                      open={open}
+                      onOpenChange={() => {
                         onToggle(item.name)
                       }}
-                      aria-expanded={open}
+                      className="gap-0"
                     >
-                      {open ? (
-                        <ChevronDown className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                      ) : (
-                        <ChevronRight className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                      )}
-                      <span className="min-w-0 break-all">{item.name}</span>
-                    </button>
-                    {open ? (
-                      <div className="mt-2 ml-5 grid gap-1 text-[12px] text-ink-3">
-                        {item.homepage ? (
-                          <a
-                            href={item.homepage}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-brand hover:underline"
-                          >
-                            {item.homepage}
-                            <ExternalLink className="size-3" aria-hidden />
-                          </a>
-                        ) : (
-                          <span>—</span>
-                        )}
-                        <span>
-                          {t('common.license.colLicense')}: {item.license}
-                        </span>
-                      </div>
-                    ) : null}
+                      <CollapsibleTrigger asChild>
+                        <button
+                          type="button"
+                          className="inline-flex max-w-full cursor-pointer items-start gap-1.5 text-left text-brand hover:underline"
+                        >
+                          <CollapsibleChevron className="mt-0.5 size-3.5 text-brand" />
+                          <span className="min-w-0 break-all">{item.name}</span>
+                        </button>
+                      </CollapsibleTrigger>
+                      <CollapsibleContent>
+                        <div className="mt-2 ml-5 grid gap-1 text-[12px] text-ink-3">
+                          {item.homepage ? (
+                            <a
+                              href={item.homepage}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-brand hover:underline"
+                            >
+                              {item.homepage}
+                              <ExternalLink className="size-3" aria-hidden />
+                            </a>
+                          ) : (
+                            <span>—</span>
+                          )}
+                          <span>
+                            {t('common.license.colLicense')}: {item.license}
+                          </span>
+                        </div>
+                      </CollapsibleContent>
+                    </Collapsible>
                   </td>
                   <td className="px-3 py-2.5 align-top tabular-nums text-ink-3">{item.version || '—'}</td>
                   <td className="px-3 py-2.5 align-top">

@@ -5,9 +5,15 @@
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ChevronDown, ChevronRight } from 'lucide-react'
-
-import { Badge, Button, cn } from '@beacon/ui'
+import {
+  Badge,
+  Button,
+  Collapsible,
+  CollapsibleChevron,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  cn,
+} from '@beacon/ui'
 
 import type { ChangeOrderItem } from '../../api/delivery-changes'
 import { formatBytes } from './format'
@@ -95,44 +101,44 @@ export default function ChangePreview({
                       const expandable = renderFileDiff !== undefined
                       return (
                         <li key={item.id}>
-                          <div className="flex items-center gap-2 px-3 py-1 text-sm">
-                            <span
-                              className={cn(
-                                'min-w-0 flex-1 truncate font-mono text-xs',
-                                action === 'delete' && 'line-through opacity-70',
-                              )}
-                            >
-                              {item.path}
-                            </span>
-                            <span className="tnum shrink-0 text-xs text-ink-3">
-                              {item.sizeBytes === null ? '-' : formatBytes(item.sizeBytes)}
-                            </span>
-                            {expandable && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="shrink-0 px-2 text-xs"
-                                aria-expanded={expanded}
-                                onClick={() => {
-                                  toggleExpanded(item.id)
-                                }}
-                              >
-                                {expanded ? (
-                                  <ChevronDown className="size-3.5" />
-                                ) : (
-                                  <ChevronRight className="size-3.5" />
+                          <Collapsible
+                            open={expanded}
+                            onOpenChange={(next) => {
+                              if (next !== expanded) toggleExpanded(item.id)
+                            }}
+                            className="gap-0"
+                          >
+                            <div className="flex items-center gap-2 px-3 py-1 text-sm">
+                              <span
+                                className={cn(
+                                  'min-w-0 flex-1 truncate font-mono text-xs',
+                                  action === 'delete' && 'line-through opacity-70',
                                 )}
-                                {expanded
-                                  ? t('delivery.preview.change.collapseFile')
-                                  : t('delivery.preview.change.previewFile')}
-                              </Button>
-                            )}
-                          </div>
-                          {expanded && renderFileDiff !== undefined && (
-                            <div className="border-t border-dashed border-border bg-surface-2/50 px-3 py-2.5">
-                              {renderFileDiff(item)}
+                              >
+                                {item.path}
+                              </span>
+                              <span className="tnum shrink-0 text-xs text-ink-3">
+                                {item.sizeBytes === null ? '-' : formatBytes(item.sizeBytes)}
+                              </span>
+                              {expandable && (
+                                <CollapsibleTrigger asChild>
+                                  <Button size="sm" variant="ghost" className="shrink-0 px-2 text-xs">
+                                    <CollapsibleChevron className="size-3.5 text-current" />
+                                    {expanded
+                                      ? t('delivery.preview.change.collapseFile')
+                                      : t('delivery.preview.change.previewFile')}
+                                  </Button>
+                                </CollapsibleTrigger>
+                              )}
                             </div>
-                          )}
+                            {renderFileDiff !== undefined && (
+                              <CollapsibleContent>
+                                <div className="border-t border-dashed border-border bg-surface-2/50 px-3 py-2.5">
+                                  {renderFileDiff(item)}
+                                </div>
+                              </CollapsibleContent>
+                            )}
+                          </Collapsible>
                         </li>
                       )
                     })}
@@ -157,51 +163,55 @@ export default function ChangePreview({
               const expandable = renderConfigDiff !== undefined
               return (
                 <li key={item.id}>
-                  <div className="flex items-center gap-2 px-3 py-1.5 text-sm">
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                      {label?.fileName ??
-                        t('delivery.preview.change.configFallback', {
-                          kind: item.configScopeKind ?? '-',
-                          id: item.configScopeId ?? '-',
-                        })}
-                    </span>
-                    <span className="tnum shrink-0 text-xs text-ink-2">
-                      {label !== null
-                        ? label.fromVersionNo === null
-                          ? t('delivery.preview.change.versionNew', { to: label.toVersionNo })
-                          : t('delivery.preview.change.versionRange', {
-                              from: label.fromVersionNo,
-                              to: label.toVersionNo,
-                            })
-                        : item.configFromVersionId === null
-                          ? t('delivery.preview.change.versionIdNew', { to: item.configToVersionId ?? '-' })
-                          : t('delivery.preview.change.versionIdRange', {
-                              from: item.configFromVersionId,
-                              to: item.configToVersionId ?? '-',
-                            })}
-                    </span>
-                    {expandable && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="shrink-0 px-2 text-xs"
-                        aria-expanded={expanded}
-                        onClick={() => {
-                          toggleExpanded(item.id)
-                        }}
-                      >
-                        {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                        {expanded
-                          ? t('delivery.preview.change.collapseDiff')
-                          : t('delivery.preview.change.expandDiff')}
-                      </Button>
-                    )}
-                  </div>
-                  {expanded && renderConfigDiff !== undefined && (
-                    <div className="border-t border-dashed border-border bg-surface-2/50 px-3 py-2.5">
-                      {renderConfigDiff(item)}
+                  <Collapsible
+                    open={expanded}
+                    onOpenChange={(next) => {
+                      if (next !== expanded) toggleExpanded(item.id)
+                    }}
+                    className="gap-0"
+                  >
+                    <div className="flex items-center gap-2 px-3 py-1.5 text-sm">
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                        {label?.fileName ??
+                          t('delivery.preview.change.configFallback', {
+                            kind: item.configScopeKind ?? '-',
+                            id: item.configScopeId ?? '-',
+                          })}
+                      </span>
+                      <span className="tnum shrink-0 text-xs text-ink-2">
+                        {label !== null
+                          ? label.fromVersionNo === null
+                            ? t('delivery.preview.change.versionNew', { to: label.toVersionNo })
+                            : t('delivery.preview.change.versionRange', {
+                                from: label.fromVersionNo,
+                                to: label.toVersionNo,
+                              })
+                          : item.configFromVersionId === null
+                            ? t('delivery.preview.change.versionIdNew', { to: item.configToVersionId ?? '-' })
+                            : t('delivery.preview.change.versionIdRange', {
+                                from: item.configFromVersionId,
+                                to: item.configToVersionId ?? '-',
+                              })}
+                      </span>
+                      {expandable && (
+                        <CollapsibleTrigger asChild>
+                          <Button size="sm" variant="ghost" className="shrink-0 px-2 text-xs">
+                            <CollapsibleChevron className="size-3.5 text-current" />
+                            {expanded
+                              ? t('delivery.preview.change.collapseDiff')
+                              : t('delivery.preview.change.expandDiff')}
+                          </Button>
+                        </CollapsibleTrigger>
+                      )}
                     </div>
-                  )}
+                    {renderConfigDiff !== undefined && (
+                      <CollapsibleContent>
+                        <div className="border-t border-dashed border-border bg-surface-2/50 px-3 py-2.5">
+                          {renderConfigDiff(item)}
+                        </div>
+                      </CollapsibleContent>
+                    )}
+                  </Collapsible>
                 </li>
               )
             })}

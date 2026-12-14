@@ -59,6 +59,7 @@ export {
 export { Checkbox } from './components/ui/checkbox'
 export {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
   SectionLabel,

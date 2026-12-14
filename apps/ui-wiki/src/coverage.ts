@@ -67,6 +67,7 @@ export const UI_WIKI_COVERED_EXPORTS = [
   'CardTitle',
   'Checkbox',
   'Collapsible',
+  'CollapsibleChevron',
   'CollapsibleContent',
   'CollapsibleTrigger',
   'Combobox',

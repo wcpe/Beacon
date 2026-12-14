@@ -53,6 +53,7 @@ import {
   Checkbox,
   cn,
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
   Combobox,
@@ -333,6 +334,21 @@ function CollapsiblePreview() {
                 <dd className="text-ink-1">game-1</dd>
               </div>
             </dl>
+          </CollapsibleContent>
+        </Collapsible>
+        {/* asChild：自绘触发器（整行可点 + 复杂内容），箭头单独引用 CollapsibleChevron */}
+        <Collapsible>
+          <CollapsibleTrigger asChild>
+            <button
+              type="button"
+              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-ink-2 hover:bg-muted"
+            >
+              <CollapsibleChevron />
+              自绘触发器（asChild）
+            </button>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <p className="px-2 text-xs text-ink-3">asChild 时 aria-expanded / data-state 仍由 radix 接管。</p>
           </CollapsibleContent>
         </Collapsible>
         {/* 不可折叠的纯区段标题 */}
@@ -840,9 +856,9 @@ const items: MuseumItem[] = [
     title: '折叠与区段小标题',
     group: '基础控件',
     description:
-      '折叠原语：触发器（标题 + 计数 + 说明小字，箭头随开合旋转）与内容区（高度过渡，reduced-motion 降级）。另有不可折叠的 SectionLabel 区段小标题。',
-    exports: ['Collapsible', 'CollapsibleTrigger', 'CollapsibleContent', 'SectionLabel'],
-    states: ['default open', 'default closed', 'block trigger', 'plain level', 'with count + hint', 'section label'],
+      '折叠原语：触发器（标题 + 计数 + 说明小字，箭头随开合旋转）与内容区（高度过渡，reduced-motion 降级）。另有 CollapsibleChevron（自绘触发器用的同款箭头）与 SectionLabel 区段小标题。',
+    exports: ['Collapsible', 'CollapsibleTrigger', 'CollapsibleContent', 'CollapsibleChevron', 'SectionLabel'],
+    states: ['default open', 'default closed', 'block trigger', 'plain level', 'with count + hint', 'asChild', 'section label'],
     preview: <CollapsiblePreview />,
   },
   {

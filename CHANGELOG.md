@@ -39,10 +39,11 @@
 
 ### 变更
 
-- **UI 包新增折叠原语 `Collapsible` 与区段标题 `SectionLabel`**：审批再设计里「标题 + 可收起明细」原先是页面各自手写 `aria-expanded` + `ChevronDown` 旋转 + 条件渲染（5 处样式各写各的，展开也没有过渡），另有两处直接用原生 `<details>/<summary>`，箭头样式与键盘行为跟别处不一致。现收口到 `@beacon/ui`：
-  - `Collapsible` / `CollapsibleTrigger` / `CollapsibleContent` 基于 radix-ui（`data-state` / `aria-expanded` / `aria-controls` 由 radix 维护，收起态内容不挂 DOM）；触发器支持 `count` / `hint` / `level` / `block` / `heading` 槽位，箭头随 `data-state` 旋转，内容区用 `tw-animate-css` 的 `animate-collapsible-down/up` 做高度过渡（reduced-motion 关闭高度动画）。
-  - `SectionLabel` 收掉详情面板 / 证据区反复写的 `text-xs font-semibold uppercase tracking-wide text-ink-3` 小标题样式。
-  - 审批页面的 5 处手写折叠与 2 处 `<details>`（证据一致区、意图更多参数）全部换用新原语；界面观感统一、展开有过渡、键盘与读屏语义由 radix 兜底。控件博物馆补齐 4 个导出展示（覆盖率 136 → 140）。
+- **UI 包新增折叠原语 `Collapsible` 与区段标题 `SectionLabel`**：审批再设计里「标题 + 可收起明细」原先是页面各自手写 `aria-expanded` + `ChevronDown` 旋转 + 条件渲染（5 处样式各写各的，展开也没有过渡），另有两处直接用原生 `<details>/<summary>`，箭头样式与键盘行为跟别处不一致。现收口到 `@beacon/ui` 并**全仓迁移**：
+  - `Collapsible` / `CollapsibleTrigger` / `CollapsibleContent` 基于 radix-ui（`data-state` / `aria-expanded` / `aria-controls` 由 radix 维护，收起态内容不挂 DOM）；触发器支持 `count` / `hint` / `level` / `block` / `heading` 槽位与 `asChild`（自绘触发器，整行可点的复杂行用），箭头随 `data-state` 旋转，内容区用 `tw-animate-css` 的 `animate-collapsible-down/up` 做高度过渡（reduced-motion 关闭高度动画）。
+  - `CollapsibleChevron` 给 `asChild` 自绘触发器用同一枚旋转箭头；`SectionLabel` 收掉详情面板 / 证据区反复写的 `text-xs font-semibold uppercase tracking-wide text-ink-3` 小标题样式。
+  - **迁移范围**：审批详情（过期分区 / 时间线 / 证据一致区 / 未变化明细 / 快照独有块 / 意图更多参数 / 五处区段标题）、通知菜单与 `/notifications` 的行内展开（`asChild` 路径保留行头按钮、`data-slot` 与已读副作用钩子）、`/license` 依赖清单行、变更预览与向导的文件 / 配置 diff 展开、命令与审计 JSON 的「查看原文」。全仓已无原生 `<details>`，残留的 `aria-expanded` 仅 4 处非折叠语义（汉堡导航、悬浮面板开关、zone-tree 的 `role="treeitem"`、高级筛选工具栏按钮）。
+  - 控件博物馆补齐 5 个导出展示（覆盖率 136 → 141）。
 - **审批中心新增「表格」视图**：`/approvals` 此前只有主从工作台一种形态（每次展开一条），待办积压到几十条时无法横向比较。工具栏第一行新增视图切换（`aria-pressed` 切换按钮，非 Radix Tabs——两视图是整块内容替换，硬接 Tabs 会生成指向不存在面板的 `aria-controls`）：工作台（默认，行为与之前完全一致）↔ 表格。
   - **表格形态**：勾选 / 摘要 / 状态 / 风险 / 申请理由 / 主体 / 时间 / 操作 八列，紧凑密度 + 吸顶表头。过期行不折叠、直接排在末尾（表格本就是为「一次看全」而存在），操作列以「已过期」小字代替按钮。行内不提供批准——列表投影不含实时证据，批准入口仍是详情，与工作台卡片同一条约束。
   - **详情呈现**：工作台维持右栏常驻面板；表格改用右侧非模态抽屉（`560px` 宽，覆盖默认 `384px`，否则证据三列对照表会被压成竖排），渲染同一个详情组件，`data-slot="approval-detail-panel"` 锚点两模式共用。
