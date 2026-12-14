@@ -279,6 +279,9 @@ export function Combobox({
           }}
           className={cn(
             'z-50 max-h-60 w-(--radix-popover-trigger-width) min-w-36 overflow-y-auto scrollbar-hide rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-[var(--sh-pop)] ring-1 ring-border/60',
+            // 弹层进出场（apple-design §7 锚定源点）：从触发器方向小幅滑入 + 缩放松散，
+            // 弹簧感缓动替代默认 ease；reduced-motion 由 styles.css 全局降级为纯淡入
+            'duration-150 ease-spring data-open:animate-in data-open:fade-in-0 data-open:zoom-in-97 data-open:slide-in-from-top-1 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-97 data-closed:slide-out-to-top-1',
           )}
         >
           <div role="listbox" id={listboxId}>

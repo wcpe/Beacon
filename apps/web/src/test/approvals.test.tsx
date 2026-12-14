@@ -13,6 +13,7 @@ import ApprovalsPage from '../pages/approvals'
 import { setObservationScope } from '../features/env/observation-scope'
 import { i18next } from '../i18n'
 import { setLocale } from '../state/locale'
+import { resetApprovalsViewModeForTests } from '../state/approvals-view'
 import { allHandlers, resetMockData, setMockScenario, type MockScenario } from '@beacon/devmock'
 
 import '../i18n'
@@ -53,6 +54,28 @@ function renderPage(initialEntries: string[] = ['/approvals'], scenario: MockSce
   )
 }
 
+/**
+ * 详情面板容器（主从工作台右栏）。
+ * 卡片流行内也有「批准并执行 / 拒绝」按钮，详情动作断言一律钉在面板作用域内，
+ * 避免被行内按钮干扰。嵌套的审批确认弹窗用独立 data-slot="alert-dialog-content"，不会误匹配。
+ */
+function detailPanel(): HTMLElement {
+  const panel = document.querySelector('[data-slot="approval-detail-panel"]')
+  if (!(panel instanceof HTMLElement)) {
+    throw new Error('详情面板未渲染')
+  }
+  return panel
+}
+
+/** 向上取审批卡片容器：用 instanceof 收窄而不是非空断言（仓库 eslint 同时禁用 as 与 !） */
+function approvalCard(element: HTMLElement): HTMLElement {
+  const card = element.closest('[data-slot="approval-card"]')
+  if (!(card instanceof HTMLElement)) {
+    throw new Error('未找到审批卡片容器')
+  }
+  return card
+}
+
 describe('/approvals 审批中心', () => {
   it('渲染待审批列表并保留机器主体行', async () => {
     renderPage()
@@ -74,26 +97,16 @@ describe('/approvals 审批中心', () => {
     expect(screen.queryByRole('combobox', { name: '目标命名空间' })).not.toBeInTheDocument()
   })
 
-  it('审批表头在英文界面显示英文列名', async () => {
-    setLocale('en')
-    await act(async () => {
-      await i18next.changeLanguage('en')
-    })
-    renderPage()
-
-    for (const label of ['Request ID', 'Summary', 'Domain', 'Requester', 'Status', 'Created at']) {
-      expect(await screen.findByText(label)).toBeInTheDocument()
-    }
-  })
-
-  it('桌面列表使用卡片内滚动并吸顶自定义表头', async () => {
+  it('桌面列表使用卡片内滚动并吸顶批量选择条', async () => {
     renderPage()
     expect(await screen.findByText('提审变更单 #5002：经济系统配置调优')).toBeInTheDocument()
 
     const scrollArea = document.querySelector('[data-slot="list-card-scroll"]')
     expect(scrollArea).toHaveClass('md:min-h-0', 'md:overflow-y-auto')
     expect(scrollArea).not.toHaveClass('max-h-[calc(100vh-22rem)]')
-    expect(screen.getByText('申请编号').parentElement).toHaveClass('sticky', 'top-0', 'z-10')
+    // 列表不再是列对齐表格：无表头列名，批量选择条吸顶取而代之
+    expect(screen.queryByText('摘要')).not.toBeInTheDocument()
+    expect(document.querySelector('[data-slot="approval-batch-bar"]')).toHaveClass('sticky', 'top-0', 'z-10')
   })
 
   it('审批状态保留预选标签并支持输入筛选', async () => {
@@ -174,13 +187,17 @@ describe('/approvals 审批中心', () => {
     expect(requestUrl.searchParams.get('pageSize')).toBe('20')
   })
 
-  it('通过详情 deep-link 打开指定审批申请', async () => {
+  it('通过详情 deep-link 直接渲染右栏面板且不播入场动画', async () => {
     renderPage(['/approvals/apr_change_9101'])
 
+    // 深链直开：右栏直接是常驻面板（不是弹窗），选中行仍标记 aria-current
     const selectedRow = await screen.findByRole('button', { name: /apr_change_9101/ })
     expect(selectedRow).toHaveAttribute('aria-current', 'true')
-    expect(screen.getByRole('heading', { name: '风险与影响' })).toBeInTheDocument()
-    expect(document.querySelector('[data-slot="detail-actions-footer"]')).toHaveClass('sticky', 'bottom-0', 'mt-auto')
+    expect(await screen.findByRole('heading', { name: '风险与影响' })).toBeInTheDocument()
+    // 主从布局没有任何 dialog（面板不是模态），确认弹窗只在动作时出现
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(within(detailPanel()).getByRole('heading', { level: 2 })).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="detail-actions-footer"]')).toHaveClass('shrink-0')
   })
 
   it('批准动作只调用统一审批批准端点', async () => {
@@ -194,20 +211,27 @@ describe('/approvals 审批中心', () => {
     renderPage(['/approvals/apr_change_9101'])
     const user = userEvent.setup()
 
-    await screen.findByText('风险与影响')
-    await user.click(screen.getByRole('button', { name: '批准并执行' }))
+    await within(detailPanel()).findByText('风险与影响')
+    await user.click(within(detailPanel()).getByRole('button', { name: '批准并执行' }))
     const dialog = await screen.findByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: '批准并执行' }))
 
     expect(called).toBe(true)
+    // 审批动作完成后清空右栏选中，回到「在左侧选择一条申请」空态（alertdialog 是独立角色不误判）
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-slot="approval-detail-empty"][data-kind="none"]'),
+      ).not.toBeNull()
+    })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('机器主体隐藏批准和拒绝动作', async () => {
     renderPage(['/approvals/apr_server_9102'])
 
-    expect(await screen.findByText('当前主体没有可执行的审批操作。')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '批准并执行' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '拒绝' })).not.toBeInTheDocument()
+    expect(await within(detailPanel()).findByText('当前主体没有可执行的审批操作。')).toBeInTheDocument()
+    expect(within(detailPanel()).queryByRole('button', { name: '批准并执行' })).not.toBeInTheDocument()
+    expect(within(detailPanel()).queryByRole('button', { name: '拒绝' })).not.toBeInTheDocument()
   })
 
   it('空态区分全局暂无待审批', async () => {
@@ -221,7 +245,9 @@ describe('/approvals 审批中心', () => {
     renderPage(['/approvals'], 'huge')
 
     expect((await screen.findAllByText(/共 \d+ 条/)).length).toBeGreaterThan(1)
-    expect(screen.getByText('共 255 条')).toBeInTheDocument()
+    // 255 条 = 超大量档位 1000 行里 pending 的 250 条 + 常规样例中 pending 的 5 条
+    // （9101 / 9102 / 9106 / 9107 / 9108 / 9109 中 9107 由本地时钟判为已过期，仍在 pending 视图内计数）
+    expect(screen.getByText('共 256 条')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '下一页' }))
     expect(await screen.findByText(/第 2 \/ \d+ 页/)).toBeInTheDocument()
   })
@@ -244,7 +270,7 @@ describe('/approvals 审批中心', () => {
     renderPage(['/approvals/apr_change_9101'])
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: '拒绝' }))
+    await user.click(await within(detailPanel()).findByRole('button', { name: '拒绝' }))
     const dialog = await screen.findByRole('alertdialog')
     const confirm = within(dialog).getByRole('button', { name: '拒绝' })
     expect(confirm).toBeDisabled()
@@ -267,7 +293,7 @@ describe('/approvals 审批中心', () => {
     renderPage(['/approvals/apr_withdraw_9108'])
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: '撤回' }))
+    await user.click(await within(detailPanel()).findByRole('button', { name: '撤回' }))
     const dialog = await screen.findByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: '撤回' }))
 
@@ -287,7 +313,7 @@ describe('/approvals 审批中心', () => {
     renderPage(['/approvals/apr_change_9101'])
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: '拒绝' }))
+    await user.click(await within(detailPanel()).findByRole('button', { name: '拒绝' }))
     const dialog = await screen.findByRole('alertdialog')
     await user.type(within(dialog).getByLabelText('原因'), '第一次拒绝理由')
     await user.click(within(dialog).getByRole('button', { name: '拒绝' }))
@@ -297,7 +323,7 @@ describe('/approvals 审批中心', () => {
     await user.click(within(dialog).getByRole('button', { name: '取消' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 
-    await user.click(screen.getByRole('button', { name: '拒绝' }))
+    await user.click(within(detailPanel()).getByRole('button', { name: '拒绝' }))
     const reopened = await screen.findByRole('alertdialog')
     expect(within(reopened).queryByText('模拟拒绝失败')).not.toBeInTheDocument()
     expect(within(reopened).getByLabelText('原因')).toHaveValue('')
@@ -318,7 +344,7 @@ describe('/approvals 审批中心', () => {
     renderPage(['/approvals/apr_change_9101'])
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: '批准并执行' }))
+    await user.click(await within(detailPanel()).findByRole('button', { name: '批准并执行' }))
     const dialog = await screen.findByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: '批准并执行' }))
 
@@ -331,17 +357,882 @@ describe('/approvals 审批中心', () => {
   it('快照漂移时禁用批准并给出重新申请原因', async () => {
     renderPage(['/approvals/apr_drift_9106'])
 
-    expect(await screen.findByText('当前事实已漂移，需按当前事实重新申请')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '批准并执行' })).toBeDisabled()
+    expect(await within(detailPanel()).findByText('当前事实已漂移，需按当前事实重新申请')).toBeInTheDocument()
+    expect(within(detailPanel()).getByRole('button', { name: '批准并执行' })).toBeDisabled()
   })
 
   it('执行中申请轮询到最终结果', async () => {
-    renderPage(['/approvals/apr_config_9103'])
+    // 默认筛选是「待审批」，执行中的申请不在队列里；先切到「全部状态」把它纳入队列。
+    // 不能用「执行中」筛选：轮询把它推进到 succeeded 后就不再属于该筛选，右栏会按
+    // 主从语义转成「不在当前筛选结果中」空态，反而看不到终态徽标。
+    renderPage(['/approvals'])
+    const user = userEvent.setup()
+    const status = await screen.findByRole('combobox', { name: '审批状态' })
+    await user.click(status)
+    await user.click(await screen.findByRole('option', { name: '全部状态' }))
 
-    // 状态文案同时出现在状态徽标与详情时间线里，断言钉在状态徽标上避免多义
-    expect(await screen.findByText('执行中', { selector: '[data-slot="badge"]' })).toBeInTheDocument()
-    expect(await screen.findByText('已完成', { selector: '[data-slot="badge"]' })).toBeInTheDocument()
-  }, 5_000)
+    // 选中执行中的那条（列表按状态排序，它不是首行，须显式点击）
+    const row = approvalCard(await screen.findByText('发布经济系统配置版本 cfg-1842'))
+    await user.click(row)
+
+    // 状态文案同时出现在状态徽标与详情时间线里，断言钉在右栏面板的徽标上避免多义
+    // （列表行里也有同名徽标，故必须限定在面板作用域内）
+    const panel = detailPanel()
+    expect(await within(panel).findByText('执行中', { selector: '[data-slot="badge"]' })).toBeInTheDocument()
+    expect(await within(panel).findByText('已完成', { selector: '[data-slot="badge"]' })).toBeInTheDocument()
+  }, 10_000)
+
+  it('卡片行四段信息层级：摘要、理由两行、meta 一行且不含 requestId', async () => {
+    renderPage()
+    const summary = await screen.findByText('提审变更单 #5002：经济系统配置调优')
+    // 摘要是唯一视觉焦点：font-medium 加粗
+    expect(summary).toHaveClass('font-medium')
+    const card = approvalCard(summary)
+    expect(card).toHaveAttribute('role', 'button')
+    // 理由独立两行（line-clamp-2），字号提到 sm、颜色提到 ink-2——它是决策第一依据
+    const reason = within(card).getByText('按变更窗口执行，需统一审批留痕')
+    expect(reason).toHaveClass('line-clamp-2')
+    expect(reason).toHaveClass('text-sm', 'text-ink-2')
+    expect(reason).not.toHaveClass('truncate')
+    // meta 压缩一行小字：requestId 已移出列表（详情底部有完整值）
+    const meta = card.querySelector('[data-slot="approval-card-meta"]')
+    expect(meta).not.toBeNull()
+    expect(meta?.textContent ?? '').not.toContain('apr_change_9101')
+    expect(meta?.textContent ?? '').toContain('批准交付变更单')
+    // 行内只留拒绝通道（列表无实时证据，批准必须进详情）
+    expect(within(card).queryByRole('button', { name: '批准并执行' })).not.toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '拒绝' })).toBeInTheDocument()
+    expect(within(card).getByRole('checkbox')).toBeInTheDocument()
+    // 机器主体行（canApprove/canReject 为 false）不渲染行内按钮与勾选框
+    const machineCard = approvalCard(screen.getByText('归档离线 backend-37，退出默认观测范围'))
+    expect(within(machineCard).queryByRole('button', { name: '拒绝' })).not.toBeInTheDocument()
+    expect(within(machineCard).queryByRole('checkbox')).not.toBeInTheDocument()
+  })
+
+  it('高风险行带左侧风险边条，低风险行无色', async () => {
+    renderPage()
+    // critical 行用 crit 边条、high 行用 warn 边条——扫一眼分出轻重
+    const criticalCard = approvalCard(await screen.findByText('归档离线 backend-37，退出默认观测范围'))
+    expect(criticalCard).toHaveAttribute('data-risk', 'critical')
+    expect(criticalCard).toHaveClass('border-l-crit')
+    const highCard = approvalCard(screen.getByText('提审变更单 #5002：经济系统配置调优'))
+    expect(highCard).toHaveClass('border-l-warn')
+  })
+
+  it('行内拒绝走统一拒绝端点且不打开详情模态框', async () => {
+    let reason = ''
+    server.use(
+      http.post('*/admin/v2/approval-requests/apr_change_9101/reject', async ({ request }) => {
+        reason = (await request.json() as { reason: string }).reason
+        return HttpResponse.json({ requestId: 'apr_change_9101', status: 'rejected' })
+      }),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    const card = approvalCard(await screen.findByText('提审变更单 #5002：经济系统配置调优'))
+    await user.click(within(card).getByRole('button', { name: '拒绝' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.type(within(dialog).getByLabelText('原因'), '窗口已关闭')
+    await user.click(within(dialog).getByRole('button', { name: '拒绝' }))
+
+    await waitFor(() => {
+      expect(reason).toBe('窗口已关闭')
+    })
+    // 行内快操作不打开详情模态框：dialog-content 始终未出现
+    expect(document.querySelector('[data-slot="dialog-content"]')).toBeNull()
+  })
+
+  it('行内勾选不触发详情打开', async () => {
+    renderPage()
+    const user = userEvent.setup()
+
+    const card = approvalCard(await screen.findByText('提审变更单 #5002：经济系统配置调优'))
+    const checkbox = within(card).getByRole('checkbox')
+    await user.click(checkbox)
+
+    expect(checkbox).toBeChecked()
+    expect(screen.getByText('已选 1 条')).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="dialog-content"]')).toBeNull()
+  })
+
+  it('点击卡片行在右栏切换选中，行不再是「打开弹窗」入口', async () => {
+    renderPage()
+    const user = userEvent.setup()
+
+    // 默认已有自动选中的首行：点击另一行把右栏换到该行（路由 replace，不弹窗）
+    const card = approvalCard(await screen.findByText('提审变更单 #5002：经济系统配置调优'))
+    await user.click(card)
+
+    expect(await within(detailPanel()).findByText('风险与影响')).toBeInTheDocument()
+    expect(card).toHaveAttribute('aria-current', 'true')
+    // 主从布局没有 dialog：Esc 不再关闭详情（面板是常驻的）
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(within(detailPanel()).getByText('风险与影响')).toBeInTheDocument()
+    // 行内也不再渲染「详情箭头」——整行就是选中入口
+    expect(within(card).queryByRole('button', { name: '关闭详情' })).not.toBeInTheDocument()
+  })
+
+  it('时间过期的 pending 申请归入底部已过期折叠区', async () => {
+    renderPage()
+    const user = userEvent.setup()
+
+    // 先等主列表加载完成，再断言分区行为
+    await screen.findByText('提审变更单 #5002：经济系统配置调优')
+    // 默认收起：apr_evidence_9107 的摘要不出现，分区标题带计数与清理提示
+    expect(screen.queryByText('证据已过期的配置发布申请')).not.toBeInTheDocument()
+    expect(screen.getByText(/可批量拒绝清理/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /可批量拒绝清理/ }))
+
+    // 展开后过期行可见，且行内拒绝仍可用（过期行清理通道）；行内不渲染批准按钮
+    const expiredCard = approvalCard(await screen.findByText('证据已过期的配置发布申请'))
+    expect(within(expiredCard).getByRole('button', { name: '拒绝' })).toBeEnabled()
+    expect(within(expiredCard).queryByRole('button', { name: '批准并执行' })).not.toBeInTheDocument()
+    // 已过期徽标保留红色语义
+    expect(within(expiredCard).getByText('已过期', { selector: '[data-slot="badge"]' })).toBeInTheDocument()
+
+    // 再点收起：过期行重新隐藏（弹簧收起动画期间元素短暂滞留 DOM，
+    // 与 dialog 关闭断言同例，用 waitFor 等退场完毕——219/316 行已有此先例）
+    await user.click(screen.getByRole('button', { name: /可批量拒绝清理/ }))
+    await waitFor(() => {
+      expect(screen.queryByText('证据已过期的配置发布申请')).not.toBeInTheDocument()
+    })
+  })
+
+  it('批量选择后批量拒绝：整批共用理由调用 batch-reject 端点并清空选择', async () => {
+    const seen: { requestIds: string[]; reason: string }[] = []
+    server.use(
+      http.post('*/admin/v2/approval-requests/batch-reject', async ({ request }) => {
+        seen.push((await request.json()) as { requestIds: string[]; reason: string })
+        return HttpResponse.json({
+          results: [
+            { requestId: 'apr_change_9101', ok: true },
+            { requestId: 'apr_withdraw_9108', ok: true },
+          ],
+        })
+      }),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    // 勾选两行：9101 与 9108（均 pending 且 canReject）
+    const card9101 = approvalCard(await screen.findByText('提审变更单 #5002：经济系统配置调优'))
+    await user.click(within(card9101).getByRole('checkbox'))
+    const card9108 = approvalCard(screen.getByText('重新启用已禁用身份 identity-disabled-8'))
+    await user.click(within(card9108).getByRole('checkbox'))
+    expect(screen.getByText('已选 2 条')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '批量拒绝' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText('批量拒绝 2 条申请')).toBeInTheDocument()
+    // 共用理由必填：不填时确认按钮禁用
+    const confirm = within(dialog).getByRole('button', { name: '批量拒绝' })
+    expect(confirm).toBeDisabled()
+    await user.type(within(dialog).getByLabelText('原因'), '变更窗口已关闭')
+    await user.click(confirm)
+
+    await waitFor(() => {
+      expect(seen).toHaveLength(1)
+    })
+    expect(seen[0]?.reason).toBe('变更窗口已关闭')
+    expect(seen[0]?.requestIds).toEqual(expect.arrayContaining(['apr_change_9101', 'apr_withdraw_9108']))
+    // 全部成功后选择集清空，计数条消失
+    await waitFor(() => {
+      expect(screen.queryByText('已选 2 条')).not.toBeInTheDocument()
+    })
+  })
+
+  it('批量拒绝部分失败时失败行保留勾选', async () => {
+    server.use(
+      http.post('*/admin/v2/approval-requests/batch-reject', () =>
+        HttpResponse.json({
+          results: [
+            { requestId: 'apr_change_9101', ok: true },
+            { requestId: 'apr_withdraw_9108', ok: false, error: '审批状态已变化' },
+          ],
+        }),
+      ),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    const card9101 = approvalCard(await screen.findByText('提审变更单 #5002：经济系统配置调优'))
+    await user.click(within(card9101).getByRole('checkbox'))
+    const card9108 = approvalCard(screen.getByText('重新启用已禁用身份 identity-disabled-8'))
+    await user.click(within(card9108).getByRole('checkbox'))
+
+    await user.click(screen.getByRole('button', { name: '批量拒绝' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.type(within(dialog).getByLabelText('原因'), '统一清理')
+    await user.click(within(dialog).getByRole('button', { name: '批量拒绝' }))
+
+    // 成功行移出选择集、失败行保留：计数从 2 变 1
+    await waitFor(() => {
+      expect(screen.getByText('已选 1 条')).toBeInTheDocument()
+    })
+  })
+
+  it('全选与清除选择只作用于当前可见可选行', async () => {
+    renderPage()
+    const user = userEvent.setup()
+
+    await screen.findByText('提审变更单 #5002：经济系统配置调优')
+    const selectAll = screen.getByRole('checkbox', { name: '全选可批量操作的申请' })
+    await user.click(selectAll)
+    // 主列表可选行：9101 / 9106 / 9108 / 9109 共 4 条（9102 机器主体不可选；
+    // 9107 在已过期折叠区内且未展开，不计入可见范围）
+    expect(screen.getByText('已选 4 条')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '清除选择' }))
+    expect(screen.queryByText(/已选 \d+ 条/)).not.toBeInTheDocument()
+  })
+})
+
+// 主从工作台：右栏常驻面板、自动选中、键盘导航与归属对照
+describe('/approvals 主从工作台', () => {
+  /** 当前右栏面板的 headline（面板级一句话标题）文案 */
+  function headlineText(): string {
+    const node = document.querySelector('[data-slot="approval-detail-headline"]')
+    return node?.textContent ?? ''
+  }
+
+  /** 造一条最小 pending 行（键盘 / 自动选中用例只需要稳定顺序与可辨识摘要） */
+  function mockPendingRow(requestId: string, safeSummary: string): Record<string, unknown> {
+    return {
+      id: Number(requestId.replace(/\D/g, '')) || 1,
+      requestId,
+      operationKey: 'delivery.approve',
+      operationKind: 'delivery.approve',
+      resourceType: 'change-order',
+      resourceId: '66',
+      riskLevel: 'high',
+      status: 'pending',
+      requestReason: '键盘导航用例',
+      safeSummary,
+      frozenPayloadSha256: 'safe-hash',
+      requesterType: 'human',
+      requesterId: 'ops-chen',
+      deciderType: null,
+      deciderId: null,
+      rejectReason: null,
+      decisionReason: null,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      createdAt: new Date(Date.now() - 600_000).toISOString(),
+      version: 1,
+      namespaceId: 1,
+      canApprove: true,
+      canReject: true,
+      canWithdraw: false,
+      frozenPayloadSummary: [],
+      currentFactsSummary: [],
+      currentDiff: [],
+      timeline: [],
+    }
+  }
+
+  it('进入页面自动选中队列首行并渲染常驻面板（不弹窗）', async () => {
+    renderPage()
+
+    // 默认筛选 pending，队列首行是 apr_change_9101（按过期时间升序）
+    await waitFor(() => {
+      expect(headlineText()).toContain('批准交付变更单 #5002')
+    })
+    const selected = approvalCard(screen.getByText('提审变更单 #5002：经济系统配置调优'))
+    expect(selected).toHaveAttribute('aria-current', 'true')
+    expect(selected).toHaveAttribute('data-selected', 'true')
+    // 选中行给 3px 品牌色左边条，压过风险语义色
+    expect(selected).toHaveClass('border-l-brand')
+    expect(selected).not.toHaveClass('border-l-warn')
+    // 全程没有 dialog：详情是常驻面板
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.querySelector('[data-slot="approval-workbench"]')).not.toBeNull()
+  })
+
+  it('↑↓ 与 j/k 在队列内上下移动选中', async () => {
+    renderPage()
+    const user = userEvent.setup()
+
+    // 与具体数据排序解耦：只断言「选中项在队列里的位置」按 ↑↓ 前后移动一位
+    const queueCards = () => Array.from(document.querySelectorAll('[data-slot="approval-card"]'))
+    const selectedIndex = () => queueCards().findIndex((card) => card.getAttribute('aria-current') === 'true')
+
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(0)
+    })
+    // ↓ 下移一行，且始终只有一个选中项
+    await user.keyboard('{ArrowDown}')
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(1)
+    })
+    expect(document.querySelectorAll('[data-slot="approval-card"][aria-current="true"]').length).toBe(1)
+
+    // j 继续下移，k 回到上一行
+    await user.keyboard('j')
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(2)
+    })
+    await user.keyboard('k')
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(1)
+    })
+  })
+
+  it('在输入框内打字不会触发键盘导航', async () => {
+    // 列表端点固定回同一批数据（忽略关键字），让「打字」不会把队列筛空——
+    // 否则「选中项消失」与被测行为（键盘是否劫持 j）混在一起，无法判定。
+    server.use(
+      http.get('*/admin/v2/approval-requests', () =>
+        HttpResponse.json({
+          items: [
+            {
+              ...mockPendingRow('apr_kb_1', '第一行用于键盘导航校验'),
+            },
+            {
+              ...mockPendingRow('apr_kb_2', '第二行用于键盘导航校验'),
+            },
+          ],
+          total: 2,
+        }),
+      ),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    const selectedIndex = () =>
+      Array.from(document.querySelectorAll('[data-slot="approval-card"]')).findIndex(
+        (card) => card.getAttribute('aria-current') === 'true',
+      )
+    await waitFor(() => {
+      expect(selectedIndex()).toBe(0)
+    })
+    const keyword = await screen.findByRole('textbox', { name: '审批关键字' })
+    await user.click(keyword)
+    // 关键字里的 j 属于文本编辑，不得切换右侧选中
+    await user.type(keyword, 'jj')
+
+    expect(keyword).toHaveValue('jj')
+    expect(selectedIndex()).toBe(0)
+  })
+
+  it('Cmd/Ctrl+Enter 对当前申请走批准确认弹窗而不是直接执行', async () => {
+    let approveCalls = 0
+    server.use(
+      http.post('*/admin/v2/approval-requests/apr_change_9101/approve', () => {
+        approveCalls += 1
+        return HttpResponse.json({ requestId: 'apr_change_9101', status: 'executing' }, { status: 202 })
+      }),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    await waitFor(() => {
+      expect(headlineText()).toContain('批准交付变更单 #5002')
+    })
+    await user.keyboard('{Meta>}{Enter}{/Meta}')
+
+    // 弹的是确认框，真正执行要等用户在弹窗里再点一次
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText('确认批准并执行')).toBeInTheDocument()
+    expect(approveCalls).toBe(0)
+
+    await user.click(within(dialog).getByRole('button', { name: '批准并执行' }))
+    await waitFor(() => {
+      expect(approveCalls).toBe(1)
+    })
+  })
+
+  it('不可批准的申请（漂移）上快捷键不发确认弹窗', async () => {
+    renderPage(['/approvals/apr_drift_9106'])
+    const user = userEvent.setup()
+
+    expect(await within(detailPanel()).findByText('当前事实已漂移，需按当前事实重新申请')).toBeInTheDocument()
+    await user.keyboard('{Control>}{Enter}{/Control}')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('requestId 不在当前筛选结果时右栏给出「被筛掉」空态', async () => {
+    renderPage(['/approvals/apr_change_9101'])
+    const user = userEvent.setup()
+
+    await waitFor(() => {
+      expect(headlineText()).toContain('批准交付变更单 #5002')
+    })
+    // 关键字筛掉全部行：左栏空态，右栏也不再展示那条申请
+    const keyword = await screen.findByRole('textbox', { name: '审批关键字' })
+    await user.type(keyword, '绝无此申请')
+
+    const empty = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-detail-empty"]')
+      if (!(node instanceof HTMLElement)) throw new Error('右栏空态未渲染')
+      return node
+    })
+    expect(empty).toHaveAttribute('data-kind', 'filtered')
+    expect(empty.textContent).toContain('该申请不在当前筛选结果中')
+  })
+
+  it('操作条右侧给出快捷键提示', async () => {
+    renderPage(['/approvals/apr_change_9101'])
+
+    await within(detailPanel()).findByText('风险与影响')
+    const hint = detailPanel().querySelector('[data-slot="approval-shortcuts-hint"]')
+    expect(hint?.textContent ?? '').toContain('切换')
+    expect(hint?.textContent ?? '').toContain('批准并执行')
+  })
+})
+
+// 归属对照块：拓扑类有 payload 时渲染「当前 → 审批后」，其余情况不渲染
+describe('/approvals 归属对照', () => {
+  function topologyRow(operationKind: string, payload: Record<string, unknown>): Record<string, unknown> {
+    return {
+      id: 9300,
+      requestId: 'apr_topo_9300',
+      operationKey: operationKind,
+      operationKind,
+      resourceType: 'server',
+      resourceId: 'game-1',
+      riskLevel: 'high',
+      status: 'pending',
+      requestReason: '机房搬迁',
+      safeSummary: `${operationKind} server/game-1`,
+      frozenPayloadSha256: 'safe-hash',
+      requesterType: 'human',
+      requesterId: 'ops-chen',
+      deciderType: null,
+      deciderId: null,
+      rejectReason: null,
+      decisionReason: null,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      createdAt: new Date(Date.now() - 600_000).toISOString(),
+      version: 1,
+      namespaceId: 1,
+      canApprove: true,
+      canReject: true,
+      canWithdraw: false,
+      frozenPayloadSummary: [],
+      currentFactsSummary: [],
+      currentDiff: [],
+      timeline: [],
+      frozenPayload: payload,
+    }
+  }
+
+  function serve(row: Record<string, unknown>): void {
+    server.use(
+      http.get('*/admin/v2/approval-requests/apr_topo_9300', () => HttpResponse.json(row)),
+      http.get('*/admin/v2/approval-requests', () => HttpResponse.json({ items: [row], total: 1 })),
+    )
+  }
+
+  it('换区申请渲染「当前 → 审批后」对照，两侧都用可读名', async () => {
+    serve(
+      topologyRow('topology.server_rezone', {
+        targetId: 2,
+        targetKind: 'zone',
+        // 快照自带归属：当前在 zoneId=1，审批后去 zoneId=2
+        serverSnapshot: [{ id: 26, serverId: 'game-1', zoneId: 1, bcClusterId: 1, lobbyClusterId: null }],
+      }),
+    )
+    renderPage(['/approvals/apr_topo_9300'])
+
+    const block = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-compare"]')
+      if (!(node instanceof HTMLElement)) throw new Error('归属对照块未渲染')
+      return node
+    })
+    expect(within(block).getByText('归属变化')).toBeInTheDocument()
+    expect(block.querySelector('[data-slot="approval-compare-current"]')?.textContent ?? '').toContain('当前')
+    expect(block.querySelector('[data-slot="approval-compare-after"]')?.textContent ?? '').toContain('审批后')
+    // 中间说明小字明确「以目标状态校验为准」，避免把意图当成已生效事实
+    expect(block.querySelector('[data-slot="approval-compare-note"]')?.textContent ?? '').toContain(
+      '实际执行以目标状态校验为准',
+    )
+  })
+
+  it('快照归属全为 null 时「当前」显示未分配，而不是不渲染', async () => {
+    serve(
+      topologyRow('topology.server_assign', {
+        targetId: 2,
+        targetKind: 'zone',
+        serverSnapshot: [{ id: 26, serverId: 'game-1', zoneId: null, bcClusterId: null, lobbyClusterId: null }],
+      }),
+    )
+    renderPage(['/approvals/apr_topo_9300'])
+
+    const current = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-compare-current"]')
+      if (!(node instanceof HTMLElement)) throw new Error('对照块未渲染')
+      return node
+    })
+    expect(current.textContent).toContain('未分配')
+  })
+
+  it('非拓扑类操作不渲染对照块', async () => {
+    serve(
+      topologyRow('delivery.approve', {
+        orderId: 66,
+        targetId: 2,
+        targetKind: 'zone',
+        serverSnapshot: [{ id: 26, serverId: 'game-1', zoneId: 1 }],
+      }),
+    )
+    renderPage(['/approvals/apr_topo_9300'])
+
+    // 面板渲染出来后再确认对照块确实缺席（避免「还没渲染完」被误判为不渲染）
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="approval-detail-headline"]')).not.toBeNull()
+    })
+    expect(document.querySelector('[data-slot="approval-compare"]')).toBeNull()
+  })
+
+  it('拓扑类但无 payload 时不渲染对照块', async () => {
+    const row = topologyRow('topology.server_rezone', {})
+    const withoutPayload = { ...row, frozenPayload: undefined }
+    serve(withoutPayload)
+    renderPage(['/approvals/apr_topo_9300'])
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="approval-detail-headline"]')).not.toBeNull()
+    })
+    expect(document.querySelector('[data-slot="approval-compare"]')).toBeNull()
+  })
+})
+
+// 详情信息架构：意图卡 / 证据合并分区 / 理由独立成卡 / 机器元信息底栏
+describe('/approvals 详情信息架构', () => {
+  /** 造一条详情响应：payload / 证据行 / 失败摘要按用例需要覆盖真机形态 */
+  function detailRow(overrides: Record<string, unknown>): Record<string, unknown> {
+    return {
+      id: 9200,
+      requestId: 'apr_ia_9200',
+      operationKey: 'topology.lobby_member.move',
+      operationKind: 'topology.lobby_member.move',
+      resourceType: 'server',
+      resourceId: 'game-1',
+      riskLevel: 'high',
+      status: 'pending',
+      requestReason: '共享游戏池需要一台常驻大厅服',
+      safeSummary: 'topology.lobby_member.move server/game-1',
+      frozenPayloadSha256: 'safe-hash',
+      requesterType: 'human',
+      requesterId: 'ops-chen',
+      deciderType: null,
+      deciderId: null,
+      rejectReason: null,
+      decisionReason: null,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      createdAt: new Date(Date.now() - 600_000).toISOString(),
+      version: 1,
+      namespaceId: 1,
+      canApprove: true,
+      canReject: true,
+      canWithdraw: false,
+      frozenPayloadSummary: [],
+      currentFactsSummary: [],
+      currentDiff: [],
+      timeline: [],
+      ...overrides,
+    }
+  }
+
+  function serveDetail(row: Record<string, unknown>): void {
+    server.use(
+      http.get('*/admin/v2/approval-requests/apr_ia_9200', () => HttpResponse.json(row)),
+      http.get('*/admin/v2/approval-requests', () =>
+        HttpResponse.json({ items: [{ ...row, frozenPayload: undefined }], total: 1 }),
+      ),
+    )
+  }
+
+  it('意图卡按 payload 渲染一句话与参数表，历史无 payload 时回落摘要', async () => {
+    serveDetail(
+      detailRow({
+        frozenPayload: {
+          serverId: 'game-1',
+          targetId: 901,
+          targetKind: 'lobby_cluster',
+          // 内嵌快照自带 displayName：零额外请求优先采用
+          serverSnapshot: { id: 5, serverId: 'game-1', displayName: '主城游戏服 1' },
+          // 元信息键不进参数表
+          clientIP: '10.0.0.7',
+        },
+      }),
+    )
+    renderPage(['/approvals/apr_ia_9200'])
+
+    const intent = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-intent-card"]')
+      if (!(node instanceof HTMLElement)) throw new Error('意图卡未渲染')
+      return node
+    })
+    // 一句话意图已提为面板级标题（意图卡内不再重复同一句），主语/目标来自 payload + 名称解析
+    const headline = document.querySelector('[data-slot="approval-detail-headline"]')
+    expect(headline?.textContent ?? '').toMatch(/把服务器 .*game-1.* 迁入/)
+    expect(within(intent).queryByText(/把服务器 .*game-1.* 迁入/)).not.toBeInTheDocument()
+    // 参数表：targetKind 中文化、目标解析为大厅集群名，元信息键不出现
+    const params = intent.querySelector('[data-slot="approval-intent-params"]')
+    expect(params).not.toBeNull()
+    expect(params?.textContent ?? '').toContain('大厅集群')
+    expect(params?.textContent ?? '').not.toContain('10.0.0.7')
+    // 历史申请无 payload：不渲染参数表，一句话回落为既有摘要翻译
+    cleanup()
+    serveDetail(
+      detailRow({
+        operationKind: 'server.archive',
+        operationKey: 'server.archive',
+        resourceType: 'server',
+        resourceId: 'backend-37',
+        // 后端回落摘要（kind + 资源路径）：界面必须翻成中文而不是显示原始 kind
+        safeSummary: 'server.archive server/backend-37',
+        frozenPayload: undefined,
+      }),
+    )
+    renderPage(['/approvals/apr_ia_9200'])
+    const legacy = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-intent-card"]')
+      if (!(node instanceof HTMLElement)) throw new Error('意图卡未渲染')
+      return node
+    })
+    expect(within(legacy).queryByText('目标')).not.toBeInTheDocument()
+    expect(document.querySelector('[data-slot="approval-detail-headline"]')?.textContent ?? '').toContain('归档服务器')
+  })
+
+  it('交付变更单号渲染为交付页深链（pending_approval 下唯一能看到变更内容的通道）', async () => {
+    serveDetail(
+      detailRow({
+        operationKind: 'delivery.approve',
+        operationKey: 'delivery.approve',
+        resourceType: 'change-order',
+        resourceId: '66',
+        frozenPayload: { orderId: 66, expectedStatus: 'pending_approval', snapshotHash: 'sha256:abc' },
+      }),
+    )
+    renderPage(['/approvals/apr_ia_9200'])
+
+    const link = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-intent-change-order-link"]')
+      if (!(node instanceof HTMLElement)) throw new Error('变更单深链未渲染')
+      return node
+    })
+    expect(link).toHaveAttribute('href', '/changes?order=66')
+    expect(link.textContent).toContain('#66')
+  })
+
+  it('证据无变化时压缩为一致摘要，快照独有行单独子块', async () => {
+    serveDetail(
+      detailRow({
+        frozenPayload: { serverId: 'game-1' },
+        frozenPayloadSummary: [
+          { label: '当前服务数', value: '1' },
+          { label: '批次', value: '2' },
+        ],
+        currentFactsSummary: [{ label: '当前服务数', value: '1' }],
+        currentDiff: [],
+      }),
+    )
+    renderPage(['/approvals/apr_ia_9200'])
+
+    // 三区块合并：只留一个「目标状态」标题，不再有「申请快照 / 当前事实 / 快照 vs 当前」
+    expect(await within(detailPanel()).findByRole('heading', { name: '目标状态' })).toBeInTheDocument()
+    for (const gone of ['申请快照', '当前事实', '快照 / 当前差异']) {
+      expect(within(detailPanel()).queryByRole('heading', { name: gone })).not.toBeInTheDocument()
+    }
+    const consistent = detailPanel().querySelector('[data-slot="approval-evidence-consistent"]')
+    expect(consistent).not.toBeNull()
+    expect(consistent?.textContent ?? '').toContain('1 项一致')
+    // 快照独有的「批次」不丢，但收在独立子块里
+    expect(detailPanel().querySelector('[data-slot="approval-snapshot-only"]')).not.toBeNull()
+  })
+
+  it('证据有变化时对照前置、未变化折叠，且漂移禁用批准', async () => {
+    serveDetail(
+      detailRow({
+        // 后端 driftStatus 仍是 none（生产死字段），漂移必须由前端从 currentDiff 聚合
+        driftStatus: 'none',
+        frozenPayload: { serverId: 'game-1' },
+        frozenPayloadSummary: [
+          { label: '当前服务数', value: '1' },
+          { label: '命名空间', value: '1' },
+        ],
+        currentFactsSummary: [
+          { label: '当前服务数', value: '2' },
+          { label: '命名空间', value: '1' },
+        ],
+        currentDiff: [
+          { label: '当前服务数', snapshot: '1', current: '2', changed: true },
+          { label: '命名空间', snapshot: '1', current: '1', changed: false },
+        ],
+      }),
+    )
+    renderPage(['/approvals/apr_ia_9200'])
+
+    expect(await within(detailPanel()).findByText('当前事实已漂移，需按当前事实重新申请')).toBeInTheDocument()
+    // 漂移徽标由前端聚合
+    const driftBadge = detailPanel().querySelector('[data-slot="approval-drift-badge"]')
+    expect(driftBadge?.textContent ?? '').toContain('1 项漂移')
+    // 变化对照前置，未变化事实折叠成一行
+    expect(detailPanel().querySelector('[data-slot="approval-evidence-changed"]')).not.toBeNull()
+    const unchanged = detailPanel().querySelector('[data-slot="approval-evidence-unchanged"]')
+    expect(unchanged?.textContent ?? '').toContain('目标状态与申请时一致 · 1 项')
+    // 批准被禁用
+    expect(within(detailPanel()).getByRole('button', { name: '批准并执行' })).toBeDisabled()
+  })
+
+  it('后端只报漂移而无可对照行时给出兜底徽标，禁用批准', async () => {
+    serveDetail(
+      detailRow({
+        // 老后端可能只置 driftStatus 而不输出逐行 changed
+        driftStatus: 'detected',
+        frozenPayloadSummary: [{ label: '当前服务数', value: '1' }],
+        currentFactsSummary: [{ label: '当前服务数', value: '1' }],
+        currentDiff: [],
+      }),
+    )
+    renderPage(['/approvals/apr_ia_9200'])
+
+    const driftBadge = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-drift-badge"]')
+      if (!(node instanceof HTMLElement)) throw new Error('漂移徽标未渲染')
+      return node
+    })
+    expect(driftBadge.textContent).toContain('已漂移')
+    // 没有可对照的变化行，绝不铺一个空的对照表
+    expect(detailPanel().querySelector('[data-slot="approval-evidence-changed"]')).toBeNull()
+    expect(within(detailPanel()).getByRole('button', { name: '批准并执行' })).toBeDisabled()
+  })
+
+  it('申请理由独立成卡完整展示，机器元信息收在详情底部', async () => {
+    serveDetail(detailRow({ requestReason: '第一行理由\n第二行理由，需要完整可读不截断' }))
+    renderPage(['/approvals/apr_ia_9200'])
+
+    const reasonCard = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-reason-card"]')
+      if (!(node instanceof HTMLElement)) throw new Error('理由卡未渲染')
+      return node
+    })
+    const reasonText = within(reasonCard).getByText(/第一行理由/)
+    // 完整展示（pre-wrap）+ 不截断
+    expect(reasonText).toHaveClass('whitespace-pre-wrap')
+    expect(reasonText).not.toHaveClass('truncate')
+    expect(reasonText).not.toHaveClass('line-clamp-2')
+    // 申请人 + 申请时间在理由卡头部
+    expect(reasonCard.textContent).toContain('ops-chen')
+    // 机器元信息固定在详情底部一行
+    const meta = detailPanel().querySelector('[data-slot="approval-machine-meta"]')
+    expect(meta?.textContent ?? '').toContain('apr_ia_9200')
+    expect(meta?.textContent ?? '').toContain('v1')
+  })
+
+  it('失败申请顶部展示 failureSummary 与尝试次数', async () => {
+    serveDetail(
+      detailRow({
+        status: 'failed',
+        canApprove: false,
+        canReject: false,
+        failureSummary: '执行失败：目标服务器已被占用',
+        attempt: 3,
+      }),
+    )
+    renderPage(['/approvals/apr_ia_9200'])
+
+    const failure = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-failure-summary"]')
+      if (!(node instanceof HTMLElement)) throw new Error('失败摘要未置顶')
+      return node
+    })
+    expect(failure.textContent).toContain('执行失败：目标服务器已被占用')
+    expect(failure.textContent).toContain('第 3 次尝试')
+  })
+
+  it('流转记录默认折叠，展开后露出全部条目', async () => {
+    serveDetail(
+      detailRow({
+        status: 'rejected',
+        canApprove: false,
+        canReject: false,
+        timeline: [
+          { at: new Date(Date.now() - 600_000).toISOString(), type: 'requested', actorType: 'human', actorId: 'ops-chen', note: '提交审批' },
+          { at: new Date(Date.now() - 60_000).toISOString(), type: 'rejected', actorType: 'human', actorId: 'admin', note: '风险过高，拒绝执行' },
+        ],
+      }),
+    )
+    renderPage(['/approvals/apr_ia_9200'])
+    const user = userEvent.setup()
+
+    // 默认折叠：折叠态只露最后一条结果（结局本身就是信息），首条提交记录不外露
+    expect(await within(detailPanel()).findByText(/风险过高，拒绝执行/)).toBeInTheDocument()
+    expect(within(detailPanel()).queryByText(/提交审批/)).not.toBeInTheDocument()
+    // 展开后全部条目都在
+    const toggle = within(detailPanel()).getByRole('button', { name: '时间线' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(await within(detailPanel()).findByText(/提交审批/)).toBeInTheDocument()
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('resultRef 不是网址时不渲染链接，只给等宽文本', async () => {
+    serveDetail(detailRow({ status: 'succeeded', resultRef: 'apr-result-9200' }))
+    renderPage(['/approvals/apr_ia_9200'])
+
+    const block = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-result-ref"]')
+      if (!(node instanceof HTMLElement)) throw new Error('结果引用块未渲染')
+      return node
+    })
+    expect(within(block).queryByRole('link')).not.toBeInTheDocument()
+    expect(block.textContent).toContain('apr-result-9200')
+  })
+
+  it('失败行在列表行第二区展示红色失败原因', async () => {
+    const failedRow = detailRow({
+      requestId: 'apr_ia_failed',
+      status: 'failed',
+      canApprove: false,
+      canReject: false,
+      safeSummary: '控制面升级到 release-0.21.7',
+      failureSummary: '升级校验失败：回滚点不可用',
+    })
+    server.use(
+      http.get('*/admin/v2/approval-requests', () => HttpResponse.json({ items: [failedRow], total: 1 })),
+      http.get('*/admin/v2/approval-requests/apr_ia_failed', () => HttpResponse.json(failedRow)),
+    )
+    renderPage(['/approvals'])
+
+    const summary = await screen.findByText('控制面升级到 release-0.21.7')
+    const card = approvalCard(summary)
+    const failure = card.querySelector('[data-slot="approval-card-failure"]')
+    expect(failure?.textContent ?? '').toContain('升级校验失败：回滚点不可用')
+    expect(failure).toHaveClass('text-crit')
+  })
+
+  it('名称解析失败时回落原值，不阻塞详情渲染', async () => {
+    // 三路富化请求全部 500：详情仍要正常渲染，标签回落为原值
+    server.use(
+      http.get('*/admin/v2/namespaces', () => HttpResponse.json({ code: 'boom', message: 'boom' }, { status: 500 })),
+      http.get('*/admin/v2/zone-tree', () => HttpResponse.json({ code: 'boom', message: 'boom' }, { status: 500 })),
+      http.get('*/admin/v2/lobby-clusters', () => HttpResponse.json({ code: 'boom', message: 'boom' }, { status: 500 })),
+    )
+    serveDetail(
+      detailRow({
+        frozenPayload: { serverId: 'game-1', targetId: 901, targetKind: 'lobby_cluster' },
+        frozenPayloadSummary: [{ label: '命名空间', value: '1' }],
+        currentFactsSummary: [{ label: '命名空间', value: '1' }],
+      }),
+    )
+    renderPage(['/approvals/apr_ia_9200'])
+
+    // 详情正常出现（富化是增强不是硬依赖），命名空间回落为原始数字。
+    // 一致区默认折叠（收起态内容不挂 DOM，与折叠原语 semantic 一致），展开后才看明细。
+    expect(await within(detailPanel()).findByRole('heading', { name: '目标状态' })).toBeInTheDocument()
+    const consistent = detailPanel().querySelector('[data-slot="approval-evidence-consistent"]')
+    expect(consistent).not.toBeNull()
+    const user = userEvent.setup()
+    await user.click(within(consistent as HTMLElement).getByRole('button'))
+    expect(within(detailPanel()).getByText('命名空间')).toBeInTheDocument()
+    // 目标解析不到时回落为「大厅集群 #901」形态，仍可读
+    const intent = detailPanel().querySelector('[data-slot="approval-intent-card"]')
+    expect(intent?.textContent ?? '').toContain('大厅集群 #901')
+  })
 })
 
 // issue #148：筛选与无障碍文案必须来自 i18n，不得硬编码中文。
@@ -384,10 +1275,11 @@ describe('/approvals 文案 i18n 守护', () => {
     expect(screen.getByRole('combobox', { name: 'Risk level' })).toHaveValue('All risk levels')
     expect(screen.getByRole('combobox', { name: 'Requester type' })).toHaveValue('All requesters')
 
-    // 行内映射表（风险 / 主体 / 状态）与命名空间提示
+    // 行内映射表（风险 / 主体 / 状态）与命名空间名（meta 行经名称解析显示为命名空间显示名）
     expect((await screen.findAllByText('High risk')).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/Human ·/).length).toBeGreaterThan(0)
-    expect(screen.getAllByText('namespace 1').length).toBeGreaterThan(0)
+    // namespace 数字主键经 /admin/v2/namespaces 解析成显示名（mock 的 namespace 1 = prod）
+    expect(screen.getAllByText(/prod/).length).toBeGreaterThan(0)
 
     // 泄露的 i18n key 视为失败
     expect(screen.queryByText(/delivery\.approvals/)).not.toBeInTheDocument()
@@ -415,20 +1307,17 @@ describe('/approvals 文案 i18n 守护', () => {
     renderPage(['/approvals/apr_change_9101'])
     const user = userEvent.setup()
 
-    for (const title of [
-      'Risk and impact',
-      'Request snapshot',
-      'Current facts',
-      'Snapshot vs current',
-      'Timeline',
-    ]) {
+    // 详情区块标题：快照 / 事实 / 差异合并为单一「目标状态」分区，
+    // 申请理由独立成卡，流转记录仍在
+    for (const title of ['Risk and impact', 'Request reason', 'Target state', 'Timeline']) {
       expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument()
     }
-    // 详情主从视图的关闭按钮与面板无障碍名称
-    expect(screen.getByRole('button', { name: 'Close detail' })).toBeInTheDocument()
+    // 主从布局不再有「关闭详情」按钮（面板常驻），改为操作条右侧的快捷键提示
+    expect(screen.queryByRole('button', { name: 'Close detail' })).not.toBeInTheDocument()
+    expect((await screen.findAllByText(/Ctrl\+Enter approve and run/)).length).toBeGreaterThan(0)
 
-    // 审批动作按钮
-    await user.click(screen.getByRole('button', { name: 'Approve and run' }))
+    // 审批动作按钮（钉在模态框作用域内：卡片流行内也有同名按钮）
+    await user.click(within(detailPanel()).getByRole('button', { name: 'Approve and run' }))
     const dialog = await screen.findByRole('alertdialog')
     expect(within(dialog).getByText('Confirm approve and run')).toBeInTheDocument()
     expect(
@@ -593,6 +1482,166 @@ describe('/approvals 源码不再硬编码中文文案', () => {
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/[^\n]*/g, '')
     expect(code).not.toMatch(/[\u4e00-\u9fff]/)
+  })
+})
+
+// 视图切换：工作台（默认，右栏常驻）↔ 表格（详情抽屉）
+describe('/approvals 视图切换', () => {
+  const VIEW_KEY = 'beacon.approvals.viewMode'
+
+  /** 视图切换控件容器 */
+  function viewSwitch(): HTMLElement {
+    const node = document.querySelector('[data-slot="approval-view-switch"]')
+    if (!(node instanceof HTMLElement)) throw new Error('视图切换控件未渲染')
+    return node
+  }
+
+  /** 表格视图容器（表格模式才有） */
+  function tableView(): HTMLElement | null {
+    const node = document.querySelector('[data-slot="approval-table"]')
+    return node instanceof HTMLElement ? node : null
+  }
+
+  /** 表格里的某一行（按申请编号定位） */
+  function tableRow(requestId: string): HTMLElement {
+    const node = document.querySelector(
+      `[data-slot="approval-table"] tr[data-request-id="${CSS.escape(requestId)}"]`,
+    )
+    if (!(node instanceof HTMLElement)) throw new Error(`表格里没有 ${requestId} 这一行`)
+    return node
+  }
+
+  afterEach(async () => {
+    // setup.ts 不清 localStorage，视图偏好是模块级单例，必须逐用例复位
+    resetApprovalsViewModeForTests()
+    await i18next.changeLanguage('zh-CN')
+  })
+
+  it('默认是工作台视图：没有表格，工作台结构在', async () => {
+    renderPage()
+
+    expect(await screen.findByText('提审变更单 #5002：经济系统配置调优')).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="approval-workbench"]')).not.toBeNull()
+    expect(tableView()).toBeNull()
+    // 切换控件自身带当前模式，便于读屏与断言
+    expect(viewSwitch()).toHaveAttribute('data-mode', 'workbench')
+    expect(within(viewSwitch()).getByRole('button', { name: '工作台' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(viewSwitch()).getByRole('button', { name: '表格' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('点「表格」后出现表格、工作台结构消失，并把偏好写进 localStorage', async () => {
+    renderPage()
+    const user = userEvent.setup()
+
+    await screen.findByText('提审变更单 #5002：经济系统配置调优')
+    await user.click(within(viewSwitch()).getByRole('button', { name: '表格' }))
+
+    await waitFor(() => {
+      expect(tableView()).not.toBeNull()
+    })
+    // 两种视图互斥：工作台的双栏结构整体让位，而不是叠在一起
+    expect(document.querySelector('[data-slot="approval-workbench"]')).toBeNull()
+    expect(document.querySelector('[data-slot="approval-queue"]')).toBeNull()
+    expect(viewSwitch()).toHaveAttribute('data-mode', 'table')
+    expect(localStorage.getItem(VIEW_KEY)).toBe('table')
+
+    // 切回工作台：结构回来、偏好改写
+    await user.click(within(viewSwitch()).getByRole('button', { name: '工作台' }))
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="approval-workbench"]')).not.toBeNull()
+    })
+    expect(tableView()).toBeNull()
+    expect(localStorage.getItem(VIEW_KEY)).toBe('workbench')
+  })
+
+  it('预置 localStorage 为 table 时首屏直接是表格', async () => {
+    // 模块级快照只在 import 时读过一次 storage，故用 reset 的封装把偏好写进去再挂载页面
+    resetApprovalsViewModeForTests('table')
+    renderPage()
+
+    await waitFor(() => {
+      expect(tableView()).not.toBeNull()
+    })
+    expect(document.querySelector('[data-slot="approval-workbench"]')).toBeNull()
+    expect(viewSwitch()).toHaveAttribute('data-mode', 'table')
+    // 表格模式不自动打开抽屉：首屏不该被 560px 侧栏盖住整张表
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('非法偏好值回落到默认的工作台视图', async () => {
+    localStorage.setItem(VIEW_KEY, 'kanban')
+    // reset 不传参只清内存快照与 storage；这里改回非法值以验证读取侧的回落
+    resetApprovalsViewModeForTests()
+    localStorage.setItem(VIEW_KEY, 'kanban')
+    renderPage()
+
+    await screen.findByText('提审变更单 #5002：经济系统配置调优')
+    expect(viewSwitch()).toHaveAttribute('data-mode', 'workbench')
+    expect(document.querySelector('[data-slot="approval-workbench"]')).not.toBeNull()
+  })
+
+  it('表格模式点行打开详情抽屉并复用同一份详情内容', async () => {
+    resetApprovalsViewModeForTests('table')
+    renderPage()
+    const user = userEvent.setup()
+
+    const row = await waitFor(() => tableRow('apr_change_9101'))
+    await user.click(row)
+
+    // 抽屉内是同一个 approval-detail-panel 锚点（作用域变了、语义没变）
+    const panel = await waitFor(() => {
+      const node = document.querySelector('[data-slot="sheet-content"] [data-slot="approval-detail-panel"]')
+      if (!(node instanceof HTMLElement)) throw new Error('详情抽屉未打开')
+      return node
+    })
+    expect(await within(panel).findByText('风险与影响')).toBeInTheDocument()
+    // 被点的那一行给出选中态：抽屉里看的就是它
+    expect(tableRow('apr_change_9101')).toHaveAttribute('data-selected', 'true')
+  })
+
+  it('深链 /approvals/:id 在表格模式下直接开抽屉', async () => {
+    resetApprovalsViewModeForTests('table')
+    renderPage(['/approvals/apr_change_9101'])
+
+    const panel = await waitFor(() => {
+      const node = document.querySelector('[data-slot="sheet-content"] [data-slot="approval-detail-panel"]')
+      if (!(node instanceof HTMLElement)) throw new Error('详情抽屉未打开')
+      return node
+    })
+    expect(await within(panel).findByText('风险与影响')).toBeInTheDocument()
+  })
+
+  it('表格模式下批量选择与工作台共用同一份勾选范围', async () => {
+    resetApprovalsViewModeForTests('table')
+    renderPage()
+    const user = userEvent.setup()
+
+    // 批量条随「有可选行」出现：等数据行落地，loading 骨架阶段还没有可勾选的东西
+    await waitFor(() => {
+      expect(tableRow('apr_change_9101')).toBeInTheDocument()
+    })
+    await user.click(await screen.findByRole('checkbox', { name: '全选可批量操作的申请' }))
+    // 表格里过期行不折叠，全选范围因此包含过期分区内的可选行（9101/9106/9108/9109/9107）
+    expect(screen.getByText('已选 5 条')).toBeInTheDocument()
+  })
+
+  it('表格模式的列头、切换控件与过期提示走同一套 i18n', async () => {
+    setLocale('en')
+    await act(async () => {
+      await i18next.changeLanguage('en')
+    })
+    resetApprovalsViewModeForTests('table')
+    renderPage()
+
+    await waitFor(() => {
+      expect(tableView()).not.toBeNull()
+    })
+    const headText = document.querySelector('[data-slot="approval-table"] thead')?.textContent ?? ''
+    expect(headText).toContain('Summary')
+    expect(headText).toContain('Risk')
+    expect(headText).toContain('Actions')
+    expect(headText).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(within(viewSwitch()).getByRole('button', { name: 'Table' })).toHaveAttribute('aria-pressed', 'true')
   })
 })
 

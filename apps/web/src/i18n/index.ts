@@ -15,9 +15,11 @@ import { cluster as enCluster } from './en/cluster'
 import { dashboard as enDashboard } from './en/dashboard'
 import { delivery as enDelivery } from './en/delivery'
 import { nav as enNav } from './en/nav'
+import { notifications as enNotifications } from './en/notifications'
 import { observability as enObservability } from './en/observability'
 import { system as enSystem } from './en/system'
 import { nav } from './nav'
+import { notifications } from './notifications'
 import { observability } from './observability'
 import { system } from './system'
 import { currentLocale } from '../state/locale'
@@ -39,6 +41,7 @@ void i18next.use(initReactI18next).init({
         delivery,
         system,
         auth,
+        notifications,
       },
     },
     en: {
@@ -51,6 +54,7 @@ void i18next.use(initReactI18next).init({
         delivery: enDelivery,
         system: enSystem,
         auth: enAuth,
+        notifications: enNotifications,
       },
     },
   },

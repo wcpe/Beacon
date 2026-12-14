@@ -14,6 +14,7 @@ import { configCenterHandlers } from './domains/config-center'
 import { fileAssetsHandlers } from './domains/file-assets'
 import { deliveryHandlers } from './domains/delivery'
 import { approvalHandlers } from './domains/approval'
+import { notificationHandlers } from './domains/notification'
 import { systemHandlers } from './domains/system'
 // 演示版本常量：测试与页面断言引用它，避免版本号变更时断言漂移。
 export { DEMO_VERSION, DEMO_NEXT_VERSION } from './domains/system'
@@ -62,6 +63,7 @@ export * from './domains/config-schema'
 export * from './domains/file-assets'
 export * from './domains/delivery'
 export * from './domains/approval'
+export * from './domains/notification'
 export * from './domains/system'
 export * from './domains/observability'
 export * from './domains/env'
@@ -100,6 +102,7 @@ export const domainHandlers = {
   fileAssets: fileAssetsHandlers,
   delivery: deliveryHandlers,
   approval: approvalHandlers,
+  notification: notificationHandlers,
   system: systemHandlers,
   observability: observabilityHandlers,
   env: envHandlers,

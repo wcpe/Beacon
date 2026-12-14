@@ -5,7 +5,7 @@ import { useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, Checkbox, cn } from '@beacon/ui'
+import { Badge, Button, Checkbox, Collapsible, CollapsibleContent, CollapsibleTrigger, cn } from '@beacon/ui'
 import PageAsyncSection from '../../features/shared/page-async-section'
 import type { ConfigFileItem } from '@beacon/contracts'
 
@@ -165,44 +165,57 @@ export default function WizardStepConfig({ namespaceId, picks, onAddMany, onRemo
                       shiftKeyRef.current = event.shiftKey
                     }}
                   >
-                    <div className="grid grid-cols-[auto_minmax(0,1fr)_5rem_minmax(0,12rem)_auto] items-center gap-2 px-3 py-1.5 text-sm">
-                      <Checkbox
-                        aria-label={file.name}
-                        checked={pick !== undefined}
-                        disabled={resolving}
-                        onCheckedChange={(checked) => {
-                          handleToggle(index, checked === true)
-                        }}
-                      />
-                      <span className="min-w-0 truncate font-mono text-xs">{file.name}</span>
-                      <Badge variant="outline" className="w-fit uppercase">
-                        {file.format}
-                      </Badge>
-                      <span className="truncate text-xs text-ink-2">
-                        {resolving
-                          ? t('delivery.changes.wizard.config.resolving')
-                          : pick !== undefined
-                            ? t('delivery.changes.wizard.config.versionText', {
-                                no: pick.toVersionNo,
-                                scope: pick.scopeName,
-                              })
-                            : t('delivery.changes.wizard.config.unpickedVersion')}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className={cn('px-2 text-xs', previewing && 'bg-brand-50 text-brand')}
-                        aria-expanded={previewing}
-                        onClick={() => {
-                          setPreviewId(previewing ? null : file.id)
-                        }}
-                      >
-                        {previewing
-                          ? t('delivery.changes.wizard.config.previewClose')
-                          : t('delivery.changes.wizard.config.preview')}
-                      </Button>
-                    </div>
-                    {previewing && <PreviewPanel file={file} pick={pick} />}
+                    <Collapsible
+                      open={previewing}
+                      onOpenChange={(next) => {
+                        // 一次只开一个预览：开则设为当前行、关则清空（只清自己）
+                        if (next) {
+                          setPreviewId(file.id)
+                        } else if (previewId === file.id) {
+                          setPreviewId(null)
+                        }
+                      }}
+                      className="gap-0"
+                    >
+                      <div className="grid grid-cols-[auto_minmax(0,1fr)_5rem_minmax(0,12rem)_auto] items-center gap-2 px-3 py-1.5 text-sm">
+                        <Checkbox
+                          aria-label={file.name}
+                          checked={pick !== undefined}
+                          disabled={resolving}
+                          onCheckedChange={(checked) => {
+                            handleToggle(index, checked === true)
+                          }}
+                        />
+                        <span className="min-w-0 truncate font-mono text-xs">{file.name}</span>
+                        <Badge variant="outline" className="w-fit uppercase">
+                          {file.format}
+                        </Badge>
+                        <span className="truncate text-xs text-ink-2">
+                          {resolving
+                            ? t('delivery.changes.wizard.config.resolving')
+                            : pick !== undefined
+                              ? t('delivery.changes.wizard.config.versionText', {
+                                  no: pick.toVersionNo,
+                                  scope: pick.scopeName,
+                                })
+                              : t('delivery.changes.wizard.config.unpickedVersion')}
+                        </span>
+                        <CollapsibleTrigger asChild>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className={cn('px-2 text-xs', previewing && 'bg-brand-50 text-brand')}
+                          >
+                            {previewing
+                              ? t('delivery.changes.wizard.config.previewClose')
+                              : t('delivery.changes.wizard.config.preview')}
+                          </Button>
+                        </CollapsibleTrigger>
+                      </div>
+                      <CollapsibleContent>
+                        <PreviewPanel file={file} pick={pick} />
+                      </CollapsibleContent>
+                    </Collapsible>
                   </li>
                 )
               })}

@@ -363,6 +363,8 @@ var (
 	ErrPayloadReasonRequired = New(http.StatusBadRequest, "missing_reason", "查看 payload 必须填写原因（≤255 字）")
 	// ErrAlertEventNotFound 告警事件不存在（处理目标缺失，FR-157，见 ADR-0064）。
 	ErrAlertEventNotFound = New(http.StatusNotFound, "ALERT_EVENT_NOT_FOUND", "告警事件不存在")
+	// ErrNotificationNotFound 站内通知不存在（已读标记目标缺失）。
+	ErrNotificationNotFound = New(http.StatusNotFound, "NOTIFICATION_NOT_FOUND", "通知不存在")
 	// ErrAlertActionInvalid 告警处理动作不合法（仅允许 acknowledge / resolve，FR-157）。
 	ErrAlertActionInvalid = New(http.StatusBadRequest, "ALERT_ACTION_INVALID", "告警处理动作不合法")
 

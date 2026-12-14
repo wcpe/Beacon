@@ -15,6 +15,10 @@ import {
   Badge,
   Button,
   Checkbox,
+  Collapsible,
+  CollapsibleChevron,
+  CollapsibleContent,
+  CollapsibleTrigger,
   DataTable,
   SectionHeader,
   Select,
@@ -418,14 +422,20 @@ function ReloadOutcomeCell({ report }: { report: ChangeReloadReport | null }) {
           failed: report.failedCount,
         })
   return (
-    <details className="group">
-      <summary className="cursor-pointer list-none">
-        <Badge variant={report.failedCount === 0 ? 'ok' : 'crit'} className="gap-1.5">
-          <span className="size-1.5 rounded-full bg-current" aria-hidden />
-          {summary}
-        </Badge>
-      </summary>
-      <ul className="mt-2 space-y-1.5 border-l border-line-2 pl-3 text-xs">
+    <Collapsible className="gap-2">
+      {/* 徽标本身就是触发器：点徽标展开逐插件明细（此前用原生 details/summary，
+          箭头与会话状态的口径跟其他折叠不一致）。 */}
+      <CollapsibleTrigger asChild>
+        <button type="button" className="w-fit cursor-pointer">
+          <Badge variant={report.failedCount === 0 ? 'ok' : 'crit'} className="gap-1.5">
+            <span className="size-1.5 rounded-full bg-current" aria-hidden />
+            {summary}
+            <CollapsibleChevron className="size-3" />
+          </Badge>
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <ul className="space-y-1.5 border-l border-line-2 pl-3 text-xs">
         {report.plugins.map((plugin) => (
           <li key={plugin.listener} className="space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -464,7 +474,8 @@ function ReloadOutcomeCell({ report }: { report: ChangeReloadReport | null }) {
             </div>
           </li>
         ))}
-      </ul>
-    </details>
+        </ul>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }

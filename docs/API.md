@@ -384,7 +384,7 @@ agent 面 `/beacon/v2/agent/delivery`（命令经既有长轮询通道下发）�
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/admin/v2/approval-requests` | 申请服务端筛选 / 排序 / 分页（状态 / operation / 风险 / namespace / 主体 / 时间；`namespaceId=global` 只查无 namespace 操作，machine 只看自己的申请）；`status=pending&pageSize=1` 的 total 供导航徽标 |
-| GET | `/admin/v2/approval-requests/{requestId}` | 申请详情：脱敏快照、adapter 只读实时证据与 snapshot/current diff、决定与执行状态、`resultRef`、timeline 与领域链接；`canApprove` / `canReject` / `canWithdraw` 只由服务端按当前主体计算 |
+| GET | `/admin/v2/approval-requests/{requestId}` | 申请详情：脱敏快照、adapter 只读实时证据与 snapshot/current diff、决定与执行状态、`resultRef`、timeline 与领域链接、**集中脱敏后的冻结载荷对象 `frozenPayload`**（机器参数原样透出，敏感键替换为 sha256 前 12 位摘要标记，超长/超深/超 2KB 按形状清洗；列表接口不输出该字段）；`canApprove` / `canReject` / `canWithdraw` 只由服务端按当前主体计算 |
 | POST | `/admin/v2/approval-requests` | 提交申请：body `{operationKey,parameters,reason}` + `Idempotency-Key`；仅已登记 adapter 可规范化并冻结，未知 operation fail-closed，成功 `202` + Location |
 | POST | `/admin/v2/approval-requests/{requestId}/approve` | human 批准并自动执行（`{reason?}`；CAS pending→executing 返回 `202`），领域动作由持久 worker 携执行许可完成，页面不再调领域 execute/start |
 | POST | `/admin/v2/approval-requests/{requestId}/reject` | human 拒绝（`reason` 必填；pending→rejected） |

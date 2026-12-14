@@ -1,7 +1,7 @@
 // 统一审批中心 API：列表、详情、批准并执行、拒绝、撤回。
 // 页面只调用统一审批端点，批准后由服务端持久 worker 自动执行领域副作用。
 
-import type { ApprovalListResponse, ApprovalRequest, ApprovalQueue, ApprovalStatus, DemoApprovalRequestInput } from '@beacon/contracts'
+import type { ApprovalBatchRejectResponse, ApprovalListResponse, ApprovalRequest, ApprovalQueue, ApprovalStatus, DemoApprovalRequestInput } from '@beacon/contracts'
 
 import { buildQuery, fetchAllPagedItems, request } from './http'
 
@@ -89,6 +89,21 @@ export function rejectApproval(requestId: string, reason: string): Promise<Appro
     return Promise.reject(new Error('拒绝审批必须填写原因'))
   }
   return request('POST', `/admin/v2/approval-requests/${encodeURIComponent(requestId)}/reject`, {
+    reason: normalizedReason,
+  })
+}
+
+/**
+ * 批量拒绝：整批共用一条原因，服务端逐条继续式执行并回传结果矩阵；
+ * 不做批量批准——逐条快照审查是审批义务，批量批准违背审批模型。
+ */
+export function batchRejectApprovals(requestIds: string[], reason: string): Promise<ApprovalBatchRejectResponse> {
+  const normalizedReason = reason.trim()
+  if (normalizedReason === '') {
+    return Promise.reject(new Error('拒绝审批必须填写原因'))
+  }
+  return request('POST', '/admin/v2/approval-requests/batch-reject', {
+    requestIds,
     reason: normalizedReason,
   })
 }

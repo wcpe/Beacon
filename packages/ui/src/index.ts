@@ -57,6 +57,13 @@ export {
   CardTitle,
 } from './components/ui/card'
 export { Checkbox } from './components/ui/checkbox'
+export {
+  Collapsible,
+  CollapsibleChevron,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  SectionLabel,
+} from './components/ui/collapsible'
 export { Combobox, type ComboboxOption, type ComboboxProps } from './components/ui/combobox'
 export {
   Dialog,
@@ -115,6 +122,7 @@ export {
   SheetTrigger,
 } from './components/ui/sheet'
 export { Skeleton } from './components/ui/skeleton'
+export { Switch } from './components/ui/switch'
 export { Toaster } from './components/ui/sonner'
 export { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table'
 export { Tabs, TabsContent, TabsList, TabsTrigger, tabsListVariants } from './components/ui/tabs'

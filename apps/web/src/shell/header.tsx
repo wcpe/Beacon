@@ -10,6 +10,7 @@ import { Menu, Search, X } from 'lucide-react'
 import { Button } from '@beacon/ui'
 
 import { isDemoMode } from '../demo-mode'
+import { useBrowserNotifications } from '../features/notifications/use-browser-notifications'
 import { useShellStore } from '../store'
 import CommandPalette from './command-palette'
 import EnvFilter from './env-filter'
@@ -69,6 +70,9 @@ export default function Header() {
   const toggleMobileNav = useShellStore((state) => state.toggleMobileNav)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
+
+  // 浏览器推送引擎（PR-D）：shell 层挂载一次；API 不可用的环境内部静默跳过
+  useBrowserNotifications()
 
   // 全局 Ctrl/Cmd+K 唤起命令面板（FR-193）
   useEffect(() => {

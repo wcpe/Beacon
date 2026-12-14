@@ -141,6 +141,9 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 		// agent 运行配置下发（FR-277）：Web 下发层真源，两级作用域（namespace 默认 + server 覆盖）。
 		// 低频小表、控制面事实，不分日表、不进归档——agent 断连时用本地缓存，不依赖历史行。
 		&model.AgentSetting{},
+		// 站内通知（通知中心）：操作员单收件箱真源，插入同事务修剪保留最近 2000 条、不进归档。
+		// 与 alert_event 正交不混表：告警记系统健康事实，本表记工作流状态变化。
+		&model.Notification{},
 	); err != nil {
 		return nil, fmt.Errorf("自动迁移表结构失败: %w", err)
 	}

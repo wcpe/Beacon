@@ -43,7 +43,7 @@ type ApprovalRequest struct {
 	EvidenceSnapshot    string     `gorm:"column:evidence_snapshot;type:text"`
 	Payload             string     `gorm:"column:payload;type:text;not null"`
 	FrozenPayloadSHA256 string     `gorm:"column:frozen_payload_sha256;size:64"`
-	Status              string     `gorm:"column:status;size:16;not null;index:idx_approval_status"`
+	Status              string     `gorm:"column:status;size:16;not null;index:idx_approval_status;index:idx_approval_status_expires,priority:1"`
 	Attempt             int        `gorm:"column:attempt;not null;default:0"`
 	LeaseOwner          string     `gorm:"column:lease_owner;size:128;index:idx_approval_lease"`
 	LeaseUntil          *time.Time `gorm:"column:lease_until;index:idx_approval_lease"`
@@ -58,7 +58,7 @@ type ApprovalRequest struct {
 	RejectReason        string     `gorm:"column:reject_reason;size:512"`
 	DecisionReason      string     `gorm:"column:decision_reason;size:512"`
 	FailureReason       string     `gorm:"column:failure_reason;size:512"`
-	ExpiresAt           *time.Time `gorm:"column:expires_at;index"`
+	ExpiresAt           *time.Time `gorm:"column:expires_at;index;index:idx_approval_status_expires,priority:2"`
 	ApprovedAt          *time.Time `gorm:"column:approved_at"`
 	DecidedAt           *time.Time `gorm:"column:decided_at"`
 	ExecutedAt          *time.Time `gorm:"column:executed_at"`

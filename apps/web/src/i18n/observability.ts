@@ -368,6 +368,8 @@ export const observability = {
       'approval.request': '发起审批申请',
       'approval.approve': '审批申请通过',
       'approval.reject': '审批申请驳回',
+      'approval.expire': '审批申请过期',
+      'notification.read-all': '全部通知标为已读',
       // 身份状态机
       'identity.registered': '身份注册',
       'identity.approved': '确认接入身份',

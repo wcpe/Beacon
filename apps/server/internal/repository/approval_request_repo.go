@@ -122,6 +122,11 @@ func applyApprovalFilter(q *gorm.DB, filter ApprovalRequestListFilter) *gorm.DB 
 	if filter.Status != "" {
 		q = q.Where("status = ?", filter.Status)
 	}
+	if filter.Status == model.ApprovalStatusPending {
+		// 时间已到期的行虽尚未被过期清理器迁移，也不再混入 pending 视图：
+		// 清理器落地前的兜底窗口内，前端列表 / 角标计数 / MCP own.list 的口径保持一致。
+		q = q.Where("expires_at IS NULL OR expires_at > ?", time.Now().UTC())
+	}
 	if filter.OperationKey != "" {
 		q = q.Where("operation_key = ?", filter.OperationKey)
 	}

@@ -18,6 +18,7 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import { isDemoMode } from '../demo-mode'
 import LicensePage from '../pages/license'
+import NotificationsPage from '../pages/notifications'
 import ApprovalsPage from '../pages/approvals'
 import { ALL_PAGES } from '../routes'
 import { useShellStore } from '../store'
@@ -223,6 +224,8 @@ export default function AppShell() {
                 <Route element={<Navigate replace to="/dashboard" />} path="/" />
                 {/* FR-190：开源许可页仅底栏入口，不进主导航 ALL_PAGES */}
                 <Route element={<LicensePage />} path="/license" />
+                {/* 通知中心全量页：铃铛是唯一入口，不进侧栏导航（PR-C） */}
+                <Route element={<NotificationsPage />} path="/notifications" />
                 {routes.map((page) => (
                   <Route element={<page.Component />} key={page.path} path={page.path} />
                 ))}

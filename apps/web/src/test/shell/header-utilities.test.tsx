@@ -32,6 +32,19 @@ const server = setupServer(
   http.get('/admin/v1/alert-events', () => HttpResponse.json({ items: [], total: 0 })),
   http.get('/admin/v2/change-orders', () => HttpResponse.json({ items: [], total: 0 })),
   http.get('/admin/v2/envs', () => HttpResponse.json({ items: [], total: 0 })),
+  // 通知中心（PR-C）：铃铛未读计数常驻轮询 + SSE 订阅，本文件只验证页眉工具存在性，
+  // 计数恒 0、SSE 立即空帧关流（前端按契约回退轮询，不影响用例断言）
+  http.get('/admin/v2/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+  http.get('/admin/v2/notifications/events', () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close()
+      },
+    })
+    return new HttpResponse(stream, {
+      headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+    })
+  }),
 )
 
 beforeAll(() => {
