@@ -7,10 +7,18 @@ import { useMemo, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import { ArrowUpRight, Bell, CheckCheck, ChevronDown, Inbox } from 'lucide-react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { ArrowUpRight, Bell, CheckCheck, Inbox } from 'lucide-react'
 
-import { Badge, Button, PageHeader, TableSkeleton } from '@beacon/ui'
+import {
+  Badge,
+  Button,
+  Collapsible,
+  CollapsibleChevron,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  PageHeader,
+  TableSkeleton,
+} from '@beacon/ui'
 import type { NotificationItem, NotificationReadFilter, NotificationType } from '@beacon/contracts'
 
 import { fetchNotifications, markAllNotificationsRead, markNotificationRead } from '../api/notifications'
@@ -29,7 +37,6 @@ import {
   notificationTitle,
 } from '../features/notifications/present'
 import { notifyError, notifySuccess } from '../lib/notify'
-import { heightExpandVariants, heightExpandVariantsReduced, reducedFade, springSnappy } from '../features/shared/motion-presets'
 
 const PAGE_SIZE = 15
 
@@ -46,7 +53,6 @@ export default function NotificationsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const reduceMotion = useReducedMotion()
 
   const [status, setStatus] = useState<NotificationReadFilter>('all')
   const [type, setType] = useState<NotificationType | 'all'>('all')
@@ -212,20 +218,25 @@ export default function NotificationsPage() {
                 const jumpTarget = notificationDeepLink(item)
                 const detailId = `notification-detail-${String(item.id)}`
                 return (
-                  <div key={item.id} className={unread ? 'bg-brand-50/40' : ''}>
+                  <Collapsible
+                    key={item.id}
+                    open={expanded}
+                    onOpenChange={(next) => {
+                      // 开合的唯一入口是 toggleNotification（含未读→已读副作用）
+                      if (next !== expanded) toggleNotification(item)
+                    }}
+                    className={`gap-0 ${unread ? 'bg-brand-50/40' : ''}`}
+                  >
                     <div className="flex items-start">
-                      {/* 行头按钮：点击就地展开/收起（HTML 不允许按钮嵌套，故跳转图标按钮是它的兄弟节点） */}
-                      <button
-                        type="button"
-                        className="flex w-full min-w-0 cursor-pointer items-start gap-3 px-2 py-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
-                        data-slot="notification-page-row"
-                        data-unread={unread ? 'true' : 'false'}
-                        aria-expanded={expanded}
-                        aria-controls={detailId}
-                        onClick={() => {
-                          toggleNotification(item)
-                        }}
-                      >
+                      {/* 行头按钮：点击就地展开/收起（HTML 不允许按钮嵌套，故跳转图标按钮是它的兄弟节点）。
+                          asChild 让 radix 接管 aria-expanded / data-state，结构与 data-slot 仍归本页。 */}
+                      <CollapsibleTrigger asChild>
+                        <button
+                          type="button"
+                          className="flex w-full min-w-0 cursor-pointer items-start gap-3 px-2 py-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+                          data-slot="notification-page-row"
+                          data-unread={unread ? 'true' : 'false'}
+                        >
                         <Icon
                           className={`mt-0.5 size-4 shrink-0 ${notificationLevelIconClass(item.level)}`}
                           aria-hidden
@@ -259,11 +270,9 @@ export default function NotificationsPage() {
                             {item.refId !== null ? <span className="font-mono">{item.refId}</span> : null}
                           </span>
                         </span>
-                        <ChevronDown
-                          className={`mt-1 size-3.5 shrink-0 text-ink-4 transition-transform duration-200 ${expanded ? 'rotate-0' : '-rotate-90'}`}
-                          aria-hidden
-                        />
+                        <CollapsibleChevron className="mt-1 size-3.5" />
                       </button>
+                      </CollapsibleTrigger>
                       {/* 行尾直达跳转图标按钮：一键深链不经过展开；stopPropagation 保证不触发行头展开/已读 */}
                       {jumpTarget !== null ? (
                         <button
@@ -281,26 +290,14 @@ export default function NotificationsPage() {
                         </button>
                       ) : null}
                     </div>
-                    {/* 行内展开详情：弹簧高度动画（apple-design 父子从属动效）——
-                        展开时高度 0→auto + 渐显，收起反向；AnimatePresence 托管 exit。
-                        initial={false} 在 presence 上：首屏已是展开态（会话内恢复）不播入场。
-                        reduced-motion 退化为短淡入，无高度动画。 */}
-                    <AnimatePresence initial={false}>
-                      {expanded ? (
-                        <motion.div
-                          variants={reduceMotion ? heightExpandVariantsReduced : heightExpandVariants}
-                          initial="initial"
-                          animate="animate"
-                          exit="exit"
-                          transition={reduceMotion ? reducedFade : springSnappy}
-                        >
-                          <div id={detailId}>
-                            <NotificationDetailPanel item={item} onJump={jumpToRef} />
-                          </div>
-                        </motion.div>
-                      ) : null}
-                    </AnimatePresence>
-                  </div>
+                    {/* 行内展开详情：高度过渡由折叠原语统一提供
+                        （tw-animate-css animate-collapsible-down/up，reduced-motion 关闭高度动画）。 */}
+                    <CollapsibleContent>
+                      <div id={detailId}>
+                        <NotificationDetailPanel item={item} onJump={jumpToRef} />
+                      </div>
+                    </CollapsibleContent>
+                  </Collapsible>
                 )
               })}
             </div>

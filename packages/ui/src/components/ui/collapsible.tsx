@@ -37,11 +37,21 @@ interface CollapsibleTriggerProps extends Omit<React.ComponentProps<typeof Colla
   /** 是否仅占内容宽度（默认顺排，可传 w-full 让整行可点） */
   block?: boolean
   /**
-   * 把标题文字包进 `<h3>`：需要读屏用 heading 导航定位该区段时传（如时间线）。
+   * 把标题文字包进 heading 语义：需要读屏用 heading 导航定位该区段时传（如时间线）。
    * 标题元素在按钮内部（与 radix Accordion 的 Header + Trigger 同构），
    * 这样「标题」与「可点开合」两个语义同时成立。
    */
   heading?: boolean
+  /**
+   * 把开合语义套到调用方自己的元素上（radix 的 asChild / Slot 机制）。
+   *
+   * 适用场景：触发器不是「箭头 + 文字」的简单行，而是带图标、徽标、摘要多行的
+   * 复杂结构（通知列表的整行），或需要与兄弟按钮并列排布的行。
+   * asChild 为 true 时不渲染内置箭头与标题包装——箭头与布局由调用方自己给，
+   * 但 `aria-expanded` / `aria-controls` / `data-state` / 点击切换仍由 radix 接管，
+   * 调用方不必再手写这些（这正是迁移的收益）。
+   */
+  asChild?: boolean
 }
 
 /**
@@ -57,9 +67,19 @@ function CollapsibleTrigger({
   level = 'section',
   block = false,
   heading = false,
+  asChild = false,
   className,
   ...props
 }: CollapsibleTriggerProps) {
+  // asChild：把开合语义挂到调用方自己的元素上，不渲染内置箭头与标题包装。
+  // children 必须原样透传——它是那个「调用方的元素」，漏传会渲染成空按钮。
+  if (asChild) {
+    return (
+      <CollapsiblePrimitive.Trigger asChild data-slot="collapsible-trigger" {...props}>
+        {children}
+      </CollapsiblePrimitive.Trigger>
+    )
+  }
   return (
     <CollapsiblePrimitive.Trigger
       data-slot="collapsible-trigger"
@@ -74,19 +94,33 @@ function CollapsibleTrigger({
       )}
       {...props}
     >
-      <ChevronDown
-        // 箭头随开合旋转：收起 -90° / 展开 0°。用 data-[state] 驱动，不依赖 JS 取值，
-        // 由 radix 在触发器与内容上同步的 data-state 统一驱动（reduced-motion 下仍旋一下，
-        // 属于「状态切换的因果感」，位移/缩放类才需要降级）。
-        className="size-3.5 shrink-0 text-ink-4 transition-transform duration-200 ease-out -rotate-90 group-data-[state=open]/trigger:rotate-0"
-        aria-hidden
-      />
+      <CollapsibleChevron />
       <span className="min-w-0" {...(heading ? { role: 'heading', 'aria-level': 3 } : {})}>
         {children}
       </span>
       {count !== undefined ? <span className="tnum shrink-0 font-normal normal-case tracking-normal text-ink-4">{count}</span> : null}
       {hint !== undefined ? <span className="shrink-0 font-normal normal-case tracking-normal text-ink-4">{hint}</span> : null}
     </CollapsiblePrimitive.Trigger>
+  )
+}
+
+/**
+ * 折叠箭头：随祖先 `data-slot="collapsible-trigger"` 的 `data-state` 旋转（收起 -90° / 展开 0°）。
+ *
+ * 内置在 `CollapsibleTrigger` 里；只有当调用方用 `asChild` 自绘触发器、又要用同一枚箭头时
+ * 才需要单独引用它——否则各页面又会各自写一版旋转 class 与时长，口径重新分叉。
+ */
+function CollapsibleChevron({ className, ...props }: React.ComponentProps<typeof ChevronDown>) {
+  return (
+    <ChevronDown
+      aria-hidden
+      className={cn(
+        'size-3.5 shrink-0 text-ink-4 transition-transform duration-200 ease-out -rotate-90',
+        'group-data-[state=open]/trigger:rotate-0',
+        className,
+      )}
+      {...props}
+    />
   )
 }
 
@@ -128,4 +162,4 @@ function SectionLabel({ className, children, ...props }: React.ComponentProps<'h
   )
 }
 
-export { Collapsible, CollapsibleTrigger, CollapsibleContent, SectionLabel }
+export { Collapsible, CollapsibleTrigger, CollapsibleContent, CollapsibleChevron, SectionLabel }

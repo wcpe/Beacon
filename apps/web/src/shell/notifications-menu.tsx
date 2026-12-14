@@ -7,12 +7,15 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowUpRight, Bell, Check, CheckCheck, ChevronDown, CircleAlert, Info, TriangleAlert } from 'lucide-react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { ArrowUpRight, Bell, Check, CheckCheck, CircleAlert, Info, TriangleAlert } from 'lucide-react'
 
 import {
   Badge,
   Button,
+  Collapsible,
+  CollapsibleChevron,
+  CollapsibleContent,
+  CollapsibleTrigger,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -39,7 +42,6 @@ import {
 import { PushMenuRow } from '../features/notifications/push-settings'
 import { useUnreadNotificationCount } from '../features/notifications/use-unread-count'
 import { notifyError, notifySuccess } from '../lib/notify'
-import { heightExpandVariants, heightExpandVariantsReduced, reducedFade, springSnappy } from '../features/shared/motion-presets'
 import { useGlobalOpsMetrics } from './use-global-ops-metrics'
 
 const PREVIEW_LIMIT = 5
@@ -72,7 +74,6 @@ export default function NotificationsMenu() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const reduceMotion = useReducedMotion()
   const { metrics } = useGlobalOpsMetrics()
   const openAlertCount = metrics.openAlerts
   const { count: unreadNotificationCount } = useUnreadNotificationCount()
@@ -265,20 +266,27 @@ export default function NotificationsMenu() {
                   const jumpTarget = notificationDeepLink(item)
                   const detailId = `notification-menu-detail-${String(item.id)}`
                   return (
-                    <div key={item.id} className="border-b border-border/60 last:border-b-0">
+                    <Collapsible
+                      key={item.id}
+                      open={expanded}
+                      onOpenChange={(next) => {
+                        // 开合的唯一入口是 toggleNotification（含未读→已读的副作用）：
+                        // 收到 radix 的 toggle 即回调它一次，状态由 expandedIds 同步回 open
+                        if (next !== expanded) toggleNotification(item)
+                      }}
+                      className="gap-0 border-b border-border/60 last:border-b-0"
+                    >
                       <div className="flex items-start">
-                        {/* 行头按钮：点击就地展开/收起（HTML 不允许按钮嵌套，跳转图标按钮是它的兄弟节点） */}
-                        <button
-                          type="button"
-                          className="flex w-full min-w-0 cursor-pointer items-start gap-2 px-3 py-2 text-left hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
-                          data-slot="notification-row"
-                          data-unread={unread ? 'true' : 'false'}
-                          aria-expanded={expanded}
-                          aria-controls={detailId}
-                          onClick={() => {
-                            toggleNotification(item)
-                          }}
-                        >
+                        {/* 行头按钮：点击就地展开/收起（HTML 不允许按钮嵌套，跳转图标按钮是它的兄弟节点）。
+                            asChild 让 radix 接管 aria-expanded / aria-controls / data-state，
+                            按钮结构与 data-slot 仍归本页（测试与样式按它定位）。 */}
+                        <CollapsibleTrigger asChild>
+                          <button
+                            type="button"
+                            className="flex w-full min-w-0 cursor-pointer items-start gap-2 px-3 py-2 text-left hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
+                            data-slot="notification-row"
+                            data-unread={unread ? 'true' : 'false'}
+                          >
                           <Icon
                             className={`mt-0.5 size-3.5 shrink-0 ${notificationLevelIconClass(item.level)}`}
                             aria-hidden
@@ -308,11 +316,9 @@ export default function NotificationsMenu() {
                               {formatNotificationTimeAgo(t, item.createdAt)}
                             </span>
                           </span>
-                          <ChevronDown
-                            className={`mt-1 size-3 shrink-0 text-ink-4 transition-transform duration-200 ${expanded ? 'rotate-0' : '-rotate-90'}`}
-                            aria-hidden
-                          />
-                        </button>
+                          <CollapsibleChevron className="mt-1 size-3" />
+                          </button>
+                        </CollapsibleTrigger>
                         {/* 行尾直达跳转图标按钮：一键深链（关菜单并跳转）不经过展开；stopPropagation 不触发展开/已读 */}
                         {jumpTarget !== null ? (
                           <button
@@ -330,24 +336,14 @@ export default function NotificationsMenu() {
                           </button>
                         ) : null}
                       </div>
-                      {/* 行内展开详情（紧凑变体）：与全量页同款弹簧高度动画，
-                          AnimatePresence 托管 exit；reduced-motion 短淡入无高度动画。 */}
-                      <AnimatePresence initial={false}>
-                        {expanded ? (
-                          <motion.div
-                            variants={reduceMotion ? heightExpandVariantsReduced : heightExpandVariants}
-                            initial="initial"
-                            animate="animate"
-                            exit="exit"
-                            transition={reduceMotion ? reducedFade : springSnappy}
-                          >
-                            <div id={detailId}>
-                              <NotificationDetailPanel item={item} compact onJump={jumpToRef} />
-                            </div>
-                          </motion.div>
-                        ) : null}
-                      </AnimatePresence>
-                    </div>
+                      {/* 行内展开详情（紧凑变体）：高度过渡由折叠原语统一提供
+                          （tw-animate-css animate-collapsible-down/up，reduced-motion 关闭）。 */}
+                      <CollapsibleContent>
+                        <div id={detailId}>
+                          <NotificationDetailPanel item={item} compact onJump={jumpToRef} />
+                        </div>
+                      </CollapsibleContent>
+                    </Collapsible>
                   )
                 })}
               </div>
