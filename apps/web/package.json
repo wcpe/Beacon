@@ -17,7 +17,7 @@
     "@beacon/ui": "workspace:*",
     "@tanstack/react-query": "5.105.0",
     "i18next": "^26.5.2",
-    "lucide-react": "^1.20.0",
+    "lucide-react": "^1.88.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-i18next": "^17.0.15",
