@@ -10,6 +10,7 @@ import type { ApprovalDiffLine, ApprovalRequest, ApprovalSnapshotLine } from '@b
 import { Badge, Collapsible, CollapsibleContent, CollapsibleTrigger, SectionLabel } from '@beacon/ui'
 
 import { bucketEvidence, readableLabel, readableValue } from './evidence'
+import { APPROVAL_DIFF_GRID, APPROVAL_LABEL_GRID } from './layout'
 import type { ApprovalNameResolver } from './name-resolution'
 
 interface EvidencePanelProps {
@@ -32,7 +33,7 @@ function LineRow({
 }) {
   const { t } = useTranslation()
   return (
-    <div className="grid grid-cols-[7rem_1fr] gap-2">
+    <div className={APPROVAL_LABEL_GRID}>
       <dt className="text-ink-3">{readableLabel(label, resolver)}</dt>
       <dd className="break-all text-ink-1">{readableValue(t, label, value, resolver)}</dd>
     </div>
@@ -45,7 +46,7 @@ function DiffRow({ line, resolver }: { line: ApprovalDiffLine; resolver: Approva
   return (
     <div
       className={[
-        'grid grid-cols-[7rem_1fr_1fr] gap-2 rounded-md px-2 py-1',
+        [APPROVAL_DIFF_GRID, 'rounded-md px-2 py-1'].join(' '),
         line.changed ? 'bg-destructive/10 text-destructive' : 'bg-muted/50',
       ].join(' ')}
     >
@@ -92,7 +93,7 @@ export default function EvidencePanel({ detail, resolver, driftCount, drifted }:
   const hasChangedRows = buckets.changed.length > 0
 
   return (
-    <section className="grid gap-2 border-b border-border pb-3">
+    <section className="grid gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <SectionLabel>{t('delivery.approvals.detail.sections.targetState')}</SectionLabel>
         {/* 漂移警示：前端从 currentDiff 聚合，不依赖后端死字段 driftStatus */}
@@ -113,7 +114,7 @@ export default function EvidencePanel({ detail, resolver, driftCount, drifted }:
         <>
           {/* 有变化：变化对照前置且是唯一的对照形态 */}
           <div data-slot="approval-evidence-changed" className="grid gap-1">
-            <div className="grid grid-cols-[7rem_1fr_1fr] gap-2 px-2 text-[11px] text-ink-4">
+            <div className={[APPROVAL_DIFF_GRID, 'px-2 text-[11px] text-ink-4'].join(' ')}>
               <span>{t('delivery.approvals.evidence.columns.item')}</span>
               <span>{t('delivery.approvals.evidence.columns.atRequest')}</span>
               <span>{t('delivery.approvals.evidence.columns.now')}</span>
@@ -133,13 +134,13 @@ export default function EvidencePanel({ detail, resolver, driftCount, drifted }:
                     {diffLines.length > 0
                       ? buckets.unchanged.map((line) => (
                           // 未变化行与申请时相同，不再重复快照列，只给 label + 当前值
-                          <div className="grid grid-cols-[7rem_1fr] gap-2 rounded-md bg-muted/50 px-2 py-1" key={line.label}>
+                          <div className={[APPROVAL_LABEL_GRID, 'rounded-md bg-muted/50 px-2 py-1'].join(' ')} key={line.label}>
                             <span>{readableLabel(line.label, resolver)}</span>
                             <span className="break-all">{readableValue(t, line.label, line.current, resolver)}</span>
                           </div>
                         ))
                       : factLines.map((line) => (
-                          <div className="grid grid-cols-[7rem_1fr] gap-2 rounded-md bg-muted/50 px-2 py-1" key={line.label}>
+                          <div className={[APPROVAL_LABEL_GRID, 'rounded-md bg-muted/50 px-2 py-1'].join(' ')} key={line.label}>
                             <span>{readableLabel(line.label, resolver)}</span>
                             <span className="break-all">{readableValue(t, line.label, line.value, resolver)}</span>
                           </div>

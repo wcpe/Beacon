@@ -16,12 +16,14 @@ import {
   Badge,
   Button,
   Collapsible,
+  CollapsibleContent,
   CollapsibleTrigger,
   SectionLabel,
 } from '@beacon/ui'
 
 import EvidencePanel from './evidence-panel'
 import IntentCard, { buildIntentModel, describeTarget, type IntentModel } from './intent-card'
+import ReferenceText from './reference-text'
 import { useApprovalNames, type ApprovalNameResolver } from './name-resolution'
 import { aggregatedDriftCount } from './evidence'
 import {
@@ -186,7 +188,7 @@ function AttributionCompare({ detail, resolver }: CompareBlockProps) {
 
 function DetailSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="grid gap-2 border-b border-border pb-3">
+    <section className="grid gap-2">
       <SectionLabel>{title}</SectionLabel>
       {children}
     </section>
@@ -246,7 +248,10 @@ function ResultRefBlock({ resultRef }: { resultRef: string }) {
   )
 }
 
-/** 机器元信息：编号 / 载荷哈希 / 版本 / 过期时间，一行等宽小字，可整行复制。 */
+/**
+ * 机器元信息：申请编号常驻可复制；载荷哈希 / 版本 / 过期时间收进折叠区。
+ * 这些是追溯信息，不是每次审批都要看的决策依据，默认不占视觉。
+ */
 function MachineMeta({ detail }: { detail: ApprovalRequest }) {
   const { t } = useTranslation()
   const parts = [
@@ -257,10 +262,21 @@ function MachineMeta({ detail }: { detail: ApprovalRequest }) {
   ].filter((part): part is string => part !== null && part !== '')
   const joined = parts.join(' · ')
   return (
-    <div data-slot="approval-machine-meta" className="flex flex-wrap items-center gap-2 text-[10px] text-ink-4">
-      <span className="break-all font-mono">{joined}</span>
-      <CopyButton value={joined} />
-    </div>
+    <Collapsible data-slot="approval-machine-meta" className="gap-1">
+      <div className="flex flex-wrap items-center gap-2 text-[10px] text-ink-4">
+        <code className="break-all font-mono">{detail.requestId}</code>
+        <CopyButton value={detail.requestId} />
+        <CollapsibleTrigger level="plain" className="ml-auto">
+          {t('delivery.approvals.detail.machineInfo')}
+        </CollapsibleTrigger>
+      </div>
+      <CollapsibleContent>
+        <div className="flex flex-wrap items-center gap-2 text-[10px] text-ink-4">
+          <span className="break-all font-mono">{joined}</span>
+          <CopyButton value={joined} />
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -318,11 +334,11 @@ export default function ApprovalDetail({ detail, onAction, actionPending, canApp
   return (
     <>
       <div data-slot="approval-detail-scroll" className="min-h-0 flex-1 overflow-y-auto">
-        <div className="grid gap-4 px-3 py-3 sm:px-4">
+        <div className="grid gap-5 px-3 py-3 sm:px-4">
           {/* 面板级标题：一句话意图（无 payload 时回落既有摘要）+ 状态/风险徽标同行。
               这里不再重复「审批详情」这种无信息量的标题——面板里只有一条申请。 */}
           <div className="grid gap-1.5">
-            <h2 data-slot="approval-detail-headline" className="text-base font-semibold leading-6 text-ink-1 sm:text-lg">
+            <h2 data-slot="approval-detail-headline" className="text-base font-semibold leading-6 text-ink-1">
               {intentModel.sentence}
             </h2>
             <div className="flex flex-wrap items-center gap-2">
@@ -353,7 +369,11 @@ export default function ApprovalDetail({ detail, onAction, actionPending, canApp
             >
               <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
               <span>
-                {failureSummary ?? t('delivery.approvals.detail.failedNoReason')}
+                <ReferenceText
+                  text={failureSummary ?? t('delivery.approvals.detail.failedNoReason')}
+                  resolver={resolver}
+                  currentRequestId={detail.requestId}
+                />
                 {detail.attempt !== undefined ? (
                   <span className="ml-1 text-xs">
                     {t('delivery.approvals.detail.attemptCount', { count: detail.attempt })}
@@ -368,7 +388,7 @@ export default function ApprovalDetail({ detail, onAction, actionPending, canApp
               一句话已经提到面板标题，卡内不再重复。 */}
           <IntentCard row={detail} resolver={resolver} fallbackSentence={summary} model={intentModel} hideSentence />
           {/* 申请理由独立成卡：它是最长最有信息量的自由文本，不截断、不与机器元信息抢位置 */}
-          <section data-slot="approval-reason-card" className="grid gap-1 border-b border-border pb-3">
+          <section data-slot="approval-reason-card" className="grid gap-1.5">
             <div className="flex flex-wrap items-baseline gap-2">
               <SectionLabel>{t('delivery.approvals.detail.sections.reason')}</SectionLabel>
               <span className="text-[11px] text-ink-4">
@@ -385,23 +405,32 @@ export default function ApprovalDetail({ detail, onAction, actionPending, canApp
                 detail.requestReason ? 'text-ink-1' : 'text-ink-4 italic',
               ].join(' ')}
             >
-              {detail.requestReason || t('delivery.approvals.list.reasonEmpty')}
+              {detail.requestReason ? (
+                <ReferenceText text={detail.requestReason} resolver={resolver} currentRequestId={detail.requestId} />
+              ) : (
+                t('delivery.approvals.list.reasonEmpty')
+              )}
             </p>
           </section>
+          {/* 分组分隔：决策（意图 / 理由）与证据、追溯之间各一道，其余区块只靠间距分层 */}
+          <div aria-hidden className="border-t border-border" />
           {riskLines.length > 0 ? (
             <DetailSection title={t('delivery.approvals.detail.sections.riskImpact')}>
               {riskLines.map((line) => (
-                <p className="text-sm text-ink-2" key={line}>{line}</p>
+                <p className="text-sm text-ink-2" key={line}>
+                  <ReferenceText text={line} resolver={resolver} currentRequestId={detail.requestId} />
+                </p>
               ))}
             </DetailSection>
           ) : null}
           {/* 目标状态：快照 / 事实 / 对照合并为单一分区（内部按有无变化分两种形态） */}
           <EvidencePanel detail={detail} resolver={resolver} driftCount={driftCount} drifted={drifted} />
+          <div aria-hidden className="border-t border-border" />
           {/* 流转记录：默认折叠。终态申请折叠时仍露最后一条结果（那一条就是结局），
               pending 申请折叠时只留标题——审批人是来看「现在要批什么」，流转是补充追溯。
               失败申请已在顶部展示 failureSummary，折叠不会丢关键信息。 */}
           {timeline.length > 0 ? (
-            <Collapsible open={timelineOpen} onOpenChange={setTimelineOpen} className="gap-2 border-b border-border pb-3">
+            <Collapsible open={timelineOpen} onOpenChange={setTimelineOpen} className="gap-2">
               <CollapsibleTrigger
                 heading
                 aria-label={t('delivery.approvals.detail.sections.timeline')}
@@ -416,7 +445,12 @@ export default function ApprovalDetail({ detail, onAction, actionPending, canApp
                       <Clock3 className="mt-0.5 size-4 text-ink-4" aria-hidden />
                       <span>
                         <strong>{timelineTypeLabel(t, item.type)}</strong> · {formatTime(item.at)}
-                        {item.note ? ` · ${item.note}` : ''}
+                        {item.note ? (
+                          <>
+                            {' · '}
+                            <ReferenceText text={item.note} resolver={resolver} currentRequestId={detail.requestId} />
+                          </>
+                        ) : null}
                       </span>
                     </li>
                   ))}
@@ -428,7 +462,16 @@ export default function ApprovalDetail({ detail, onAction, actionPending, canApp
                     <Clock3 className="mt-0.5 size-4 text-ink-4" aria-hidden />
                     <span>
                       <strong>{timelineTypeLabel(t, lastTimelineItem.type)}</strong> · {formatTime(lastTimelineItem.at)}
-                      {lastTimelineItem.note ? ` · ${lastTimelineItem.note}` : ''}
+                      {lastTimelineItem.note ? (
+                        <>
+                          {' · '}
+                          <ReferenceText
+                            text={lastTimelineItem.note}
+                            resolver={resolver}
+                            currentRequestId={detail.requestId}
+                          />
+                        </>
+                      ) : null}
                     </span>
                   </li>
                 </ol>

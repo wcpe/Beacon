@@ -187,6 +187,29 @@ describe('/notifications 全量页', () => {
     expect(row).toHaveAttribute('aria-expanded', 'false')
   })
 
+  it('已读审批通知的摘要、标题和键盘只切换详情，详情正文不触发跳转', async () => {
+    renderPage()
+    const user = userEvent.setup()
+    const summary = await screen.findByText('恢复测试命名空间只读归档状态')
+    const row = notificationRow(summary)
+    expect(row).toHaveAttribute('data-unread', 'false')
+    expect(jumpButtonOf(row)).not.toBeNull()
+
+    await user.click(summary)
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    await user.click(screen.getByText('关联对象'))
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('current-path')).toHaveTextContent(/^\/notifications$/)
+
+    await user.click(within(row).getByText('审批执行完成'))
+    expect(row).toHaveAttribute('aria-expanded', 'false')
+    await user.keyboard('{Enter}')
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    await user.keyboard(' ')
+    expect(row).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByTestId('current-path')).toHaveTextContent(/^\/notifications$/)
+  })
+
   it('行尾直达图标按钮：一键深链审批详情，且不触发展开与已读', async () => {
     renderPage()
     const user = userEvent.setup()

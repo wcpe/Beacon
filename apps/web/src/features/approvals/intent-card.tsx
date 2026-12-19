@@ -17,6 +17,7 @@ import type { ApprovalRequest } from '@beacon/contracts'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, SectionLabel } from '@beacon/ui'
 
 import { composeServerLabel, embeddedServerEntries, type ApprovalNameResolver } from './name-resolution'
+import { APPROVAL_LABEL_GRID } from './layout'
 
 /** 参数表的单行。 */
 export interface IntentParam {
@@ -541,7 +542,7 @@ export default function IntentCard({ row, resolver, fallbackSentence, model, hid
       {resolved.params.length > 0 ? (
         <dl data-slot="approval-intent-params" className="grid gap-1 text-sm">
           {resolved.params.map((param) => (
-            <div className="grid grid-cols-[6rem_1fr] gap-2" key={param.key}>
+                <div className={APPROVAL_LABEL_GRID} key={param.key}>
               <dt className="text-ink-3">{param.label}</dt>
               <dd className="break-all text-ink-1">{param.value}</dd>
             </div>
@@ -556,7 +557,7 @@ export default function IntentCard({ row, resolver, fallbackSentence, model, hid
           <CollapsibleContent>
             <dl className="grid gap-1">
               {resolved.extraParams.map((param) => (
-                <div className="grid grid-cols-[6rem_1fr] gap-2" key={param.key}>
+            <div className={APPROVAL_LABEL_GRID} key={param.key}>
                   <dt className="font-mono text-[11px] text-ink-4">{param.label}</dt>
                   <dd className="break-all text-ink-2">{param.value}</dd>
                 </div>

@@ -195,7 +195,6 @@ interface ApprovalFiltersProps {
   filters: Filters
   onChange: (next: Partial<Filters>) => void
   onReset: () => void
-  countLabel: string
   viewMode: ApprovalViewMode
   onViewModeChange: (mode: ApprovalViewMode) => void
 }
@@ -255,7 +254,7 @@ function ApprovalViewSwitch({ mode, onChange }: { mode: ApprovalViewMode; onChan
   )
 }
 
-function ApprovalFilters({ filters, onChange, onReset, countLabel, viewMode, onViewModeChange }: ApprovalFiltersProps) {
+function ApprovalFilters({ filters, onChange, onReset, viewMode, onViewModeChange }: ApprovalFiltersProps) {
   const { t } = useTranslation()
   // 高级筛选默认收起：审批日常只需「状态 + 关键字」，其余字段（领域/风险/主体/时间窗）
   // 属于排查场景。收起后筛选区从约 380px 压到 56px，把纵向空间还给列表。
@@ -331,8 +330,7 @@ function ApprovalFilters({ filters, onChange, onReset, countLabel, viewMode, onV
         {/* 视图切换紧跟筛选控件之后、计数之前：它是「怎么看待这份队列」的开关，
             与筛选同属「看哪一部分、怎么看」，因此不放到页头也不放到分页旁。 */}
         <ApprovalViewSwitch mode={viewMode} onChange={onViewModeChange} />
-        <span className="tnum ml-auto text-xs text-ink-3">{countLabel}</span>
-        <Button type="button" variant="ghost" size="sm" className="h-9" onClick={onReset}>
+        <Button type="button" variant="ghost" size="sm" className="ml-auto h-9" onClick={onReset}>
           {t('observability.common.filterReset')}
         </Button>
       </div>
@@ -498,13 +496,26 @@ function ApprovalCard({ row, resolver, selected, checked, onToggleChecked, onOpe
   // 行内批准只在高风险需要「进详情看证据」的语义下不放行；低风险也走详情（列表无证据）
   const showInlineApprove = isPending && row.canApprove === true && inlineApproveAllowed()
   const failureSummary = row.status === 'failed' ? (row.failureSummary ?? null) : null
+  // 过期倒计时只在 24 小时内保留：平常它是 meta 噪音，临期才是需要行动的信号。
+  // 临期时用它替换「相对时间」一段（信息量更大），完整时间与命名空间仍留在悬浮标题里。
+  const expiresInMs = row.expiresAt === null ? null : Date.parse(row.expiresAt) - Date.now()
+  // 临期倒计时文案：24 小时内才有值（顺带收窄 null，meta 里直接用）
+  const urgentExpiryText =
+    expiryText !== null && expiresInMs !== null && expiresInMs > 0 && expiresInMs <= 24 * 60 * 60 * 1000 ? expiryText : null
+  // meta 最多三段：领域 · 主体 · 时间（临期换成过期倒计时）。
+  // 320px 时代塞五段的结果是「又吵又看不全」；被收起的上下文进 title，信息不丢。
   const metaParts = [
     operationLabel(t, row.operationKind) ?? row.operationKey,
     `${principalLabel(t, row.requesterType)} · ${compactId(row.requesterId)}`,
-    formatRelativeTime(t, row.createdAt),
-    expiryText !== null ? t('delivery.approvals.list.expiryMeta', { time: expiryText }) : null,
+    urgentExpiryText !== null ? t('delivery.approvals.list.expiryMeta', { time: urgentExpiryText }) : formatRelativeTime(t, row.createdAt),
+  ].filter((part) => part !== '')
+  const metaTitle = [
     namespace,
-  ].filter((part): part is string => part !== null && part !== '')
+    expiryText !== null ? t('delivery.approvals.list.expiryMeta', { time: expiryText }) : null,
+    row.requesterId,
+  ]
+    .filter((part): part is string => part !== null && part !== '')
+    .join(' · ')
   const drifted = aggregatedDriftCount(row.currentDiff ?? []) > 0
   return (
     <div
@@ -515,7 +526,7 @@ function ApprovalCard({ row, resolver, selected, checked, onToggleChecked, onOpe
       data-request-id={row.requestId}
       data-selected={selected ? 'true' : undefined}
       className={[
-        'group w-full cursor-pointer border-b border-border px-2.5 py-2 outline-none transition-colors',
+        'group w-full cursor-pointer border-b border-border px-2.5 py-2.5 outline-none transition-colors',
         // 按压即时反馈（§1）：行级元素不用 scale（文本会抖动），按下时背景加深一档
         'hover:bg-surface-2 active:bg-surface-3 focus-visible:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:ring-inset',
         rowEdgeClass(row.riskLevel, selected),
@@ -566,11 +577,12 @@ function ApprovalCard({ row, resolver, selected, checked, onToggleChecked, onOpe
           <Badge variant="crit" className="shrink-0 text-[10px]">
             {statusLabel(t, 'expired')}
           </Badge>
-        ) : (
+        ) : row.status !== 'pending' ? (
+          // pending 是默认筛选本身，逐行重复「待审批」只是噪音；其它状态仍需明示
           <Badge variant="outline" className="shrink-0 text-[10px]">
             {statusLabel(t, row.status)}
           </Badge>
-        )}
+        ) : null}
         {showInlineApprove ? (
           <Button
             type="button"
@@ -589,7 +601,7 @@ function ApprovalCard({ row, resolver, selected, checked, onToggleChecked, onOpe
           <Button
             type="button"
             size="xs"
-            variant="outline"
+            variant="ghost"
             disabled={actionPending}
             onClick={(event) => {
               event.stopPropagation()
@@ -611,21 +623,24 @@ function ApprovalCard({ row, resolver, selected, checked, onToggleChecked, onOpe
       <p
         data-slot="approval-card-reason"
         className={[
-          'mt-1 line-clamp-2 pl-6 text-sm leading-5',
+          'mt-1.5 line-clamp-2 pl-6 text-sm leading-5',
           row.requestReason ? 'text-ink-2' : 'text-ink-4 italic',
         ].join(' ')}
         title={row.requestReason || undefined}
       >
         {row.requestReason || t('delivery.approvals.list.reasonEmpty')}
       </p>
-      {/* meta 压缩一行小字：操作 · 申请人 · 相对时间 · 过期倒计时 · 命名空间；不含 requestId */}
+      {/* meta 压缩一行小字：操作 · 申请人 · 时间（临期替换为过期倒计时）；不含 requestId 与命名空间（在 title 里） */}
       <div
         data-slot="approval-card-meta"
-        className="mt-0.5 flex min-w-0 items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap pl-6 text-[11px] leading-4 text-ink-4"
-        title={row.requesterId}
+        className="mt-1 flex min-w-0 items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap pl-6 text-[11px] leading-4 text-ink-4"
+        title={metaTitle}
       >
         {metaParts.map((part, index) => (
-          <span key={`${part}-${String(index)}`} className="shrink-0">
+          <span
+            key={`${part}-${String(index)}`}
+            className={index === metaParts.length - 1 && urgentExpiryText !== null ? 'shrink-0 font-medium text-warn' : 'shrink-0'}
+          >
             {index > 0 ? <span aria-hidden>· </span> : null}
             {part}
           </span>
@@ -987,12 +1002,10 @@ export default function ApprovalsPage() {
         ? t('delivery.approvals.confirm.rejectDesc')
         : t('delivery.approvals.confirm.withdrawDesc')
 
-  // 右栏内容：面板容器始终在（选中即存在），加载 → 骨架；不在当前队列 → 空态占位；
+  // 右栏内容：面板容器始终在（选中即存在），加载 → 骨架；深链被当前筛选排除时保留详情并给出提示；
   // 详情失败 → 内联重试；否则详情本体。容器常驻可避免切换申请时右栏整体闪烁重挂。
   const renderDetailBody = () => {
     if (requestId === undefined) return <ApprovalDetailPlaceholder kind="none" />
-    // 列表还没回来时不判定「被筛掉」：此时队列为空只是还没加载，不是不存在
-    if (listQuery.isSuccess && !requestInQueue) return <ApprovalDetailPlaceholder kind="filtered" />
     if (detailQuery.isLoading) return <ApprovalDetailSkeleton />
     if (detailQuery.isError) {
       return (
@@ -1012,17 +1025,28 @@ export default function ApprovalsPage() {
       )
     }
     if (selected === undefined) return <ApprovalDetailPlaceholder kind="none" />
+    const outOfQueue = listQuery.isSuccess && !requestInQueue
     return (
-      <ApprovalDetail
-        detail={selected}
-        canApprove={selected.canApprove === true && approveEligible(selected)}
-        onAction={(next) => {
-          mutation.reset()
-          // 面板只在 requestId 命中队列时渲染详情（上方守卫），目标即右栏当前申请
-          setAction({ type: next, targetId: selected.requestId })
-        }}
-        actionPending={mutation.isPending}
-      />
+      <>
+        {outOfQueue ? (
+          <p
+            data-slot="approval-detail-filtered-hint"
+            className="border-b border-border/60 bg-surface-2 px-4 py-2 text-xs text-ink-3"
+          >
+            {t('delivery.approvals.panel.filteredOut')}
+          </p>
+        ) : null}
+        <ApprovalDetail
+          detail={selected}
+          canApprove={selected.canApprove === true && approveEligible(selected)}
+          onAction={(next) => {
+            mutation.reset()
+            // 深链详情即使不在当前筛选队列中也可操作，目标始终是当前展示的申请。
+            setAction({ type: next, targetId: selected.requestId })
+          }}
+          actionPending={mutation.isPending}
+        />
+      </>
     )
   }
 
@@ -1114,11 +1138,6 @@ export default function ApprovalsPage() {
             onReset={() => {
               setFilters(initialFilters)
             }}
-            countLabel={
-              listQuery.data
-                ? t('delivery.approvals.list.total', { count: total })
-                : t('delivery.approvals.list.loading')
-            }
             viewMode={viewMode}
             onViewModeChange={handleViewModeChange}
           />
@@ -1180,7 +1199,7 @@ export default function ApprovalsPage() {
           {/* 左栏队列 */}
           <div
             data-slot="approval-queue"
-            className="flex max-h-[45vh] flex-col overflow-y-auto border-b border-border md:h-full md:max-h-none md:min-h-0 md:w-[320px] md:shrink-0 md:border-b-0 md:border-r"
+            className="flex max-h-[45vh] flex-col overflow-y-auto border-b border-border md:h-full md:max-h-none md:min-h-0 md:w-[360px] md:shrink-0 md:border-b-0 md:border-r"
           >
             {listQuery.isLoading ? (
               <div className="grid gap-2 p-4">

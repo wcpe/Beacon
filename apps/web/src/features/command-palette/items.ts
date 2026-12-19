@@ -1,7 +1,7 @@
 // 命令面板条目构建 / 过滤 / 分组（FR-193）：纯函数，便于单测。
 // MVP 以导航为主；可选 server 关键词与审计动作快捷项。
 
-import { ALL_PAGES, NAV_GROUPS, DASHBOARD_PAGE, type NavGroup, type NavPage } from '../../routes'
+import { ALL_PAGES, NAV_GROUPS, DASHBOARD_PAGE, APPROVALS_PAGE, type NavGroup, type NavPage } from '../../routes'
 
 /** 结果分组 */
 export type CommandGroup = 'nav' | 'servers' | 'audits'
@@ -39,14 +39,17 @@ function navItem(page: NavPage, groupLabelKey: string): CommandItem {
 }
 
 /**
- * 构建全量导航项（顶层运维总览 + 四大域，/approvals 随交付域展开，不重复列出）。
+ * 构建全量导航项（顶层运维总览与全局审批 + 四大域，审批不重复列出）。
  *
  * `groups` 可传入已按功能门禁过滤的分组（FR-284）：配置下发能力关闭时，
  * 配置 / 资产 / 变更单不会出现在搜索结果里——否则用户能搜到一个点进去就被
  * 重定向回总览的条目。
  */
 export function buildNavItems(groups: readonly NavGroup[] = NAV_GROUPS): CommandItem[] {
-  const items: CommandItem[] = [navItem(DASHBOARD_PAGE, 'nav.groups.ops')]
+  const items: CommandItem[] = [
+    navItem(DASHBOARD_PAGE, 'nav.groups.ops'),
+    navItem(APPROVALS_PAGE, 'nav.groups.task'),
+  ]
   for (const group of groups) {
     for (const page of group.pages) {
       items.push(navItem(page, group.titleKey))

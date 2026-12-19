@@ -1289,10 +1289,8 @@ export const delivery = {
       groups: {
       },
     },
-    // 列表区：总数、加载 / 错误态、空态与命名空间提示
+    // 列表区：加载 / 错误态、空态与命名空间提示（总数只由分页条 observability.common.pageInfo 展示）
     list: {
-      total: '{{count}} total',
-      loading: 'Loading…',
       loadFailed: 'Failed to load the approval list',
       retry: 'Retry',
       emptyAll: 'No pending approvals',
@@ -1390,6 +1388,8 @@ export const delivery = {
       // 底部机器元信息一行
       payloadHash: 'payload {{hash}}',
       version: 'v{{version}}',
+      // 机器元信息折叠触发器
+      machineInfo: 'Machine info',
       // 失败申请顶部的失败摘要与尝试次数
       failedNoReason: 'Execution failed (no failure summary provided)',
       attemptCount: 'attempt {{count}}',

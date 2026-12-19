@@ -70,6 +70,12 @@ export const enCommon = {
     namespaceGroup: 'Namespace',
     emptyNote: 'This environment has no mapped namespaces; observation pages will show an empty state.',
     invalidRangeAria: 'Observation scope is invalid; please reselect an environment',
+    // 审批页页眉的静态范围标记：审批是全局闸门，不继承观测范围
+    globalApprovalScope: {
+      label: 'Global approvals',
+      description:
+        'This page aggregates all pending approval requests and does not inherit the observation environment / namespace scope',
+    },
   },
   license: {
     pageTitle: 'Open source licenses',
@@ -159,6 +165,7 @@ export const enNav = {
     cluster: 'Cluster',
     observability: 'Observability',
     delivery: 'Delivery',
+    task: 'Tasks',
     system: 'System',
   },
   dashboard: 'Dashboard',

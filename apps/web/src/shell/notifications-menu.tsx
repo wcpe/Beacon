@@ -79,8 +79,8 @@ export default function NotificationsMenu() {
   const { count: unreadNotificationCount } = useUnreadNotificationCount()
   const [open, setOpen] = useState(false)
   const [busyId, setBusyId] = useState<number | null>(null)
-  // 每行独立的展开状态（行 id 集合）；菜单关闭再打开保留展开态（组件不卸载），不影响正确性
-  const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(new Set())
+  // 记录展开时的位置，避免标记已读后的重排把正在阅读的详情挤出预览窗口。
+  const [expandedPositions, setExpandedPositions] = useState<ReadonlyMap<number, number>>(new Map())
 
   // 通知列表：仅在菜单打开时拉取（角标由 unread-count 钩子常驻负责）
   const notificationsQuery = useQuery({
@@ -92,9 +92,15 @@ export default function NotificationsMenu() {
   })
 
   const notificationItems = useMemo(() => {
-    const items = notificationsQuery.data?.items ?? []
-    return unreadFirst(items).slice(0, PREVIEW_LIMIT)
-  }, [notificationsQuery.data])
+    const items = unreadFirst(notificationsQuery.data?.items ?? [])
+    const preview = items.filter((item) => !expandedPositions.has(item.id))
+    // 按原位置从前到后插回展开行，其余行仍按未读优先补位；只展示当前查询仍返回的通知。
+    for (const [id, index] of [...expandedPositions].sort((a, b) => a[1] - b[1])) {
+      const item = items.find((candidate) => candidate.id === id)
+      if (item) preview.splice(index, 0, item)
+    }
+    return preview.slice(0, PREVIEW_LIMIT)
+  }, [notificationsQuery.data, expandedPositions])
 
   // 告警预览：原 FR-195 行为完整保留（open 行截取 + 行内一键处理）
   const alertsQuery = useQuery({
@@ -131,7 +137,7 @@ export default function NotificationsMenu() {
     await queryClient.invalidateQueries({ queryKey: ['shell', 'metrics'] })
   }
 
-  // 行点击：先标记已读（幂等，失败不阻断跳转），再按 refType 深链
+  // 标记已读只刷新通知数据，不触发导航。
   const readMutation = useMutation({
     mutationFn: (id: number) => markNotificationRead(id),
     onSuccess: async () => {
@@ -155,16 +161,16 @@ export default function NotificationsMenu() {
   })
 
   // 行点击 = 就地展开/收起（未读行同时标记已读），菜单保持打开、绝不跳走
-  const toggleNotification = (item: NotificationItem) => {
+  const toggleNotification = (item: NotificationItem, index: number) => {
     if (isUnread(item)) {
       readMutation.mutate(item.id)
     }
-    setExpandedIds((prev) => {
-      const next = new Set(prev)
+    setExpandedPositions((prev) => {
+      const next = new Map(prev)
       if (next.has(item.id)) {
         next.delete(item.id)
       } else {
-        next.add(item.id)
+        next.set(item.id, index)
       }
       return next
     })
@@ -247,7 +253,7 @@ export default function NotificationsMenu() {
             </TabsList>
           </div>
 
-          {/* 通知 Tab：审批闭环事件，未读优先，行点击已读 + 深链 */}
+          {/* 通知页签：未读优先，点击行就地展开并标记已读。 */}
           <TabsContent value="notifications" className="pt-0">
             {notificationsQuery.isError ? (
               <p className="px-3 py-4 text-sm text-crit">{t('notifications.loadError')}</p>
@@ -259,10 +265,10 @@ export default function NotificationsMenu() {
               </p>
             ) : (
               <div className="max-h-80 overflow-y-auto py-1">
-                {notificationItems.map((item) => {
+                {notificationItems.map((item, index) => {
                   const Icon = notificationIcon(item.type)
                   const unread = isUnread(item)
-                  const expanded = expandedIds.has(item.id)
+                  const expanded = expandedPositions.has(item.id)
                   const jumpTarget = notificationDeepLink(item)
                   const detailId = `notification-menu-detail-${String(item.id)}`
                   return (
@@ -270,9 +276,7 @@ export default function NotificationsMenu() {
                       key={item.id}
                       open={expanded}
                       onOpenChange={(next) => {
-                        // 开合的唯一入口是 toggleNotification（含未读→已读的副作用）：
-                        // 收到 radix 的 toggle 即回调它一次，状态由 expandedIds 同步回 open
-                        if (next !== expanded) toggleNotification(item)
+                        if (next !== expanded) toggleNotification(item, index)
                       }}
                       className="gap-0 border-b border-border/60 last:border-b-0"
                     >

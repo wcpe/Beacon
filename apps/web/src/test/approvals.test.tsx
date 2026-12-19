@@ -244,10 +244,10 @@ describe('/approvals 审批中心', () => {
     const user = userEvent.setup()
     renderPage(['/approvals'], 'huge')
 
-    expect((await screen.findAllByText(/共 \d+ 条/)).length).toBeGreaterThan(1)
+    // 总数只由分页条展示一次（工具栏不再重复计数）；插值文案会跨多个元素节点，用文本函数匹配
+    expect(await screen.findByText(/共 256 条/)).toBeInTheDocument()
     // 255 条 = 超大量档位 1000 行里 pending 的 250 条 + 常规样例中 pending 的 5 条
     // （9101 / 9102 / 9106 / 9107 / 9108 / 9109 中 9107 由本地时钟判为已过期，仍在 pending 视图内计数）
-    expect(screen.getByText('共 256 条')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '下一页' }))
     expect(await screen.findByText(/第 2 \/ \d+ 页/)).toBeInTheDocument()
   })
@@ -751,24 +751,24 @@ describe('/approvals 主从工作台', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
-  it('requestId 不在当前筛选结果时右栏给出「被筛掉」空态', async () => {
+  it('requestId 被当前筛选排除时仍展示深链详情并保留筛选提示', async () => {
     renderPage(['/approvals/apr_change_9101'])
     const user = userEvent.setup()
 
     await waitFor(() => {
       expect(headlineText()).toContain('批准交付变更单 #5002')
     })
-    // 关键字筛掉全部行：左栏空态，右栏也不再展示那条申请
+    // 关键字筛掉左栏行，但深链详情仍保持可读，避免通知跳转后只剩空态。
     const keyword = await screen.findByRole('textbox', { name: '审批关键字' })
     await user.type(keyword, '绝无此申请')
 
-    const empty = await waitFor(() => {
-      const node = document.querySelector('[data-slot="approval-detail-empty"]')
-      if (!(node instanceof HTMLElement)) throw new Error('右栏空态未渲染')
+    const hint = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-detail-filtered-hint"]')
+      if (!(node instanceof HTMLElement)) throw new Error('筛选提示未渲染')
       return node
     })
-    expect(empty).toHaveAttribute('data-kind', 'filtered')
-    expect(empty.textContent).toContain('该申请不在当前筛选结果中')
+    expect(hint.textContent).toContain('该申请不在当前筛选结果中')
+    expect(within(detailPanel()).getByText('风险与影响')).toBeInTheDocument()
   })
 
   it('操作条右侧给出快捷键提示', async () => {
@@ -1104,6 +1104,7 @@ describe('/approvals 详情信息架构', () => {
   it('申请理由独立成卡完整展示，机器元信息收在详情底部', async () => {
     serveDetail(detailRow({ requestReason: '第一行理由\n第二行理由，需要完整可读不截断' }))
     renderPage(['/approvals/apr_ia_9200'])
+    const user = userEvent.setup()
 
     const reasonCard = await waitFor(() => {
       const node = document.querySelector('[data-slot="approval-reason-card"]')
@@ -1117,10 +1118,11 @@ describe('/approvals 详情信息架构', () => {
     expect(reasonText).not.toHaveClass('line-clamp-2')
     // 申请人 + 申请时间在理由卡头部
     expect(reasonCard.textContent).toContain('ops-chen')
-    // 机器元信息固定在详情底部一行
+    // 机器元信息固定在详情底部：申请编号常驻，哈希/版本收进「机器信息」折叠区
     const meta = detailPanel().querySelector('[data-slot="approval-machine-meta"]')
     expect(meta?.textContent ?? '').toContain('apr_ia_9200')
-    expect(meta?.textContent ?? '').toContain('v1')
+    await user.click(within(detailPanel()).getByRole('button', { name: '机器信息' }))
+    expect(within(detailPanel()).getByText(/apr_ia_9200 · 载荷/).textContent).toContain('v1')
   })
 
   it('失败申请顶部展示 failureSummary 与尝试次数', async () => {
@@ -1168,6 +1170,63 @@ describe('/approvals 详情信息架构', () => {
     await user.click(toggle)
     expect(await within(detailPanel()).findByText(/提交审批/)).toBeInTheDocument()
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('理由与时间线里的机器标识富化为可读引用', async () => {
+    serveDetail(
+      detailRow({
+        status: 'rejected',
+        canApprove: false,
+        canReject: false,
+        requestReason: '关联 apr_other_1234：把服务器迁入 zone_id=30（zone_id=30abc，当前申请 apr_ia_9200）',
+        timeline: [
+          {
+            at: new Date(Date.now() - 60_000).toISOString(),
+            type: 'rejected',
+            actorType: 'human',
+            actorId: 'admin',
+            note: '前序 apr_other_1234 因 not_assigned 失败，现 game-1 已迁入 area-1（zone_id=30），unknown-9 未知，归属完成',
+          },
+        ],
+      }),
+    )
+    renderPage(['/approvals/apr_ia_9200'])
+
+    const reasonCard = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-reason-card"]')
+      if (!(node instanceof HTMLElement)) throw new Error('理由卡未渲染')
+      return node
+    })
+    // 其他申请编号变审批深链；当前申请自身的编号保持纯文本，不做自链接
+    expect(within(reasonCard).getByRole('link', { name: 'apr_other_1234' })).toHaveAttribute(
+      'href',
+      '/approvals/apr_other_1234',
+    )
+    expect(within(reasonCard).queryByRole('link', { name: 'apr_ia_9200' })).not.toBeInTheDocument()
+    // zone_id=30 解析为 mock 小区名 area-1（zone-tree 异步解析后替换），原 token 保留在悬浮标题里
+    expect(await within(reasonCard).findByText('area-1')).toHaveAttribute('title', 'zone_id=30')
+    // 标识边界不完整时不做局部替换，原 token 保持可核对
+    expect(reasonCard.textContent).toContain('zone_id=30abc')
+
+    // 折叠态最后一条时间线同样富化
+    const timeline = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-timeline"]')
+      if (!(node instanceof HTMLElement)) throw new Error('时间线未渲染')
+      return node
+    })
+    expect(within(timeline).getByRole('link', { name: 'apr_other_1234' })).toHaveAttribute(
+      'href',
+      '/approvals/apr_other_1234',
+    )
+    // 前缀已写出小区名 area-1 时，括注里的 zone_id=30 保留原 token，不重复替换成 area-1（area-1）
+    expect(timeline.textContent).toContain('area-1（zone_id=30）')
+    // 裸 serverId（无 server_id= 前缀）同样证实为已知服务器后链接化
+    const serverRef = within(timeline).getByRole('link', { name: 'game-1' })
+    expect(serverRef).toHaveAttribute('href', '/servers?keyword=game-1')
+    expect(serverRef).toHaveAttribute('title', 'game-1')
+    // 未被名称解析器确认的业务 id 不生成猜测链接
+    expect(within(timeline).queryByRole('link', { name: 'unknown-9' })).not.toBeInTheDocument()
+    expect(timeline.textContent).toContain('unknown-9 未知')
   })
 
   it('resultRef 不是网址时不渲染链接，只给等宽文本', async () => {
@@ -1278,8 +1337,9 @@ describe('/approvals 文案 i18n 守护', () => {
     // 行内映射表（风险 / 主体 / 状态）与命名空间名（meta 行经名称解析显示为命名空间显示名）
     expect((await screen.findAllByText('High risk')).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/Human ·/).length).toBeGreaterThan(0)
-    // namespace 数字主键经 /admin/v2/namespaces 解析成显示名（mock 的 namespace 1 = prod）
-    expect(screen.getAllByText(/prod/).length).toBeGreaterThan(0)
+    // namespace 数字主键经 /admin/v2/namespaces 解析成显示名（mock 的 namespace 1 = prod）；
+    // 降噪后命名空间不在 meta 可见文案里，收进卡片 meta 行的悬浮标题
+    expect(document.querySelector('[data-slot="approval-card-meta"][title*="prod"]')).not.toBeNull()
 
     // 泄露的 i18n key 视为失败
     expect(screen.queryByText(/delivery\.approvals/)).not.toBeInTheDocument()
@@ -1288,8 +1348,8 @@ describe('/approvals 文案 i18n 守护', () => {
   it('英文界面下计数、空态与错误态文案为英文', async () => {
     await switchToEnglish()
     renderPage()
-    // 计数文案带插值（共 N 条 → N total）
-    expect((await screen.findAllByText(/^\d+ total$/)).length).toBeGreaterThan(0)
+    // 计数文案带插值（共 N 条 → N total），只由分页条展示一次且插值跨元素节点
+    expect(await screen.findByText(/\d+ total/)).toBeInTheDocument()
 
     cleanup()
     renderPage(['/approvals'], 'empty')

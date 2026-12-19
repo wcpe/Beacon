@@ -142,13 +142,19 @@ describe('全站路由', () => {
 })
 
 describe('侧栏导航', () => {
-  it('含顶层运维总览与四个大域分组标题', () => {
+  it('含顶层运维总览 / 审批与四个大域分组标题', () => {
     renderAt('/dashboard')
     const nav = desktopSidebar()
     expect(nav.getByRole('link', { name: '运维总览' })).toBeInTheDocument()
+    // 全局审批已升为顶层项：紧跟运维总览，不再挂在交付域下
+    expect(nav.getByRole('link', { name: '审批' })).toHaveAttribute('href', '/approvals')
     for (const group of ['集群', '可观测', '交付', '系统']) {
       expect(nav.getByText(group)).toBeInTheDocument()
     }
+    // 顶层项必须先于所有分组标题出现
+    const links = nav.getAllByRole('link').map((el) => el.getAttribute('href'))
+    expect(links[0]).toBe('/dashboard')
+    expect(links[1]).toBe('/approvals')
   })
 
   it('交付大域挂文件资产 / 配置中心 / 变更单 / 交付历史四页', () => {
@@ -196,13 +202,30 @@ describe('单层页眉（FR-187）', () => {
     expect(screen.getByRole('button', { name: '观测环境' })).toBeInTheDocument()
   })
 
-  it('审批页不再有品牌徽标特判：同样渲染观测范围选择器', () => {
+  it('审批页用静态「全局审批」范围标记替代观测范围选择器', () => {
     renderAt('/approvals')
-    // 页眉布局全站统一：环境 / 命名空间选择器固定在段 2 最左
-    expect(observationScopeFilter()).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '观测环境' })).toBeInTheDocument()
-    // 旧的「全局审批」徽标已移除（页面内部筛选逻辑不受影响）
+    // 审批是全局闸门：不继承观测环境 / 命名空间范围
+    expect(document.querySelector('[data-slot="observation-scope-filter"]')).toBeNull()
+    expect(screen.queryByRole('button', { name: '观测环境' })).toBeNull()
+    // 新的静态范围标记：非交互、只读
+    const scope = document.querySelector('[data-slot="global-approval-scope"]')
+    expect(scope).not.toBeNull()
+    expect(scope).toHaveTextContent('全局审批')
+    expect(scope?.closest('button')).toBeNull()
+    // 旧的「全局审批」徽标仍不存在
     expect(document.querySelector('[data-slot="global-approval-header"]')).toBeNull()
+  })
+
+  it('审批详情深链沿用同一范围标记', () => {
+    renderAt('/approvals/req-1')
+    expect(document.querySelector('[data-slot="global-approval-scope"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="observation-scope-filter"]')).toBeNull()
+  })
+
+  it('非审批页面仍渲染观测范围选择器且不出现审批范围标记', () => {
+    renderAt('/dashboard')
+    expect(document.querySelector('[data-slot="observation-scope-filter"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="global-approval-scope"]')).toBeNull()
   })
 })
 

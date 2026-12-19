@@ -37,15 +37,15 @@ afterAll(() => {
   server.close()
 })
 
-// 每次渲染前复位到 normal 场景（种子：4 条未读 + 4 条已读通知）
-function resetScenario(): void {
-  setMockScenario('normal')
+// 默认种子为 4 条未读 + 4 条已读；超大量场景用于验证预览窗口截断。
+function resetScenario(scenario: 'normal' | 'huge' = 'normal'): void {
+  setMockScenario(scenario)
   resetMockData()
 }
 
 /** 渲染铃铛并挂载路径探针（深链断言用）与 Toaster（写操作反馈断言用） */
-function renderMenu() {
-  resetScenario()
+function renderMenu(scenario: 'normal' | 'huge' = 'normal') {
+  resetScenario(scenario)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -257,6 +257,39 @@ describe('通知行交互', () => {
     await waitFor(() => {
       expect(document.querySelectorAll('[data-slot="notification-detail"]').length).toBe(0)
     })
+  })
+
+  it('未读超过五条时，点击摘要后详情留在原位，点击标题收起后恢复未读优先，全程不跳转', async () => {
+    renderMenu('huge')
+    const user = userEvent.setup()
+    const menu = await openMenu(user)
+    const summary = await menu.findByText('提审变更单 #5002：经济系统配置调优')
+    const row = menuNotificationRow(summary)
+    const rows = () => Array.from(document.querySelectorAll('[data-slot="notification-row"]'))
+    const index = rows().indexOf(row)
+    expect(rows()).toHaveLength(5)
+    expect(row).toHaveAttribute('data-unread', 'true')
+
+    await user.click(summary)
+    // 等待已读回写并重排，不能只检查点击瞬间出现的详情。
+    await waitFor(() => {
+      expect(row).toHaveAttribute('data-unread', 'false')
+    }, { timeout: 3000 })
+    expect(rows()).toHaveLength(5)
+    expect(rows()[index]).toBe(row)
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('current-path')).toHaveTextContent(/^\/dashboard$/)
+
+    const reason = menu.getByText('按变更窗口执行，需统一审批留痕')
+    expect(reason).toBeVisible()
+    await user.click(reason)
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    await user.click(within(row).getByText('新审批申请'))
+    expect(row).not.toBeInTheDocument()
+    expect(rows()).toHaveLength(5)
+    for (const previewRow of rows()) expect(previewRow).toHaveAttribute('data-unread', 'true')
+    expect(menu.getByRole('tab', { name: /通知/ })).toBeInTheDocument()
+    expect(screen.getByTestId('current-path')).toHaveTextContent(/^\/dashboard$/)
   })
 
   it('行尾直达图标按钮：一键深链审批详情并关闭菜单，不触发展开与已读', async () => {

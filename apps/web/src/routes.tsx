@@ -1,5 +1,5 @@
 // 全站路由与导航信息架构配置（真源：docs/UX.md §2）：
-// 顶层运维总览 + 集群 / 可观测 / 交付 / 系统四大域，共 20 页。
+// 顶层运维总览与全局审批 + 集群 / 可观测 / 交付 / 系统四大域，共 20 页。
 // 后续页面 agent 只改 src/pages/ 下自己的页面文件与 src/i18n/ 下所属域资源文件，勿改本文件结构。
 import type { ComponentType } from 'react'
 import {
@@ -106,7 +106,8 @@ export const DASHBOARD_PAGE: NavPage = {
   Component: DashboardPage,
 }
 
-// 全局审批：归入「交付」域首项（审批是交付链路的闸门），侧栏带全局 pending 红点
+// 全局审批：顶层导航项（不属任何大域），侧栏带全局 pending 红点。
+// 审批是跨域闸门，配置下发能力关闭后仍需处理拓扑 / 身份等域的历史审批，故不受门禁收敛。
 export const APPROVALS_PAGE: NavPage = {
   path: '/approvals',
   titleKey: 'nav.approvals',
@@ -114,6 +115,10 @@ export const APPROVALS_PAGE: NavPage = {
   Component: ApprovalsPage,
   Badge: ApprovalNavBadge,
 }
+
+// 顶层页面（无分组标题）：侧栏与命令面板都按此顺序排在四大域之前。
+// 顺序即展示顺序：运维总览在前，全局审批紧随其后。
+export const TOP_LEVEL_PAGES: NavPage[] = [DASHBOARD_PAGE, APPROVALS_PAGE]
 
 // 四大域分组（集群 / 可观测 / 交付 / 系统）
 export const NAV_GROUPS: NavGroup[] = [
@@ -152,9 +157,6 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     titleKey: 'nav.groups.delivery',
     pages: [
-      // 审批是交付动作的闸门，置于交付域首位（UX.md §2）
-      // 注意：审批**不**标记 configDelivery——配置能力关闭后仍需处理拓扑 / 身份等域的历史审批。
-      APPROVALS_PAGE,
       // 以下三页（+ 交付历史子页）属配置下发能力（FR-284），关闭时整组从侧栏与路由消失。
       {
         path: '/assets',
@@ -227,6 +229,6 @@ export const NAV_GROUPS: NavGroup[] = [
   },
 ]
 
-// 全部页面的扁平列表（路由注册用）：顶层页 + 四大域全部页，各页只出现一次（避免重复注册路由）
-export const ALL_PAGES: NavPage[] = [DASHBOARD_PAGE, ...NAV_GROUPS.flatMap((group) => group.pages)]
+// 全部页面的扁平列表（路由注册 / 标题解析用）：顶层页 + 四大域全部页，各页只出现一次（避免重复注册路由）
+export const ALL_PAGES: NavPage[] = [...TOP_LEVEL_PAGES, ...NAV_GROUPS.flatMap((group) => group.pages)]
 

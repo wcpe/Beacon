@@ -26,6 +26,12 @@ export interface ApprovalNameResolver {
    * 未知返回 null（调用点自行回落小区名）。
    */
   zoneRegionName: (zoneId: number | null | undefined) => string | null
+  /**
+   * 判断一个裸 token（无 `server_id=` 前缀）是否是已知服务器业务 id。
+   * 自由文本（时间线 note / 理由）里常直接写 `lobby-1` 这类业务 id；
+   * 是已知服务器时返回规范化 serverId 供站内引用，未知返回 null。
+   */
+  bareServerRef: (token: string) => string | null
 }
 
 /** 从 `服务 26` / `服务 26 当前生命周期` 这类证据行 label 里取出服务器行主键。 */
@@ -204,6 +210,7 @@ const EMPTY_RESOLVER: ApprovalNameResolver = {
   serverName: (id) => (id === null || id === undefined ? null : String(id)),
   serverRowIdFromLabel,
   zoneRegionName: () => null,
+  bareServerRef: () => null,
 }
 
 /**
@@ -314,6 +321,12 @@ export function useApprovalNames(row: ApprovalRequest | undefined): ApprovalName
         if (zoneId === null || zoneId === undefined) return null
         return maps.zoneRegions.get(zoneId) ?? null
       },
+      bareServerRef: (token) => {
+        if (token === '') return null
+        // 内嵌快照与按需查询两个来源都算「已知」：任一命中即证明这个串确是一台服务器
+        if (embedded.byServerId.has(token)) return token
+        return maps.servers.get(`sid#${token}`)?.serverId ?? null
+      },
     }
   }, [row, namespacesQuery.data, zoneTreeQuery.data, lobbyQuery.data, serversQuery.data, embedded])
 }
@@ -343,6 +356,7 @@ export function useListNameResolver(): ApprovalNameResolver {
       serverName: (id) => (id === null || id === undefined ? null : String(id)),
       serverRowIdFromLabel,
       zoneRegionName: () => null,
+      bareServerRef: () => null,
     }
   }, [namespacesQuery.data])
 }

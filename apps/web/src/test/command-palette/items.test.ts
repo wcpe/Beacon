@@ -25,6 +25,14 @@ describe('buildNavItems', () => {
     expect(paths).toContain('/servers')
     expect(paths).toContain('/audits')
   })
+
+  it('顶部两项为运维总览 / 审批，副标题各自取 groups.ops 与 groups.task', () => {
+    const items = buildNavItems()
+    expect(items[0]).toMatchObject({ to: '/dashboard', subtitle: 'nav.groups.ops' })
+    expect(items[1]).toMatchObject({ to: '/approvals', subtitle: 'nav.groups.task' })
+    // 审批只出现一次：已离开交付域，不能重复列出
+    expect(items.filter((i) => i.to === '/approvals')).toHaveLength(1)
+  })
 })
 
 describe('filterItems', () => {

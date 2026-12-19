@@ -8,7 +8,7 @@ import { Link, NavLink } from 'react-router-dom'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 import { fetchSystemStatus } from '../api/system'
-import { DASHBOARD_PAGE, NAV_GROUPS, type NavPage } from '../routes'
+import { NAV_GROUPS, TOP_LEVEL_PAGES, type NavPage } from '../routes'
 import { useShellStore } from '../store'
 import { useFeatureGates, visibleNavGroups } from './use-feature-gates'
 
@@ -231,8 +231,16 @@ function SidebarBody({
         aria-label={t('common.consoleName')}
         className="scrollbar-hide flex-1 overflow-y-auto px-2.5 py-2.5 [mask-image:linear-gradient(to_bottom,black_calc(100%-28px),transparent)]"
       >
+        {/* 顶层项无分组标题：运维总览在前，全局审批紧随其后 */}
         <div className="grid gap-px">
-          <SidebarNavItem collapsed={collapsed} page={DASHBOARD_PAGE} onNavigate={onNavigate} />
+          {TOP_LEVEL_PAGES.map((page) => (
+            <SidebarNavItem
+              collapsed={collapsed}
+              key={page.path}
+              page={page}
+              onNavigate={onNavigate}
+            />
+          ))}
         </div>
         {navGroups.map((group) => (
           <div key={group.titleKey}>

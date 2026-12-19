@@ -1,10 +1,12 @@
 // 单层页眉（FR-187/188/189 + FR-193～196）：
-// 左侧 = 控制面状态点（内含 CPU/内存弹层）+ 环境/命名空间选择器；右侧 = 搜索/语言/通知/刷新 + 账户入口。
+// 左侧 = 控制面状态点（内含 CPU/内存弹层）+ 环境/命名空间选择器（审批页改为静态「全局审批」标记）；
+// 右侧 = 搜索/语言/通知/刷新 + 账户入口。
 // 不放面包屑：页面身份由各内容页的 PageHeader 大标题承担（见 docs/UX.md §4）。
 // 页眉保持透明、不铺底色也不加分隔线：内容滚动容器起点正好在页眉下沿（不会从页眉背后穿过），
 // 加底色或 backdrop-blur 没有实际收益，且会与 y=8 起浮的侧栏卡片形成错位。
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useLocation } from 'react-router-dom'
 import { Menu, Search, X } from 'lucide-react'
 
 import { Button } from '@beacon/ui'
@@ -14,6 +16,7 @@ import { useBrowserNotifications } from '../features/notifications/use-browser-n
 import { useShellStore } from '../store'
 import CommandPalette from './command-palette'
 import EnvFilter from './env-filter'
+import GlobalApprovalScope from './global-approval-scope'
 import LanguageMenu from './language-menu'
 import ThemeMenu from './theme-menu'
 import MetricsStrip from './metrics-strip'
@@ -65,6 +68,11 @@ function HeaderUtilities({
 
 export default function Header() {
   const { t } = useTranslation()
+  const location = useLocation()
+  // 审批是全局闸门：/approvals 及其详情子路由不继承观测范围，
+  // 用静态范围标记替代可交互的环境 / 命名空间选择器。
+  const isApprovals =
+    location.pathname === '/approvals' || location.pathname.startsWith('/approvals/')
   const demo = isDemoMode()
   const mobileNavOpen = useShellStore((state) => state.mobileNavOpen)
   const toggleMobileNav = useShellStore((state) => state.toggleMobileNav)
@@ -108,12 +116,12 @@ export default function Header() {
         {/* 控制面状态点：也是运维指标的入口（点开看 Agent 在线 / 待确认 / 告警 / 变更单） */}
         <MetricsStrip isRefreshing={isRefreshing} />
         <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
-        {/* 环境 / 命名空间选择器固定在左侧：所有页面（含 /approvals）统一渲染 */}
-        <EnvFilter />
+        {/* 环境 / 命名空间选择器固定在左侧；审批页例外，用静态「全局审批」范围标记 */}
+        {isApprovals ? <GlobalApprovalScope /> : <EnvFilter />}
         <ControlPlaneResources isRefreshing={isRefreshing} />
         {/* 弹性 spacer 吃掉剩余宽度；右侧工具区按内容实际宽度占位（flex-none）。
             这是窄屏不重叠的关键：工具区若允许缩到比按钮组更窄，justify-end 会让超出的
-            按钮向左溢出，盖住 EnvFilter 的下拉箭头（点箭头变成点搜索）。EnvFilter 自身
+            按钮向左溢出，盖住左侧范围控件的下拉箭头（点箭头变成点搜索）。EnvFilter 自身
             min-w-0 + 文本 truncate，负责吸收窄屏收缩。 */}
         <div className="min-w-0 flex-1" aria-hidden />
         <div className="flex flex-none items-center justify-end gap-1">

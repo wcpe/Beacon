@@ -75,7 +75,7 @@ export default function NotificationsPage() {
     await queryClient.invalidateQueries({ queryKey: ['notifications'] })
   }
 
-  // 行点击：先标记已读（幂等，失败不阻断跳转），再按 refType 深链到关联对象
+  // 标记已读只刷新通知数据，不触发导航。
   const readMutation = useMutation({
     mutationFn: (id: number) => markNotificationRead(id),
     onSuccess: async () => {
