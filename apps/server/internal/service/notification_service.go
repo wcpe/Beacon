@@ -143,7 +143,7 @@ func (s *NotificationService) UnreadCount() (int64, error) {
 func (s *NotificationService) MarkRead(id uint) (*model.Notification, error) {
 	var out *model.Notification
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		n, err := s.repo.WithTx(tx).Get(id)
+		_, err := s.repo.WithTx(tx).Get(id)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return apperr.ErrNotificationNotFound
@@ -154,7 +154,7 @@ func (s *NotificationService) MarkRead(id uint) (*model.Notification, error) {
 			return err
 		}
 		// 回读最新行返回（幂等路径下 read_at 保持首次已读时刻）。
-		n, err = s.repo.WithTx(tx).Get(id)
+		n, err := s.repo.WithTx(tx).Get(id)
 		if err != nil {
 			return err
 		}
