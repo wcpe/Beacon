@@ -284,7 +284,9 @@ func TestNotificationEventsSSEFrames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("打开 SSE 流失败: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("SSE 应 200，实际 %d", resp.StatusCode)
 	}
