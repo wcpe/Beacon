@@ -436,7 +436,7 @@ func (s *DeliveryOrchestrator) RequestResume(id uint, mode, reason string, princ
 	}
 	payload := map[string]any{"orderId": order.ID, "expectedStatus": order.Status, "pauseKind": order.PauseKind,
 		"mode": mode, "reason": reason, "operator": operator, "clientIP": clientIP}
-	created, err := s.approval.Request(authz.Operation{Kind: authz.OperationDeliveryResume,
+	created, err := s.approval.requestDeliveryApproval(summary, authz.Operation{Kind: authz.OperationDeliveryResume,
 		NamespaceID: &order.NamespaceID, Resource: model.TargetTypeChangeOrder,
 		ResourceID: strconv.FormatUint(uint64(order.ID), 10), IdempotencyKey: idempotencyKey, RiskLevel: "high", Reason: reason,
 		EvidenceSnapshot: []authz.ApprovalEvidenceLine{{Label: "变更单", Value: strconv.FormatUint(uint64(order.ID), 10)}, {Label: "当前状态", Value: order.Status}, {Label: "暂停原因", Value: order.PauseKind}}}, payload, principal, clientIP)
@@ -486,7 +486,7 @@ func (s *DeliveryOrchestrator) RequestRollback(id uint, reason string, principal
 		// 重试的审批人需要看见「这次只重推失败目标、配置版本不会再回退」，否则会按首次回滚的风险预期决策。
 		evidence = append(evidence, authz.ApprovalEvidenceLine{Label: "动作", Value: "回滚重试（仅重推失败目标，配置版本不再次回退）"})
 	}
-	created, err := s.approval.Request(authz.Operation{Kind: authz.OperationDeliveryRollback,
+	created, err := s.approval.requestDeliveryApproval(summary, authz.Operation{Kind: authz.OperationDeliveryRollback,
 		NamespaceID: &order.NamespaceID, Resource: model.TargetTypeChangeOrder,
 		ResourceID: strconv.FormatUint(uint64(order.ID), 10), IdempotencyKey: idempotencyKey, RiskLevel: "critical", Reason: reason,
 		EvidenceSnapshot: evidence}, payload, principal, clientIP)
@@ -555,7 +555,7 @@ func (s *DeliveryOrchestrator) RequestRollbackTargets(id uint, serverIDs []strin
 		evidence[2] = authz.ApprovalEvidenceLine{Label: "回滚范围",
 			Value: fmt.Sprintf("选中集合覆盖本单全部 %d 台可回滚目标 → 等价整单回滚（含配置版本回退）", len(eligible))}
 	}
-	created, err := s.approval.Request(authz.Operation{Kind: authz.OperationDeliveryRollback,
+	created, err := s.approval.requestDeliveryApproval(summary, authz.Operation{Kind: authz.OperationDeliveryRollback,
 		NamespaceID: &order.NamespaceID, Resource: model.TargetTypeChangeOrder,
 		ResourceID: strconv.FormatUint(uint64(order.ID), 10), IdempotencyKey: idempotencyKey, RiskLevel: "critical", Reason: reason,
 		EvidenceSnapshot: evidence}, payload, principal, clientIP)
@@ -615,7 +615,7 @@ func (s *DeliveryOrchestrator) RequestConfirmBatch(id uint, batchNo int, princip
 	}
 	payload := map[string]any{"orderId": order.ID, "expectedStatus": order.Status, "batchNo": batchNo,
 		"batchId": batch.ID, "batchStatus": batch.Status, "targetHash": targetHash, "operator": operator, "clientIP": clientIP}
-	created, err := s.approval.Request(authz.Operation{Kind: authz.OperationDeliveryConfirmBatch,
+	created, err := s.approval.requestDeliveryApproval(summary, authz.Operation{Kind: authz.OperationDeliveryConfirmBatch,
 		NamespaceID: &order.NamespaceID, Resource: model.TargetTypeChangeOrder,
 		ResourceID: strconv.FormatUint(uint64(order.ID), 10), IdempotencyKey: idempotencyKey, RiskLevel: "high", Reason: "确认交付批次",
 		EvidenceSnapshot: []authz.ApprovalEvidenceLine{{Label: "变更单", Value: strconv.FormatUint(uint64(order.ID), 10)}, {Label: "批次", Value: strconv.Itoa(batchNo)}, {Label: "目标状态哈希", Value: targetHash}}}, payload, principal, clientIP)
@@ -652,7 +652,7 @@ func (s *DeliveryOrchestrator) RequestFinishRollback(id uint, principal auth.Pri
 	}
 	payload := map[string]any{"orderId": order.ID, "expectedStatus": order.Status, "targetHash": targetHash,
 		"operator": operator, "clientIP": clientIP}
-	created, err := s.approval.Request(authz.Operation{Kind: authz.OperationDeliveryRollbackFinish,
+	created, err := s.approval.requestDeliveryApproval(summary, authz.Operation{Kind: authz.OperationDeliveryRollbackFinish,
 		NamespaceID: &order.NamespaceID, Resource: model.TargetTypeChangeOrder,
 		ResourceID: strconv.FormatUint(uint64(order.ID), 10), IdempotencyKey: idempotencyKey, RiskLevel: "high", Reason: "结束交付回滚",
 		EvidenceSnapshot: []authz.ApprovalEvidenceLine{{Label: "变更单", Value: strconv.FormatUint(uint64(order.ID), 10)}, {Label: "目标状态哈希", Value: targetHash}}}, payload, principal, clientIP)

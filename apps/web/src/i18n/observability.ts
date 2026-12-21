@@ -364,8 +364,11 @@ export const observability = {
       'system.update-failed': '控制面更新失败',
       'system.update-rollback': '回滚控制面版本',
       'system.update-cancel': '取消控制面更新',
+      'system.update-cancel-request': '请求取消控制面更新',
       // 统一审批请求（FR-206）：提审 / 通过 / 驳回
       'approval.request': '发起审批申请',
+      'approval.development.accept': 'MCP 开发模式免审受理',
+      'approval.development.result': 'MCP 开发模式免审执行结果',
       'approval.approve': '审批申请通过',
       'approval.reject': '审批申请驳回',
       'approval.expire': '审批申请过期',

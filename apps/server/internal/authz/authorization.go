@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -66,17 +68,25 @@ const (
 	OperationConfigBatchDelete      = "config.batch_delete"
 	OperationConfigBatchDisable     = "config.batch_disable"
 	OperationConfigBatchEnable      = "config.batch_enable"
-	OperationFilePublish            = "file.publish"
-	OperationFileRollback           = "file.rollback"
-	OperationFileDelete             = "file.delete"
-	OperationFileCreate             = "file.create"
-	OperationFileImport             = "file.import"
-	OperationFileBatchDelete        = "file.batch_delete"
-	OperationFileBatchDisable       = "file.batch_disable"
-	OperationFileBatchEnable        = "file.batch_enable"
-	OperationOverrideSetPublish     = "override_set.publish"
-	OperationOverrideSetRollback    = "override_set.rollback"
-	OperationOverrideSetDelete      = "override_set.delete"
+	// 配置中心定稿操作与旧版配置发布分开登记，避免共享不同的冻结载荷。
+	OperationConfigFileTrash           = "config.file_trash"
+	OperationConfigFileRestore         = "config.file_restore"
+	OperationConfigFilePurge           = "config.file_purge"
+	OperationConfigVersionRollback     = "config.version_rollback"
+	OperationAssetRescan               = "assets.rescan"
+	OperationAssetSensitiveRulesUpdate = "assets.sensitive-rules.update"
+	OperationArchiveJobRetry           = "archive.job.retry"
+	OperationFilePublish               = "file.publish"
+	OperationFileRollback              = "file.rollback"
+	OperationFileDelete                = "file.delete"
+	OperationFileCreate                = "file.create"
+	OperationFileImport                = "file.import"
+	OperationFileBatchDelete           = "file.batch_delete"
+	OperationFileBatchDisable          = "file.batch_disable"
+	OperationFileBatchEnable           = "file.batch_enable"
+	OperationOverrideSetPublish        = "override_set.publish"
+	OperationOverrideSetRollback       = "override_set.rollback"
+	OperationOverrideSetDelete         = "override_set.delete"
 
 	OperationAgentCommandTailLogs       = "agent.command.tail_logs"
 	OperationAgentCommandFSBrowse       = "agent.command.fs_browse"
@@ -205,6 +215,13 @@ func capabilityFor(kind string) string {
 		OperationConfigBatchDelete,
 		OperationConfigBatchDisable,
 		OperationConfigBatchEnable,
+		OperationConfigFileTrash,
+		OperationConfigFileRestore,
+		OperationConfigFilePurge,
+		OperationConfigVersionRollback,
+		OperationAssetRescan,
+		OperationAssetSensitiveRulesUpdate,
+		OperationArchiveJobRetry,
 		OperationFilePublish,
 		OperationFileRollback,
 		OperationFileDelete,
@@ -254,6 +271,7 @@ type ApprovalRequest struct {
 	Actor              string
 	RequesterType      string
 	RequesterID        string
+	MCPInputSHA256     *string
 	Version            uint
 }
 
@@ -409,6 +427,8 @@ type ApprovalRegistry struct {
 	adapters       map[string]Adapter
 	descriptors    map[string]OperationDescriptor
 	featureEnabled map[string]bool
+	// 仅启动时注入；未装配时既不受理开发免审，也不执行遗留的开发策略单。
+	mcpDevelopmentPolicy func(string) bool
 }
 
 // NewApprovalRegistry 构造审批适配器注册表。
@@ -457,6 +477,13 @@ func (r *ApprovalRegistry) Descriptor(kind string) (OperationDescriptor, bool) {
 		return OperationDescriptor{}, false
 	}
 	return descriptor, true
+}
+
+// RegisteredOperationKinds 返回已登记的操作键快照，供入口覆盖核对；不暴露任何执行权限或适配器。
+func (r *ApprovalRegistry) RegisteredOperationKinds() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Sorted(maps.Keys(r.descriptors))
 }
 
 // ValidateOperation 校验操作是否同时登记了描述与适配器。
@@ -543,7 +570,7 @@ func (r *ApprovalRegistry) ExecuteInTx(tx *gorm.DB, requestID, leaseToken string
 	if err != nil {
 		return nil, err
 	}
-	adapter, permit, err := r.executionAdapter(req, leaseToken)
+	adapter, permit, err := r.executionAdapter(tx, req, leaseToken)
 	if err != nil {
 		return nil, err
 	}
@@ -569,11 +596,14 @@ func (r *ApprovalRegistry) PrepareApprovalRequestInTx(tx *gorm.DB, req ApprovalR
 	return hook.PrepareApprovalRequestInTx(tx, req)
 }
 
-func (r *ApprovalRegistry) executionAdapter(req ApprovalRequest, leaseToken string) (Adapter, Permit, error) {
+func (r *ApprovalRegistry) executionAdapter(tx *gorm.DB, req ApprovalRequest, leaseToken string) (Adapter, Permit, error) {
 	if req.Status != model.ApprovalStatusExecuting || req.RequestID == "" || req.LeaseOwner == "" || req.LeaseUntil == nil {
 		return nil, Permit{}, apperr.ErrForbidden
 	}
-	if !time.Now().UTC().Before(req.LeaseUntil.UTC()) || !decisionPrincipalAllowed(req) || req.DeciderID == "" || req.ApprovedAt == nil {
+	if err := r.validateExecutionAuthority(tx, req); err != nil {
+		return nil, Permit{}, err
+	}
+	if !time.Now().UTC().Before(req.LeaseUntil.UTC()) {
 		return nil, Permit{}, apperr.ErrForbidden
 	}
 	r.mu.RLock()
@@ -618,6 +648,13 @@ func loadApprovalRequest(tx *gorm.DB, requestID string) (ApprovalRequest, error)
 	if err := tx.Where("request_id = ?", requestID).First(&stored).Error; err != nil {
 		return ApprovalRequest{}, err
 	}
+	actor := auditActor(stored.ApprovedBy)
+	if stored.DeciderType == model.ApprovalDeciderMCPDevelopment {
+		if stored.ApprovedBy != nil {
+			return ApprovalRequest{}, apperr.ErrForbidden
+		}
+		actor = stored.RequestedBy
+	}
 	return ApprovalRequest{
 		ID: stored.ID, RequestID: stored.RequestID,
 		Operation: Operation{Kind: stored.OperationKind, NamespaceID: stored.NamespaceID, Resource: stored.ResourceType,
@@ -626,7 +663,8 @@ func loadApprovalRequest(tx *gorm.DB, requestID string) (ApprovalRequest, error)
 		Payload: []byte(stored.Payload), PayloadHash: stored.FrozenPayloadSHA256, Status: stored.Status,
 		LeaseOwner: stored.LeaseOwner, LeaseUntil: stored.LeaseUntil, DeciderType: stored.DeciderType,
 		DeciderID: stored.DeciderID, ApprovedAt: stored.ApprovedAt, DecisionReason: stored.DecisionReason,
-		Actor: auditActor(stored.ApprovedBy), RequesterType: stored.RequesterType, RequesterID: stored.RequesterID, Version: stored.Version,
+		Actor: actor, RequesterType: stored.RequesterType, RequesterID: stored.RequesterID, Version: stored.Version,
+		MCPInputSHA256: stored.MCPInputSHA256,
 	}, nil
 }
 

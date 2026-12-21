@@ -365,8 +365,11 @@ export const observability = {
       'system.update-failed': 'Control plane update failed',
       'system.update-rollback': 'Roll back control plane version',
       'system.update-cancel': 'Cancel control plane update',
+      'system.update-cancel-request': 'Request control plane update cancellation',
       // Unified approval requests (FR-206): request / approve / reject
       'approval.request': 'Submit approval request',
+      'approval.development.accept': 'MCP request accepted without review in development mode',
+      'approval.development.result': 'MCP development mode execution result',
       'approval.approve': 'Approve approval request',
       'approval.reject': 'Reject approval request',
       'approval.expire': 'Approval request expired',

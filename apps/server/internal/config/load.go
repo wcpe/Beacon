@@ -31,7 +31,9 @@ func Load(path string) (Config, error) {
 		}
 	}
 
-	applyEnv(&cfg)
+	if err := applyEnv(&cfg); err != nil {
+		return Config{}, err
+	}
 
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
@@ -40,7 +42,21 @@ func Load(path string) (Config, error) {
 }
 
 // applyEnv 用环境变量覆盖配置；变量名与 .env.example 对齐，敏感项走环境注入。
-func applyEnv(cfg *Config) {
+func applyEnv(cfg *Config) error {
+	// 免审是部署级授权策略，不允许空值或拼写错误静默回退到文件里的开启状态。
+	if v, ok := os.LookupEnv("BEACON_MCP_DEVELOPMENT_MODE"); ok {
+		var err error
+		cfg.MCP.DevelopmentMode, err = strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("配置校验失败: BEACON_MCP_DEVELOPMENT_MODE 必须是布尔值（true 或 false）")
+		}
+	}
+	applyRuntimeEnv(cfg)
+	return nil
+}
+
+// applyRuntimeEnv 覆盖其余运行配置，保留既有各字段的解析语义。
+func applyRuntimeEnv(cfg *Config) {
 	if v := os.Getenv("BEACON_HTTP_ADDR"); v != "" {
 		cfg.HTTPAddr = v
 	}
@@ -132,6 +148,21 @@ func applyEnv(cfg *Config) {
 	}
 }
 
+// UnmarshalYAML 对开发模式只接受显式布尔值，防止旧版 YAML 的 yes、on 或空值被猜成部署策略。
+func (c *MCPConfig) UnmarshalYAML(node *yaml.Node) error {
+	var mode struct {
+		Development yaml.Node `yaml:"development-mode"`
+	}
+	if err := node.Decode(&mode); err != nil {
+		return err
+	}
+	if mode.Development.Kind != 0 && mode.Development.ShortTag() != "!!bool" {
+		return fmt.Errorf("mcp.development-mode 必须是布尔值（true 或 false）")
+	}
+	type plain MCPConfig
+	return node.Decode((*plain)(c))
+}
+
 // validate 校验关键项，缺失即 fail-fast（中文报错）。
 // validateMCP 校验启用 MCP 时的公网基址与可信代理网段（FR-212；内网直连见 FR-222）。
 // 拆为独立方法，避免 validate 内嵌套过深触发 nestif 门禁。
@@ -140,6 +171,9 @@ func applyEnv(cfg *Config) {
 const authTokenTTLMaxSec = 30 * 24 * 60 * 60
 
 func (c Config) validateMCP() error {
+	if c.MCP.ProductionMode && c.MCP.DevelopmentMode {
+		return fmt.Errorf("配置校验失败: mcp.development-mode 与 mcp.production-mode 不能同时开启")
+	}
 	if !c.MCP.Enabled {
 		return nil
 	}

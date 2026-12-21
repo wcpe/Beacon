@@ -52,6 +52,21 @@ type Principal struct {
 	Source        string
 	Role          string
 	Capabilities  []string
+	// 只在受控工具处理器内填入，未经过 MCP 的调用不能从请求参数构造这些事实。
+	mcpToolOperation string
+	mcpInputSHA256   string
+	mcpTraceID       string
+}
+
+// WithMCPTool 为已认证的工具调用绑定目录中的操作和服务端计算的输入摘要，不增加能力。
+func (p Principal) WithMCPTool(operation, inputSHA256, traceID string) Principal {
+	p.mcpToolOperation, p.mcpInputSHA256, p.mcpTraceID = operation, inputSHA256, traceID
+	return p
+}
+
+// MCPTool 返回本次调用的操作、输入摘要与调用流水追踪号；非工具调用均为空。
+func (p Principal) MCPTool() (operation, inputSHA256, traceID string) {
+	return p.mcpToolOperation, p.mcpInputSHA256, p.mcpTraceID
 }
 
 // HumanPrincipal 构造登录令牌主体。

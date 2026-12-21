@@ -107,6 +107,13 @@ type MCPConfig struct {
 	// （凭据签发轮换、机器自批审批）的那一档；low / high 不受影响。
 	// 生产部署建议开启；默认 false，行为与既有完全一致。
 	ProductionMode bool `yaml:"production-mode"`
+	// DevelopmentMode 仅允许隔离开发部署的已授权 MCP 新操作免人工审批。
+	DevelopmentMode bool `yaml:"development-mode"`
+}
+
+// DevelopmentModeEnabled 是启动装配与只读视图共用的实际生效条件。
+func (c MCPConfig) DevelopmentModeEnabled() bool {
+	return c.Enabled && c.DevelopmentMode && !c.ProductionMode
 }
 
 // agent 共享 token 的已知弱默认值：机器注册通道（FR-222）开启时启动校验一律拒绝它们。

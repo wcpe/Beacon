@@ -48,6 +48,19 @@ func (r *ApprovalRequestRepository) Create(req *model.ApprovalRequest) error {
 	return r.db.Create(req).Error
 }
 
+// CreateOrFind 让唯一索引裁决并发的首次提交，避免先读后写的竞态与嵌套事务重试。
+// 即使驱动对未变更的行也报告写入成功，仍按新生成的公开单号识别本次是否为创建者。
+func (r *ApprovalRequestRepository) CreateOrFind(req *model.ApprovalRequest) (*model.ApprovalRequest, error) {
+	if err := r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(req).Error; err != nil {
+		return nil, err
+	}
+	stored, err := r.FindByPrincipalOperationIdempotency(req.RequesterType, req.RequesterID, req.OperationKey, req.IdempotencyKey)
+	if err == nil && stored == nil {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return stored, err
+}
+
 // FindByID 按主键查审批请求，不存在返回 nil。
 func (r *ApprovalRequestRepository) FindByID(id uint) (*model.ApprovalRequest, error) {
 	var req model.ApprovalRequest

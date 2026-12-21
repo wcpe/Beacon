@@ -69,6 +69,8 @@ type ApprovalService struct {
 	preparer      ApprovalRequestPreparer
 	notifications approvalNotificationPort
 	workerWake    chan struct{}
+	// 外层领域事务持有的服务副本只登记唤醒意图，由事务拥有者在最终提交后发送。
+	deferredWake *bool
 }
 
 // NewApprovalService 构造审批服务。
@@ -85,6 +87,10 @@ func NewApprovalService(db *gorm.DB, repo *repository.ApprovalRequestRepository,
 func (s *ApprovalService) WorkerWake() <-chan struct{} { return s.workerWake }
 
 func (s *ApprovalService) wakeWorker() {
+	if s.deferredWake != nil {
+		*s.deferredWake = true
+		return
+	}
 	select {
 	case s.workerWake <- struct{}{}:
 	default:
@@ -154,60 +160,77 @@ func (s *ApprovalService) request(op authz.Operation, payload map[string]any, pr
 	}
 	principal = authNormalize(principal)
 	operationKey := normalizeOperationKey(op.Kind)
+	toolOperation, digest, traceID := principal.MCPTool()
+	if toolOperation != "" {
+		if err := s.checkDevelopmentCaller(principal, operationKey); err != nil {
+			return model.ApprovalRequest{}, err
+		}
+	}
 	var out model.ApprovalRequest
-	notified := false
-	err = s.db.Transaction(func(tx *gorm.DB) error {
-		repo := s.repo.WithTx(tx)
-		existing, e := repo.FindByPrincipalOperationIdempotency(principal.StableKind(), principal.StableID(), operationKey, op.IdempotencyKey)
-		if e != nil {
-			return e
-		}
-		if existing != nil {
-			if existing.FrozenPayloadSHA256 != hash {
-				return apperr.ErrIdempotencyKeyReused
+		notified, wake := false, false
+		err = s.db.Transaction(func(tx *gorm.DB) error {
+			expiresAt := time.Now().UTC().Add(approvalTTL)
+			riskLevel := descriptor.RiskLevel
+			if riskLevel == "" {
+				riskLevel = normalizeRiskLevel(op.RiskLevel)
 			}
-			out = *existing
-			return nil
-		}
-		expiresAt := time.Now().UTC().Add(approvalTTL)
-		riskLevel := descriptor.RiskLevel
-		if riskLevel == "" {
-			riskLevel = normalizeRiskLevel(op.RiskLevel)
-		}
-		req := model.ApprovalRequest{
-			RequestID: newApprovalRequestID(), OperationKey: operationKey, OperationKind: op.Kind,
-			SchemaVersion: descriptor.SchemaVersion, RequiredCapability: descriptor.Capability,
-			RiskLevel: riskLevel, NamespaceID: op.NamespaceID, ResourceType: op.Resource, ResourceID: op.ResourceID,
-			IdempotencyKey: op.IdempotencyKey, RequestReason: reason, SafeSummary: safeSummary(op),
-			PreconditionSummary: preconditionSummary(op), ImpactSummary: approvalImpactSummary(op), EvidenceSnapshot: evidenceSnapshot,
-			Payload: string(body), FrozenPayloadSHA256: hash, Status: model.ApprovalStatusPending,
-			RequesterType: principal.StableKind(), RequesterID: principal.StableID(), RequestedBy: principal.AuditRef(),
-			ExpiresAt: &expiresAt, Version: 1,
-		}
-		if e := repo.Create(&req); e != nil {
-			return e
-		}
-		if e := s.registry.PrepareApprovalRequestInTx(tx, toAuthzRequest(&req)); e != nil {
-			return e
-		}
-		if hook != nil {
-			if e := hook(tx, toAuthzRequest(&req)); e != nil {
+			req := model.ApprovalRequest{
+				RequestID: newApprovalRequestID(), OperationKey: operationKey, OperationKind: op.Kind,
+				SchemaVersion: descriptor.SchemaVersion, RequiredCapability: descriptor.Capability,
+				RiskLevel: riskLevel, NamespaceID: op.NamespaceID, ResourceType: op.Resource, ResourceID: op.ResourceID,
+				IdempotencyKey: op.IdempotencyKey, RequestReason: reason, SafeSummary: safeSummary(op),
+				PreconditionSummary: preconditionSummary(op), ImpactSummary: approvalImpactSummary(op), EvidenceSnapshot: evidenceSnapshot,
+				Payload: string(body), FrozenPayloadSHA256: hash, Status: model.ApprovalStatusPending,
+				RequesterType: principal.StableKind(), RequesterID: principal.StableID(), RequestedBy: principal.AuditRef(),
+				ExpiresAt: &expiresAt, Version: 1,
+			}
+			if toolOperation != "" {
+				req.MCPInputSHA256 = &digest
+			}
+			stored, e := reserveApproval(s.repo.WithTx(tx), &req)
+			if e != nil {
 				return e
 			}
+			if stored.RequestID != req.RequestID {
+				if stored.FrozenPayloadSHA256 != hash || (stored.MCPInputSHA256 != nil && toolOperation != "" && *stored.MCPInputSHA256 != digest) {
+					return apperr.ErrIdempotencyKeyReused
+				}
+				out = *stored
+				return nil
+			}
+			if e := s.registry.PrepareApprovalRequestInTx(tx, toAuthzRequest(&req)); e != nil {
+				return e
+			}
+			if hook != nil {
+				if e := hook(tx, toAuthzRequest(&req)); e != nil {
+					return e
+				}
+			}
+			if e := s.audit.WithTx(tx).Create(approvalAudit(&req, principal.AuditRef(), model.ActionApprovalRequest, model.ResultOK, clientIP, reason)); e != nil {
+				return e
+			}
+			if req.MCPInputSHA256 != nil {
+				if e := s.acceptMCPDevelopment(tx, &req, traceID, clientIP); e != nil {
+					return e
+				}
+				wake = true
+			}
+			out = req
+			notified = emitApprovalNotification(tx, s.notifications, approvalNotificationInput(&req,
+				model.NotificationTypeApprovalRequested, model.NotificationLevelInfo, reason,
+				map[string]any{"risk": riskLevel, "operationKey": operationKey}))
+			return nil
+		})
+		if err != nil {
+			return model.ApprovalRequest{}, err
 		}
-		out = req
-		// 通知中心挂钩（approval.requested）：同事务写入，快照含风险等级供前端分级显示；
-		// 幂等复用路径（上方 existing 命中）不产生通知——没有新申请就没有新事件。
-		notified = emitApprovalNotification(tx, s.notifications, approvalNotificationInput(&req,
-			model.NotificationTypeApprovalRequested, model.NotificationLevelInfo, reason,
-			map[string]any{"risk": riskLevel, "operationKey": operationKey}))
-		return s.audit.WithTx(tx).Create(approvalAudit(&req, principal.AuditRef(), model.ActionApprovalRequest, model.ResultOK, clientIP, reason))
-	})
-	// 变更帧只在事务提交成功后发布（事务内发布会把未提交状态推给 SSE 订阅者）。
-	if err == nil && notified {
-		s.notifications.PublishChanged()
-	}
-	return out, err
+		if wake {
+			s.wakeWorker()
+		}
+		if notified {
+			s.notifications.PublishChanged()
+		}
+		return out, nil
 }
 
 // List 查询审批请求列表，保留旧接口并返回默认第一页。
@@ -262,6 +285,9 @@ func (s *ApprovalService) DetailSensitiveAccessGrant(ref string, principal auth.
 	grant, err := s.grants.FindByApprovalRequestID(req.RequestID)
 	if err != nil || grant == nil || grant.Status != model.SensitiveAccessGrantStatusActive || grant.Operation != req.OperationKind {
 		return nil, err
+	}
+	if req.DeciderType == model.ApprovalDeciderMCPDevelopment && !grantActiveFor(grant, req) {
+		return nil, nil
 	}
 	return &SensitiveAccessGrantReference{GrantID: grant.GrantID}, nil
 }
@@ -546,8 +572,10 @@ func sameRequester(req *model.ApprovalRequest, principal auth.Principal) bool {
 func toAuthzRequest(req *model.ApprovalRequest) authz.ApprovalRequest {
 	return authz.ApprovalRequest{
 		ID: req.ID, RequestID: req.RequestID, OperationKey: req.OperationKey,
-		Operation:     authz.Operation{Kind: req.OperationKind, Resource: req.ResourceType, ResourceID: req.ResourceID, IdempotencyKey: req.IdempotencyKey, RiskLevel: req.RiskLevel, Reason: req.RequestReason},
-		SchemaVersion: req.SchemaVersion, RequiredCapability: req.RequiredCapability,
+		Operation: authz.Operation{Kind: req.OperationKind, NamespaceID: req.NamespaceID, Resource: req.ResourceType, ResourceID: req.ResourceID,
+			IdempotencyKey: req.IdempotencyKey, RiskLevel: req.RiskLevel, Reason: req.RequestReason},
+		MCPInputSHA256: req.MCPInputSHA256,
+		SchemaVersion:  req.SchemaVersion, RequiredCapability: req.RequiredCapability,
 		Payload: []byte(req.Payload), PayloadHash: req.FrozenPayloadSHA256, Status: req.Status,
 		LeaseOwner: req.LeaseOwner, LeaseUntil: req.LeaseUntil, DeciderType: req.DeciderType,
 		DeciderID: req.DeciderID, ApprovedAt: req.ApprovedAt, DecisionReason: req.DecisionReason,

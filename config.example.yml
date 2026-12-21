@@ -185,6 +185,9 @@ mcp:
   # 不可逆（永久删除）、影响控制面自身（自更新 / 系统设置）与可提权（凭据签发轮换、机器自批审批）。
   # 生产部署建议开启；关闭时行为与既有完全一致（逐工具零差异）。
   production-mode: false
+  # 开发免审（默认 false，仅限隔离开发部署）：true 时，已授权的 MCP 新申请自动交给执行器，包含关键风险操作。
+  # 与生产模式互斥；BEACON_MCP_DEVELOPMENT_MODE 可显式覆盖。未启用 MCP 时不生效，重启后应用。
+  development-mode: false
 
 # 分功能开关（FR-284，见 docs/specs/config-delivery-feature-gate/spec.md）。
 #

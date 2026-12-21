@@ -20,6 +20,11 @@ func TestMCPConfigHandlerEnabled(t *testing.T) {
 		AllowedHosts:          []string{"beacon.example.com"},
 		AllowApprovalDecide:   true,
 		AllowMachineRegister:  false,
+	}, func(profile string) []string {
+		if profile == "observer" {
+			return []string{"beacon.audit.events.list", "beacon.metrics.summary.get"}
+		}
+		return []string{"beacon.audit.events.list", "beacon.metrics.summary.get", "beacon.files.create"}
 	})
 
 	rec := httptest.NewRecorder()
@@ -47,6 +52,9 @@ func TestMCPConfigHandlerEnabled(t *testing.T) {
 	if body.AllowMachineRegister {
 		t.Fatalf("allowMachineRegister 应为 false")
 	}
+	if body.ToolCounts.Observer != 2 || body.ToolCounts.Automation != 3 {
+		t.Fatalf("toolCounts 应由注入的可发现工具函数派生，实际 %+v", body.ToolCounts)
+	}
 	// 反代模式：显式允许内网明文为 false，故非直连。
 	if body.DirectMode {
 		t.Fatalf("配置了可信网段且未允许明文，directMode 应为 false")
@@ -56,7 +64,10 @@ func TestMCPConfigHandlerEnabled(t *testing.T) {
 // TestMCPConfigHandlerDisabled 验证未启用时仍返回 200 且 enabled=false（而非错误）。
 // 这是管理台展示「入口未启用」配置指引的前提。
 func TestMCPConfigHandlerDisabled(t *testing.T) {
-	h := NewMCPConfigHandler(config.MCPConfig{})
+	h := NewMCPConfigHandler(config.MCPConfig{}, func(string) []string {
+		t.Fatal("MCP 未启用时不应枚举目录")
+		return nil
+	})
 
 	rec := httptest.NewRecorder()
 	h.Get(rec, httptest.NewRequest(http.MethodGet, "/admin/v2/mcp/config", nil))
@@ -71,12 +82,27 @@ func TestMCPConfigHandlerDisabled(t *testing.T) {
 	if body.Enabled {
 		t.Fatalf("enabled 应为 false")
 	}
+	if body.ToolCounts.Observer != 0 || body.ToolCounts.Automation != 0 {
+		t.Fatalf("MCP 未启用时 toolCounts 必须为 0，实际 %+v", body.ToolCounts)
+	}
 	// nil 切片须序列化为 []，避免前端为 null 单独分支。
 	if body.TrustedProxyCIDRs == nil || body.AllowedHosts == nil {
 		t.Fatalf("CIDR / Host 列表应为空切片而非 nil，实际 %v / %v", body.TrustedProxyCIDRs, body.AllowedHosts)
 	}
 	if !strings.Contains(rec.Body.String(), `"trustedProxyCidrs":[]`) {
 		t.Fatalf("响应应含空数组而非 null，实际 %s", rec.Body.String())
+	}
+}
+
+func TestMCPDevelopmentModeConfigView(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		h := NewMCPConfigHandler(config.MCPConfig{Enabled: enabled, DevelopmentMode: true})
+		rec := httptest.NewRecorder()
+		h.Get(rec, httptest.NewRequest(http.MethodGet, "/admin/v2/mcp/config", nil))
+		var raw map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil || raw["developmentMode"] != enabled || raw["allowApprovalDecide"] != false {
+			t.Fatalf("应只读回显实际生效的开发模式：%s，%v", rec.Body.String(), err)
+		}
 	}
 }
 
@@ -118,7 +144,7 @@ func TestMCPConfigHandlerResponseKeysAreExact(t *testing.T) {
 	}
 	want := []string{
 		"enabled", "publicBaseUrl", "trustedProxyCidrs", "allowInsecureInternal",
-		"allowedHosts", "allowApprovalDecide", "allowMachineRegister", "productionMode", "directMode",
+		"allowedHosts", "allowApprovalDecide", "allowMachineRegister", "toolCounts", "productionMode", "developmentMode", "directMode",
 	}
 	if len(raw) != len(want) {
 		t.Fatalf("字段数应为 %d，实际 %d：%v", len(want), len(raw), raw)
@@ -126,6 +152,15 @@ func TestMCPConfigHandlerResponseKeysAreExact(t *testing.T) {
 	for _, key := range want {
 		if _, ok := raw[key]; !ok {
 			t.Fatalf("缺少字段 %q，实际 %v", key, raw)
+		}
+	}
+	counts, ok := raw["toolCounts"].(map[string]any)
+	if !ok || len(counts) != 2 {
+		t.Fatalf("toolCounts 字段应仅含 observer / automation，实际 %v", raw["toolCounts"])
+	}
+	for _, key := range []string{"observer", "automation"} {
+		if _, ok := counts[key]; !ok {
+			t.Fatalf("toolCounts 缺少 %q，实际 %v", key, counts)
 		}
 	}
 }
