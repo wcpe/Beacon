@@ -439,6 +439,51 @@ func TestConfigDeliveryToolPrefixesCoverOnlyConfigDomain(t *testing.T) {
 		"beacon.override-sets.publish":    true,
 		"beacon.override-sets.rollback":   true,
 		"beacon.override-sets.delete":     true,
+		// 第二版配置文件与版本链，以及旧配置、文件和覆盖集的独立管理动作。
+		"beacon.config.files.list":            true,
+		"beacon.config.files.get":             true,
+		"beacon.config.trash.list":            true,
+		"beacon.config.scopes.list":           true,
+		"beacon.config.versions.list":         true,
+		"beacon.config.versions.get":          true,
+		"beacon.config.files.validate":        true,
+		"beacon.config.files.effective":       true,
+		"beacon.config.files.diff":            true,
+		"beacon.config.files.create":          true,
+		"beacon.config.files.update":          true,
+		"beacon.config.versions.save":         true,
+		"beacon.config.scopes.remove":         true,
+		"beacon.config.files.trash":           true,
+		"beacon.config.files.restore":         true,
+		"beacon.config.files.purge":           true,
+		"beacon.config.versions.rollback":     true,
+		"beacon.config.list":                  true,
+		"beacon.config.get":                   true,
+		"beacon.config.create":                true,
+		"beacon.config.revisions.list":        true,
+		"beacon.config.revisions.get":         true,
+		"beacon.config.diff":                  true,
+		"beacon.config.gray.list":             true,
+		"beacon.config.gray.abort":            true,
+		"beacon.config.effective":             true,
+		"beacon.config.impact":                true,
+		"beacon.config.reversible.list":       true,
+		"beacon.config.reversible.undo":       true,
+		"beacon.files.list":                   true,
+		"beacon.files.get":                    true,
+		"beacon.files.revisions.list":         true,
+		"beacon.files.revisions.get":          true,
+		"beacon.files.effective":              true,
+		"beacon.override-sets.list":           true,
+		"beacon.override-sets.get":            true,
+		"beacon.override-sets.create":         true,
+		"beacon.override-sets.revisions.list": true,
+		"beacon.override-sets.dry-run":        true,
+	}
+	for name := range allowed {
+		if _, exists := mcpToolSpecByName(name); !exists || !isConfigDeliveryMCPTool(name) {
+			t.Errorf("配置下发工具 %q 未登记或未受功能开关约束", name)
+		}
 	}
 	unexpected := make([]string, 0)
 	for _, spec := range mcpToolCatalog {

@@ -203,3 +203,22 @@ func TestMCPDevelopmentReplayLifecyclePreservesOperationKey(t *testing.T) {
 		t.Fatalf("生命周期票据重放应保留原 operationKey：%v / %v", first, replay)
 	}
 }
+
+func TestMCPDevelopmentReplayCenterTicket(t *testing.T) {
+	for _, kind := range []string{authz.OperationConfigFileTrash, authz.OperationConfigFileRestore, authz.OperationConfigFilePurge, authz.OperationConfigVersionRollback} {
+		req := model.ApprovalRequest{RequestID: "apr_test", OperationKind: kind, OperationKey: kind, ResourceID: "101", Status: model.ApprovalStatusSucceeded, DeciderType: model.ApprovalDeciderMCPDevelopment}
+		first, err := mcpCenterApprovalTicket(req, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, replay, err := mcpDevelopmentReplayResult(&req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range first {
+			if replay[key] != want {
+				t.Errorf("%s 重放时字段 %s 不相符：得到 %v，期望 %v", kind, key, replay[key], want)
+			}
+		}
+	}
+}

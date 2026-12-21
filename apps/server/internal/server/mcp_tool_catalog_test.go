@@ -249,6 +249,7 @@ func riskOrder(level string) int {
 func buildApprovalRegistry() *authz.ApprovalRegistry {
 	registry := authz.NewApprovalRegistry()
 	service.RegisterConfigApprovalAdapters(registry, &service.ConfigService{})
+	service.RegisterConfigCenterApprovalAdapters(registry, &service.ConfigCenterService{})
 	service.RegisterMCPArchiveApproval(registry, &service.ArchiveService{})
 	service.RegisterFileOverrideApprovalAdapters(registry, &service.FileService{}, &service.OverrideSetService{})
 	service.RegisterV2ControlPlaneApprovalAdapters(registry, &service.V2ControlPlaneService{})
@@ -282,7 +283,7 @@ func TestMCPToolCatalogRiskNotBelowDescriptor(t *testing.T) {
 		"message.payload.read": true,
 	}
 	// wantChecked 是「有 kind 的工具数 − 豁免数」的精确值。
-	const wantChecked = 52
+	const wantChecked = 56
 
 	checked := 0
 	exemptSeen := map[string]bool{}

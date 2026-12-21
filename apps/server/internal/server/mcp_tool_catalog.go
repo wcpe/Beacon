@@ -48,6 +48,7 @@ type mcpToolSpec struct {
 // 工具目录集中合并各领域的固定声明，保持同一份索引和部署门禁。
 var mcpToolCatalog = slices.Concat(
 	mcpCoreCatalog, mcpSpaceCatalog, mcpAgentCatalog, mcpObserveCatalog, mcpOperationsCatalog,
+	mcpConfigDomainCatalog,
 )
 
 // 核心工具按发布时的相对顺序保留，以兼容已有客户端。
