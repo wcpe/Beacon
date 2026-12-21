@@ -46,7 +46,6 @@ describe('buildNavItems', () => {
       '/settings', '/system', '/system/version', '/api-keys',
     ])
   })
-  })
 })
 
 describe('filterItems', () => {
