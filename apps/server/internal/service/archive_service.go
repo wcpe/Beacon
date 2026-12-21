@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
@@ -148,8 +149,7 @@ func (s *ArchiveService) CreateJob(mode string, domains []string, operator strin
 //
 // 持 s.mu 做 DB 是**已知例外**（P1-3 的处置），此处记录为什么保留、以及为什么它不构成环：
 //
-//	保留的原因——单飞判据没有 DB 兜底。「至多一个活跃任务」目前只由本处的
-//	`HasActiveJob`（check-then-act）在一个进程内维护，表上**没有**能让数据库来定序的
+//	保留的原因——没有历史行时仍需由进程锁保证首次建单单飞。表上**没有**能让数据库来定序的
 //	唯一约束：活跃集是「status IN (pending,running,cancelling)」这一**条件集合**，而 MySQL
 //	语法不支持部分唯一索引（`CREATE UNIQUE INDEX ... WHERE`）——sqlite 支持，但按方言分叉
 //	建约束会让两库行为不一致，与「业务零方言绑定」的既有取向相悖。
@@ -182,14 +182,6 @@ func (s *ArchiveService) createJobInternal(mode string, domains []string, operat
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	active, err := s.repo.HasActiveJob()
-	if err != nil {
-		return nil, err
-	}
-	if active {
-		return nil, apperr.ErrArchiveJobRunning
-	}
-
 	now := s.now()
 	domainsJSON, _ := json.Marshal(normalizeDomainList(domains))
 	cutoffsJSON, _ := json.Marshal(s.snapshotCutoffs(now))
@@ -198,7 +190,10 @@ func (s *ArchiveService) createJobInternal(mode string, domains []string, operat
 		Domains: string(domainsJSON), Cutoffs: string(cutoffsJSON),
 		Operator: operator, CreatedAt: now,
 	}
-	err = s.hotDB.Transaction(func(tx *gorm.DB) error {
+	err := s.hotDB.Transaction(func(tx *gorm.DB) error {
+		if e := s.requireArchiveIdleInTx(tx); e != nil {
+			return e
+		}
 		if e := s.repo.WithTx(tx).CreateJob(job); e != nil {
 			return e
 		}
@@ -229,21 +224,11 @@ func (s *ArchiveService) RetryJob(id uint, operator string) (*ArchiveJobDetailVi
 	if job.Status != model.ArchiveJobFailed {
 		return nil, apperr.ErrArchiveJobState
 	}
-	active, err := s.repo.HasActiveJob()
-	if err != nil {
-		return nil, err
-	}
-	if active {
-		return nil, apperr.ErrArchiveJobRunning
-	}
-	job.Status = model.ArchiveJobRunning
-	job.Error = ""
-	job.FinishedAt = nil
 	err = s.hotDB.Transaction(func(tx *gorm.DB) error {
-		if e := s.repo.WithTx(tx).SaveJob(job); e != nil {
+		if e := s.requireArchiveIdleInTx(tx); e != nil {
 			return e
 		}
-		return s.auditRepo.WithTx(tx).Create(archiveAudit(model.ActionArchiveJobRetry, job, operator))
+		return s.retryArchiveInTx(tx, job, operator)
 	})
 	if err != nil {
 		return nil, err
@@ -251,6 +236,38 @@ func (s *ArchiveService) RetryJob(id uint, operator string) (*ArchiveJobDetailVi
 	slog.Info("已重试归档任务", "id", id, "操作人", operator)
 	s.wake()
 	return s.jobDetailView(id)
+}
+
+// requireArchiveIdleInTx 将创建和恢复的单飞检查保持到最外层事务提交或回滚。
+// 审批执行器已持有连接，不能再等待进程互斥锁；以保留的首条任务为共同锁点，再用当前读检查活跃集。
+// 首次建单没有历史行也没有可重试任务，仍由原进程锁串行化；SQLite 由单写者事务保证冲突时回滚。
+func (s *ArchiveService) requireArchiveIdleInTx(tx *gorm.DB) error {
+	lock := clause.Locking{Strength: "UPDATE"}
+	var anchor []model.ArchiveJob
+	if err := tx.Clauses(lock).Select("id").Order("id ASC").Limit(1).Find(&anchor).Error; err != nil {
+		return err
+	}
+	active, err := s.repo.WithTx(tx.Clauses(lock)).ActiveJob()
+	if err != nil {
+		return err
+	}
+	if active != nil {
+		return apperr.ErrArchiveJobRunning
+	}
+	return nil
+}
+
+// retryArchiveInTx 两种入口都只推进失败状态，不覆盖任务原有范围、版本和断点。
+func (s *ArchiveService) retryArchiveInTx(tx *gorm.DB, job *model.ArchiveJob, operator string) error {
+	changed, err := s.repo.WithTx(tx).CompareAndSwapStatus(job.ID, model.ArchiveJobFailed, model.ArchiveJobRunning,
+		map[string]any{"error": "", "finished_at": nil})
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return apperr.ErrArchiveJobState
+	}
+	return s.auditRepo.WithTx(tx).Create(archiveAudit(model.ActionArchiveJobRetry, job, operator))
 }
 
 // CancelJob 取消任务（FR-151，spec §4.3）：pending 直接 cancelled；running → cancelling（worker 批次边界收尾 cancelled）。

@@ -517,6 +517,7 @@ func run() error {
 	// 不会在「能力已关闭」的部署上继续写入；终态簿记与善后回调则始终可用。
 	approvalRegistry.SetFeatureGateEnabled(authz.FeatureConfigDelivery, cfg.Features.ConfigDelivery.Enabled)
 	service.RegisterConfigApprovalAdapters(approvalRegistry, configService)
+	service.RegisterMCPArchiveApproval(approvalRegistry, archiveService)
 	service.RegisterSensitiveConfigApprovalAdapter(approvalRegistry, configService, sensitiveAccessGrants)
 	service.RegisterFileOverrideApprovalAdapters(approvalRegistry, fileService, overrideSetService)
 	service.RegisterAPIKeyApprovalAdapters(approvalRegistry, apiKeyService)
