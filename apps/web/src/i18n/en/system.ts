@@ -417,10 +417,28 @@ export const system = {
     resetTitle: 'Key reset',
   },
   mcpClients: {
-    mission:
-      'External agent credentials: OAuth client inventory, profile capability notes, create / rotate / enable / revoke',
+    mission: 'Manage external credentials and inspect each client’s permissions and calls.',
+    scope: 'MCP only',
+    refresh: 'Refresh directory and deployment',
+    search: 'Search clients',
+    placeholder: 'Search name, ID or secret prefix',
+    noMatches: 'No clients found. Adjust the filters or return to the previous page.',
+    tools: 'Available tools',
+    toolCount: '{{count}} tools',
+    capability: 'Capabilities',
+    revokedLimit: 'Revoked clients cannot make new calls. Re-enabling requires approval.',
+    disabledLimit: 'The MCP endpoint is disabled. No clients can connect.',
+    productionLimit: 'Production mode hides critical-risk tools, including machine approval decisions.',
+    unknownTools: 'Tool counts are unavailable. Check the deployment configuration.',
+    boundary: 'Approval boundary',
+    boundaryHint: 'Development mode does not grant decision rights. Machine approvals require a separate setting and are subject to profile and production restrictions.',
+    trail: 'View invocation trail',
+    copyLabel: 'Copy {{label}}',
+    copyFailed: 'Copy failed. Select the value and copy it manually.',
+    dismiss: 'Dismiss notice',
+    writeFailed: 'Operation failed. Check the client status and try again.',
     columns: {
-      displayName: 'Name',
+      displayName: 'Client',
       profile: 'Profile',
       secretPrefix: 'Secret prefix',
       secretVersion: 'Version',
@@ -435,7 +453,7 @@ export const system = {
     profileHint: {
       observer: 'Can only call read-only observation tools; cannot file any change request.',
       automation:
-        'Read-only observation plus low-risk domain writes and submitting / querying / withdrawing its own approval requests; cannot decide approvals.',
+        'Can observe, run authorized domain operations, and submit, inspect or withdraw its own requests. Counts reflect the current tool catalog for this deployment.',
     },
     status: {
       active: 'Active',
@@ -444,14 +462,16 @@ export const system = {
     // Top summary
     summary: {
       total: 'Total clients',
-      active: 'Active',
-      revoked: 'Revoked',
+      matches: 'Total matches',
+      active: 'Active on page',
+      revoked: 'Revoked on page',
+      automation: 'Automation on page',
     },
     empty: 'No MCP clients yet. Click “Request client” to onboard the first external agent',
     loadFail: 'Failed to load MCP clients',
-    listTitle: 'MCP clients',
+    listTitle: 'Client directory',
     detailTitle: 'Client details',
-    selectHint: 'Select a client on the left for details and rotate / enable / revoke actions',
+    selectHint: 'Select a client to inspect its profile, capabilities and restrictions.',
     // Detail fields
     clientId: 'Client ID',
     createdBy: 'Created by',
@@ -492,10 +512,10 @@ export const system = {
     approvalSubmitted: 'Request submitted. It takes effect only after approval in the Approval Center.',
     viewApproval: 'View progress in Approval Center',
     // One-time plaintext
-    plaintextCreatedTitle: 'Client created — save the secret',
-    plaintextRotatedTitle: 'Secret rotated — save the new secret',
+    plaintextCreatedTitle: 'Creation requested — save the secret',
+    plaintextRotatedTitle: 'Rotation requested — save the new secret',
     plaintextDesc:
-      'This is the only time the plaintext secret is shown. Copy and store it securely; it cannot be viewed again after closing. If lost, request another rotation.',
+      'It takes effect only after approval and execution. Copy and store the secret now. Once closed, it cannot be viewed again. If lost, request another rotation.',
     plaintextMissing:
       'This was a duplicate submission, so the server did not generate a new plaintext secret. Request another rotation to obtain one.',
     // Shared actions of the one-time plaintext dialog (reused via plaintext-dialog)
@@ -505,6 +525,14 @@ export const system = {
     // Config card
     config: {
       title: 'MCP endpoint config',
+      expand: 'View deployment config',
+      collapse: 'Hide deployment config',
+      developmentMode: 'MCP development mode',
+      regularMode: 'Standard mode',
+      developmentOnly: 'Development bypass applies only to authorized MCP business calls.',
+      webBoundary: 'Web creation, rotation and re-enabling still require approval. Revocation is immediate.',
+      proxyCidrs: 'Trusted proxy networks',
+      internal: 'Allow internal plaintext connections',
       docsLink: 'Deployment docs',
       docsPathHint: 'Docs path: docs/OPERATIONS.md §9 MCP reverse-proxy acceptance',
       status: 'Status',
@@ -518,7 +546,8 @@ export const system = {
       allowedHosts: 'Host allowlist',
       approvalDecide: 'Approval decision',
       approvalDecideOn: 'automation may decide approvals',
-      approvalDecideOff: 'Only humans may decide approvals',
+      approvalDecideOff: 'Off (machine decisions require separate permission)',
+      approvalDecideInactive: 'Configured but unavailable with this endpoint or production mode.',
       machineRegister: 'Machine registration',
       machineRegisterOn: 'Enabled (registration skips manual approval)',
       machineRegisterOff: 'Disabled',
@@ -534,11 +563,29 @@ export const system = {
   },
   // MCP tool invocation audit trail (FR-241): list + detail; redacted summaries only, never argument bodies
   mcpInvocations: {
-    mission:
-      'Tool invocation trail of external agents: filter by tool / client / result / risk level / reason / time with cursor paging; rejections and critical risk are visible at a glance',
-    listTitle: 'Tool invocation trail',
+    mission: 'Trace calls and execution outcomes. Redacted summaries do not replace domain audits.',
+    listTitle: 'Invocation records',
     detailTitle: 'Invocation details',
-    selectHint: 'Select an invocation row on the left for the full field set and redacted summaries',
+    selectHint: 'Select a call to inspect acceptance and final execution.',
+    readonly: 'Read-only audit',
+    refresh: 'Refresh invocations and details',
+    advanced: 'Advanced',
+    quick: 'Quick view',
+    inspect: 'Inspect this client',
+    redaction: 'Redaction boundary',
+    revokedHistory: 'This client is currently revoked and cannot make new calls. Development mode does not restore access.',
+    acceptance: 'Invocation acceptance',
+    acceptanceHint: 'This is the result of the tool call only. It does not confirm that a change was applied.',
+    policy: 'Execution policy',
+    direct: 'Direct execution',
+    approval: 'Approval workflow',
+    development: 'Development bypass',
+    unknownPolicy: 'Not recorded',
+    request: 'Linked request',
+    final: 'Final execution result',
+    unknownResult: 'No execution result provided',
+    receipt: 'Receipt reference',
+    emptyHint: 'Broaden the filters or refresh after new calls have completed.',
     // Top summary: current page only — the backend returns no total (an exact cross-day count needs a full scan)
     summary: {
       rows: 'Rows on page',
@@ -557,7 +604,7 @@ export const system = {
       reason: 'Reason',
       window: 'Time range',
     },
-    // Time range presets ('all' = no time bound, from/to omitted)
+    // 全部时间不设下界；上界在一次翻页过程中保持不变。
     window: {
       all: 'All time',
       '1h': 'Last hour',
@@ -588,9 +635,8 @@ export const system = {
     },
     columns: {
       createdAt: 'Time',
-      toolName: 'Tool',
-      clientId: 'Client ID',
-      result: 'Result',
+      clientTool: 'Client / tool',
+      result: 'Call result',
       riskLevel: 'Risk level',
       reason: 'Reason',
       duration: 'Duration',
@@ -598,8 +644,9 @@ export const system = {
     // Danger view (hard requirement of FR-241): rejections or critical risk at a glance
     danger: {
       view: 'Dangerous calls only',
-      hint:
-        'Narrows the current result set to calls that were rejected or carry critical risk; dangerous rows are highlighted in red',
+      quick: 'Rejected or critical',
+      page: '{{count}} on page',
+      hint: 'The server selects rejected or critical-risk calls within the current filters before pagination.',
       empty: 'No rejected or critical-risk calls in the current result set',
     },
     empty: 'No tool invocations match the current filters',

@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { http, HttpResponse } from 'msw'
 
+import { fetchMcpClients } from '../../api/mcp'
+import { i18next } from '../../i18n'
 import McpClientsPage from '../../pages/mcp-clients'
 import { createTestServer, renderPage, useScenario } from './harness'
 
@@ -52,10 +54,18 @@ describe('/mcp-clients MCP 客户端页', () => {
     useScenario('normal')
     renderPage(<McpClientsPage />)
 
-    expect(await screen.findByText('MCP 入口配置')).toBeInTheDocument()
-    expect(await screen.findByText('https://beacon.example.com')).toBeInTheDocument()
-    expect(await screen.findByText('反向代理')).toBeInTheDocument()
-    // 启动项提示常驻，避免误以为可在页面修改
+    expect(screen.getByRole('heading', { level: 1, name: 'MCP 客户端' })).toBeVisible()
+    expect(await screen.findByText('MCP 入口配置')).toBeVisible()
+    expect(await screen.findByText('https://beacon.example.com')).toBeVisible()
+    expect(await screen.findByText('反向代理')).toBeVisible()
+    const toggle = screen.getByRole('button', { name: '查看接入配置' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('机器注册')).toBeNull()
+    await userEvent.setup().click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('10.0.0.0/8, 172.16.0.0/12')).toBeVisible()
+    expect(screen.getByText('automation 可执行审批决定')).toBeVisible()
+    // 展开完整配置后说明必须通过启动项修改
     expect(
       screen.getByText('这些是启动项：修改需编辑配置文件并重启控制面，管理台不提供写入。'),
     ).toBeInTheDocument()
@@ -111,8 +121,12 @@ describe('/mcp-clients MCP 客户端页', () => {
     await user.click(within(dialog).getByRole('button', { name: '提交申请' }))
 
     // 一次性明文弹窗：secret 只此一次可见
-    expect(await screen.findByText('客户端已创建，请保存 secret')).toBeInTheDocument()
-    expect(screen.getByText('mcs_plaintext_once')).toBeInTheDocument()
+    expect(await screen.findByText('创建申请已提交，请保存 secret')).toBeVisible()
+    expect(screen.getByText('mcs_plaintext_once')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '我已保存' }))
+    expect(screen.queryByText('mcs_plaintext_once')).toBeNull()
+    expect(screen.getByRole('link', { name: '前往审批中心查看进度' })).toHaveAttribute('href', '/approvals/apr_mcp_create')
+    expect(screen.getByText('申请已提交，需在审批中心批准后才会生效。')).toBeVisible()
   })
 
   it('提审响应缺失明文时给出重新申请提示（不静默）', async () => {
@@ -169,6 +183,46 @@ describe('/mcp-clients MCP 客户端页', () => {
     expect(screen.queryByRole('button', { name: '轮换 secret' })).not.toBeInTheDocument()
   })
 
+  it('开发模式下 Web 重新启用仍提交带原因的审批申请，不显示明文且状态仍为吊销', async () => {
+    useScenario('huge')
+    const requests: string[] = []
+    server.use(http.post('/admin/v2/mcp-clients/:clientId/enable', async ({ request }) => {
+      requests.push(request.headers.get('Idempotency-Key') ?? '')
+      expect(await request.clone().json()).toEqual({ reason: '恢复接入' })
+    }))
+    const user = userEvent.setup()
+    renderPage(<McpClientsPage />)
+    await user.click(await screen.findByText('外部集成 01'))
+    await user.click(await screen.findByRole('button', { name: '重新启用' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByRole('button', { name: '提交申请' })).toBeDisabled()
+    await user.type(dialog.getByLabelText('审批原因'), '恢复接入')
+    await user.click(dialog.getByRole('button', { name: '提交申请' }))
+    expect(await screen.findByRole('link', { name: '前往审批中心查看进度' })).toHaveAttribute('href', expect.stringMatching(/^\/approvals\/apr_mcp_/))
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(within(screen.getByRole('complementary')).getByText('已吊销')).toBeVisible()
+  })
+
+  it('英文目录清楚标注客户端角色、可用工具与控制台审批边界', async () => {
+    useScenario('normal')
+    const original = i18next.language
+    await i18next.changeLanguage('en')
+    try {
+      const view = renderPage(<McpClientsPage />)
+      expect(screen.getByRole('heading', { name: 'MCP clients', level: 1 })).toBeVisible()
+      await userEvent.setup().click(await screen.findByText('发布验证端'))
+      const panel = within(await screen.findByRole('complementary', { name: 'Client details' }))
+      expect(await panel.findByText('248 tools')).toBeVisible()
+      expect(panel.getByText(/Development mode does not grant decision rights/)).toBeVisible()
+      expect(panel.getByRole('link', { name: 'View invocation trail' })).toBeVisible()
+      view.unmount()
+    } finally {
+      await i18next.changeLanguage(original)
+    }
+  })
+
   it('轮换需要填写原因并带幂等键，成功后展示新明文', async () => {
     useScenario('normal')
     server.use(
@@ -198,7 +252,7 @@ describe('/mcp-clients MCP 客户端页', () => {
     await user.type(within(dialog).getByLabelText('审批原因'), '凭据疑似泄露')
     await user.click(within(dialog).getByRole('button', { name: '提交申请' }))
 
-    expect(await screen.findByText('secret 已轮换，请保存新 secret')).toBeInTheDocument()
+    expect(await screen.findByText('轮换申请已提交，请保存新 secret')).toBeInTheDocument()
     expect(screen.getByText('mcs_rotated_once')).toBeInTheDocument()
   })
 
@@ -238,18 +292,91 @@ describe('/mcp-clients MCP 客户端页', () => {
     })
   })
 
-  it('超大场景渲染全部客户端且列表自区滚动（不无限增高）', async () => {
+  it('超量目录按服务端总数翻页；筛选查到末页记录，重置到首页并清除旧详情', async () => {
     useScenario('huge')
+    const user = userEvent.setup()
+    const calls: URLSearchParams[] = []
+    server.use(http.get('/admin/v2/mcp-clients', ({ request }) => {
+      calls.push(new URL(request.url).searchParams)
+    }))
     renderPage(<McpClientsPage />)
-
-    // 60 条全部渲染（列表在 ListCard 的自区滚动容器内，页面本身不无限增高）
+    expect(await screen.findByText('外部集成 01')).toBeVisible()
+    expect(screen.getAllByRole('row')).toHaveLength(21)
+    expect(screen.queryByText('外部集成 60')).toBeNull()
+    expect(screen.getByText('客户端总数').parentElement).toHaveTextContent('60')
+    expect(screen.getByText('第 1 / 3 页 · 共 60 条')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '下一页' }))
+    const row = await screen.findByRole('row', { name: /外部集成 21/ })
+    row.focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('complementary', { name: '客户端详情' })).toBeVisible()
+    await user.type(screen.getByLabelText('搜索客户端'), '集成 60')
+    expect(await screen.findByText('外部集成 60')).toBeVisible()
+    expect(screen.queryByRole('complementary', { name: '客户端详情' })).toBeNull()
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    await user.click(screen.getByRole('combobox', { name: '角色' }))
+    await user.click(await screen.findByRole('option', { name: '只读' }))
+    await user.click(screen.getByRole('combobox', { name: '状态' }))
+    await user.click(await screen.findByRole('option', { name: '生效' }))
     await waitFor(() => {
-      expect(screen.getByText('外部集成 01')).toBeInTheDocument()
+      expect(Object.fromEntries(calls.at(-1) ?? [])).toMatchObject({
+        keyword: '集成 60', profile: 'observer', status: 'active', page: '1', pageSize: '20',
+      })
     })
-    expect(screen.getByText('外部集成 60')).toBeInTheDocument()
-    expect(screen.getAllByRole('row').length).toBeGreaterThan(50)
-    // 汇总条给出上界事实，便于运维判断量级
-    expect(screen.getByText('客户端总数')).toBeInTheDocument()
+    expect(await screen.findByText('外部集成 60')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '重置筛选' }))
+    expect(await screen.findByText('外部集成 01')).toBeVisible()
+  })
+
+  it('深链按 ID 读取不在第一页的客户端，工具数来自部署配置，开发免审不影响 Web', async () => {
+    useScenario('huge')
+    const id = `mcp_huge057${'x'.repeat(20)}`
+    server.use(http.get('/admin/v2/mcp/config', () => HttpResponse.json({
+      enabled: true, trustedProxyCidrs: [], allowedHosts: [], developmentMode: true, productionMode: false,
+      allowApprovalDecide: false, toolCounts: { observer: 13, automation: 157 },
+    })))
+    renderPage(<McpClientsPage />, `/mcp-clients?client=${id}`)
+    const panel = await screen.findByRole('complementary', { name: '客户端详情' })
+    expect(await within(panel).findByText('外部集成 58')).toBeVisible()
+    expect(await within(panel).findByText('157 个')).toBeVisible()
+    expect(within(panel).getByRole('link', { name: '查看调用流水' })).toHaveAttribute('href', `/mcp-invocations?client=${id}`)
+    expect(screen.getByText(/开发免审仅作用于 MCP 业务调用/)).toBeVisible()
+    expect(screen.getByText(/Web 创建、轮换与启用仍需人工审批/)).toBeVisible()
+    expect(within(panel).getByText(/不授予审批决定权限/)).toBeVisible()
+    await userEvent.setup().keyboard('{Escape}')
+    expect(screen.queryByRole('complementary', { name: '客户端详情' })).toBeNull()
+  })
+
+  it('生产模式隐藏关键工具，已吊销客户端不能使用角色目录中的工具', async () => {
+    useScenario('normal')
+    server.use(http.get('/admin/v2/mcp/config', () => HttpResponse.json({
+      enabled: true, trustedProxyCidrs: [], allowedHosts: [], productionMode: true, developmentMode: false,
+      allowApprovalDecide: true, toolCounts: { observer: 10, automation: 30 },
+    })))
+    renderPage(<McpClientsPage />)
+    await userEvent.setup().click(await screen.findByText('内网自动化平台'))
+    const panel = await screen.findByRole('complementary', { name: '客户端详情' })
+    expect(await within(panel).findByText('0 个')).toBeVisible()
+    expect(within(panel).getByText(/已吊销，无法发起新调用/)).toBeVisible()
+    expect(within(panel).getByText(/生产模式隐藏关键风险工具/)).toBeVisible()
+    expect(within(panel).queryByText('automation 可执行审批决定')).toBeNull()
+  })
+
+  it('旧接口无总数和工具数时保留列表与角色说明，不把当前页当全量或推算权限', async () => {
+    useScenario('normal')
+    const { items } = await fetchMcpClients()
+    server.use(
+      http.get('/admin/v2/mcp-clients', () => HttpResponse.json({ items })),
+      http.get('/admin/v2/mcp/config', () => HttpResponse.json({
+        enabled: true, trustedProxyCidrs: [], allowedHosts: [], productionMode: false, developmentMode: false,
+      })),
+    )
+    renderPage(<McpClientsPage />)
+    await userEvent.setup().click(await screen.findByText('巡检观测端'))
+    expect(screen.getByText('客户端总数').parentElement).toHaveTextContent('—')
+    expect(screen.queryByRole('button', { name: '下一页' })).toBeNull()
+    expect(await screen.findByText(/未取得当前部署的工具数/)).toBeVisible()
+    expect(screen.getByText(/只能调用只读观测工具/)).toBeVisible()
   })
 
   it('列表失败但配置正常时，配置卡不受影响（独立降级）', async () => {

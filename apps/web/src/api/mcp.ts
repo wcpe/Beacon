@@ -11,8 +11,10 @@ import type {
   MCPClientApprovalTicket,
   MCPClientItem,
   MCPClientListResponse,
+  MCPClientProfile,
+  MCPClientStatus,
   MCPConfigView,
-  MCPInvocationItem,
+  MCPInvocationDetail,
   MCPInvocationListResponse,
   MCPInvocationReason,
   MCPInvocationResult,
@@ -23,9 +25,17 @@ import { ApiClientError, buildQuery, request } from './cluster'
 
 export { ApiClientError }
 
-/** MCP 客户端全量列表（按创建时间倒序；客户端量天然有限，不做分页）。 */
-export function fetchMcpClients(): Promise<MCPClientListResponse> {
-  return request('GET', '/admin/v2/mcp-clients')
+export interface MCPClientQuery {
+  keyword?: string
+  profile?: MCPClientProfile
+  status?: MCPClientStatus
+  page?: number
+  pageSize?: number
+}
+
+/** 客户端目录先筛选后分页。不传任何查询参数时保留全量读取语义。 */
+export function fetchMcpClients(query: MCPClientQuery = {}): Promise<MCPClientListResponse> {
+  return request('GET', `/admin/v2/mcp-clients${buildQuery({ ...query })}`)
 }
 
 /** 单个客户端脱敏详情。 */
@@ -92,6 +102,8 @@ export interface MCPInvocationQuery {
   /** 客户端 ID 精确匹配（权威值取自认证主体） */
   clientId?: string
   result?: MCPInvocationResult
+  /** 服务端在游标分页之前选出「被拒或关键风险」的记录，再与其他筛选条件求交。 */
+  dangerOnly?: boolean
   riskLevel?: MCPInvocationRiskLevel
   /** 原因码精确匹配；成功行为空串，故空串等价于不筛选 */
   reason?: MCPInvocationReason
@@ -110,6 +122,6 @@ export function fetchMCPInvocations(query: MCPInvocationQuery): Promise<MCPInvoc
 }
 
 /** 单条调用流水详情（流水页行点击）；非法 ID 与不存在一律 404，后端不区分。 */
-export function fetchMCPInvocation(invocationId: string): Promise<MCPInvocationItem> {
+export function fetchMCPInvocation(invocationId: string): Promise<MCPInvocationDetail> {
   return request('GET', `/admin/v2/mcp/invocations/${encodeURIComponent(invocationId)}`)
 }

@@ -10,7 +10,9 @@
 // - MCP 入口配置全部是启动项（改后须重启控制面），管理面只读。
 // - 工具调用流水只记**脱敏摘要**：参数正文与结果正文都不入库（末尾 §调用流水 有逐字段约束）。
 
-/** capability bundle：observer 仅只读；automation 含低风险写入与提交本人审批申请 */
+import type { ApprovalStatus } from './approval'
+
+/** 能力档位：observer 仅只读；automation 含低风险写入与提交本人审批申请 */
 export type MCPClientProfile = 'observer' | 'automation'
 
 /** active 可换 token；revoked 不能换 token，重新启用需审批 */
@@ -35,6 +37,8 @@ export interface MCPClientItem {
 
 export interface MCPClientListResponse {
   items: MCPClientItem[]
+  /** 经过全部条件过滤、尚未分页的条数；旧版全量接口可能不返回。 */
+  total?: number
 }
 
 /**
@@ -75,6 +79,10 @@ export interface MCPConfigView {
    * 与可提权（凭据签发轮换、机器自批审批）的那一档。
    */
   productionMode: boolean
+  /** 实际生效的部署级 MCP 开发免审策略；不赋予审批决定权限，入口未启用时为关闭。 */
+  developmentMode: boolean
+  /** 当前部署下各角色的可发现工具数，由服务端目录计算；旧版本缺失时不能等同于零。 */
+  toolCounts?: Record<MCPClientProfile, number>
   /** true = 内网明文直连（无 TLS 反代）；false = 经受信反向代理 */
   directMode: boolean
 }
@@ -136,6 +144,9 @@ export interface MCPInvocationItem {
   toolName: string
   riskLevel: MCPInvocationRiskLevel
   result: MCPInvocationResult
+  /** 当次调用留下的关联标识和执行方式；历史记录缺失时不从当前部署策略推断。 */
+  approvalRequestId?: string
+  executionPolicy?: '' | 'direct' | 'approval' | 'mcp.development-mode'
   /** 成功为空串；其余取值见 {@link MCPInvocationReason} */
   reason: MCPInvocationReason
   /** 目标标识摘要 `k1=v1;k2=v2`（白名单键，≤255 字符）；无可用标量时为空串 */
@@ -154,6 +165,13 @@ export interface MCPInvocationItem {
   errorSummary: string
   /** 调用完成时刻，RFC3339（毫秒精度，UTC） */
   createdAt: string
+}
+
+/** 仅详情按关联申请补充真实执行进度与脱敏引用；调用成功并不代表审批执行成功。 */
+export interface MCPInvocationDetail extends MCPInvocationItem {
+  executionStatus?: ApprovalStatus
+  resultRef?: string
+  failureSummary?: string
 }
 
 /**

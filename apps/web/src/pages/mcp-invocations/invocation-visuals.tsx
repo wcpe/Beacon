@@ -41,6 +41,17 @@ export function RiskBadge({ level }: { level: MCPInvocationRiskLevel }) {
   return <Badge variant={tone}>{t(`system.mcpInvocations.riskLevel.${level}`)}</Badge>
 }
 
+// 只按当次流水的策略字段显示。旧记录没有策略时，不能用调用结果或当前部署开关反推。
+export function ExecutionPolicy({ policy }: { policy: MCPInvocationItem['executionPolicy'] }) {
+  const { t } = useTranslation()
+  switch (policy) {
+    case 'direct': return <span>{t('system.mcpInvocations.direct')}</span>
+    case 'approval': return <span>{t('system.mcpInvocations.approval')}</span>
+    case 'mcp.development-mode': return <span className="font-medium text-brand">{t('system.mcpInvocations.development')}</span>
+    default: return <span className="text-ink-4">{t('system.mcpInvocations.unknownPolicy')}</span>
+  }
+}
+
 /**
  * 原因标签：`result=ok` 恒为空串（成功无原因），此处回落为占位符；
  * 后端枚举若新增取值，用 defaultValue 回退原文，避免界面出现裸 i18n key。

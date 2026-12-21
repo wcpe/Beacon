@@ -407,10 +407,29 @@ export const system = {
     resetTitle: '密钥已重置',
   },
   mcpClients: {
-    mission: '外部 Agent 接入凭据：OAuth 客户端清单、profile 能力说明、创建 / 轮换 / 启用 / 吊销',
+    mission: '管理外部调用方的凭据，查看每个客户端的权限和调用记录。',
+    scope: '仅作用于 MCP',
+    refresh: '刷新目录和接入配置',
+    search: '搜索客户端',
+    placeholder: '搜索名称、ID 或 secret 前缀',
+    noMatches: '未找到匹配的客户端，请调整筛选或返回上一页。',
+    tools: '可用工具',
+    toolCount: '{{count}} 个',
+    capability: '能力说明',
+    revokedLimit: '已吊销，无法发起新调用。重新启用需审批。',
+    disabledLimit: 'MCP 入口未启用，所有客户端均不可连接。',
+    productionLimit: '生产模式隐藏关键风险工具，包括机器审批决定。',
+    unknownTools: '未取得当前部署的工具数。请检查接入配置。',
+    boundary: '审批边界',
+    boundaryHint: '开发模式不授予审批决定权限。机器审批由独立开关控制，仍受角色与生产模式限制。',
+    trail: '查看调用流水',
+    copyLabel: '复制{{label}}',
+    copyFailed: '复制失败，请手动选择并复制。',
+    dismiss: '关闭提示',
+    writeFailed: '操作失败，请核对客户端状态并重试。',
     columns: {
-      displayName: '名称',
-      profile: 'profile',
+      displayName: '客户端',
+      profile: '角色',
       secretPrefix: 'Secret 前缀',
       secretVersion: '版本',
       status: '状态',
@@ -423,7 +442,7 @@ export const system = {
     // profile 能力说明（详情面板）：与后端 capability bundle 一一对应
     profileHint: {
       observer: '只能调用只读观测工具，不能发起任何变更申请。',
-      automation: '含只读观测 + 低风险领域写入 + 提交/查询/撤回本人审批申请；不能执行审批决定。',
+      automation: '可使用观测工具、执行已授权的领域操作，并提交、查询或撤回自己的申请。工具数按当前部署的可发现目录计算。',
     },
     status: {
       active: '生效',
@@ -432,14 +451,16 @@ export const system = {
     // 顶部汇总
     summary: {
       total: '客户端总数',
-      active: '生效',
-      revoked: '已吊销',
+      matches: '筛选总数',
+      active: '本页生效',
+      revoked: '本页已吊销',
+      automation: '本页自动化',
     },
     empty: '暂无 MCP 客户端，点击「申请创建客户端」接入第一个外部 Agent',
     loadFail: 'MCP 客户端列表加载失败',
-    listTitle: 'MCP 客户端',
+    listTitle: '客户端目录',
     detailTitle: '客户端详情',
-    selectHint: '点击左侧客户端查看详情与轮换 / 启用 / 吊销操作',
+    selectHint: '选择一个客户端查看角色、能力与边界。',
     // 详情字段
     clientId: 'Client ID',
     createdBy: '创建人',
@@ -477,9 +498,9 @@ export const system = {
     approvalSubmitted: '申请已提交，需在审批中心批准后才会生效。',
     viewApproval: '前往审批中心查看进度',
     // 一次性明文
-    plaintextCreatedTitle: '客户端已创建，请保存 secret',
-    plaintextRotatedTitle: 'secret 已轮换，请保存新 secret',
-    plaintextDesc: '这是唯一一次显示明文 secret，请立即复制妥善保存，关闭后无法再次查看；遗失只能重新申请轮换。',
+    plaintextCreatedTitle: '创建申请已提交，请保存 secret',
+    plaintextRotatedTitle: '轮换申请已提交，请保存新 secret',
+    plaintextDesc: '审批通过并执行后才会生效。明文 secret 仅显示这一次，请立即复制妥善保存，关闭后无法再次查看；遗失只能重新申请轮换。',
     plaintextMissing: '该申请为重复提交，服务端未生成新的明文 secret。请重新申请轮换以获取新明文。',
     // 一次性明文弹窗的通用动作（与 plaintext-dialog 共用）
     copy: '复制',
@@ -488,6 +509,14 @@ export const system = {
     // 配置卡
     config: {
       title: 'MCP 入口配置',
+      expand: '查看接入配置',
+      collapse: '收起接入配置',
+      developmentMode: 'MCP 开发模式',
+      regularMode: '常规模式',
+      developmentOnly: '开发免审仅作用于 MCP 业务调用。',
+      webBoundary: 'Web 创建、轮换与启用仍需人工审批，吊销立即生效。',
+      proxyCidrs: '可信反向代理网段',
+      internal: '允许内网明文直连',
       docsLink: '查看部署文档',
       docsPathHint: '文档路径：docs/OPERATIONS.md §9 MCP 反向代理验收',
       status: '状态',
@@ -501,7 +530,8 @@ export const system = {
       allowedHosts: 'Host 白名单',
       approvalDecide: '审批决定',
       approvalDecideOn: 'automation 可执行审批决定',
-      approvalDecideOff: '仅人类可执行审批决定',
+      approvalDecideOff: '已关闭（机器审批为独立权限）',
+      approvalDecideInactive: '已配置开启，当前入口或生产模式限制其使用。',
       machineRegister: '机器注册',
       machineRegisterOn: '已开启（注册跳过人工审批）',
       machineRegisterOff: '已关闭',
@@ -515,11 +545,29 @@ export const system = {
   },
   // MCP 工具调用流水（FR-241）：列表 + 详情；只读脱敏摘要，参数正文不入库也不可见
   mcpInvocations: {
-    mission:
-      '外部 Agent 的工具调用流水：按工具 / 客户端 / 结果 / 风险等级 / 原因 / 时间筛选，游标分页；被拒与关键风险一眼可见',
-    listTitle: '工具调用流水',
+    mission: '追踪调用受理与最终执行结果。这里只显示脱敏摘要，不替代业务审计。',
+    listTitle: '调用记录',
     detailTitle: '调用详情',
-    selectHint: '点击左侧调用行查看完整字段与脱敏摘要',
+    selectHint: '选择一条流水，查看受理与最终执行结果。',
+    readonly: '只读审计',
+    refresh: '刷新流水与详情',
+    advanced: '高级选项',
+    quick: '快捷视图',
+    inspect: '查看该客户端',
+    redaction: '脱敏边界',
+    revokedHistory: '此客户端当前已吊销，不能发起新调用。开发模式也不会恢复权限。',
+    acceptance: '调用受理',
+    acceptanceHint: '此处仅表示工具调用的处理结果，不能据此判断变更是否已执行。',
+    policy: '执行方式',
+    direct: '直接执行',
+    approval: '审批执行',
+    development: '开发免审',
+    unknownPolicy: '未记录',
+    request: '关联申请',
+    final: '最终执行结果',
+    unknownResult: '未提供执行结果',
+    receipt: '回执引用',
+    emptyHint: '可放宽筛选条件，或在新调用完成后刷新。',
     // 顶部汇总：均为**当前页**统计——后端不返回总数（跨日表精确总数需全扫），故不给出全局口径
     summary: {
       rows: '本页条数',
@@ -538,7 +586,7 @@ export const system = {
       reason: '原因',
       window: '时间范围',
     },
-    // 时间范围预设（'all' = 不限时间，不传 from/to）
+    // 全部时间不设下界；上界在一次翻页过程中保持不变。
     window: {
       all: '全部时间',
       '1h': '近 1 小时',
@@ -569,9 +617,8 @@ export const system = {
     },
     columns: {
       createdAt: '时间',
-      toolName: '工具名',
-      clientId: '客户端 ID',
-      result: '结果',
+      clientTool: '客户端 / 工具',
+      result: '调用结果',
       riskLevel: '风险等级',
       reason: '原因',
       duration: '耗时',
@@ -579,7 +626,9 @@ export const system = {
     // 危险操作视图（PRD FR-241 硬要求）：被拒或关键风险一眼可见
     danger: {
       view: '仅看危险操作',
-      hint: '在当前筛选结果内收窄为「被拒」或「关键风险（critical）」的调用；危险行整行标红',
+      quick: '被拒或关键风险',
+      page: '本页 {{count}}',
+      hint: '在当前筛选结果内收窄为「被拒」或「关键风险」的调用，服务端先筛选再分页。',
       empty: '当前筛选结果内没有被拒或关键风险调用',
     },
     empty: '当前条件下无工具调用流水',
