@@ -48,6 +48,18 @@ export interface ApprovalRequest {
   requestReason: string
   safeSummary: string
   frozenPayloadSha256: string
+  /**
+   * 脱敏后的冻结载荷（仅详情接口输出）：审批人据此看到「要做什么」的结构化参数。
+   * 服务端已做集中脱敏（敏感 key 替换 + 超长截断 + 深度上限），前端只按白名单取键渲染，
+   * 绝不整段透出；历史申请可能缺失该字段，所有消费点必须有回落。
+   */
+  frozenPayload?: Record<string, unknown>
+  /** 执行前校验说明（服务端投影）；无则为空，前端按「一行小字」展示。 */
+  preconditionSummary?: string
+  /** 执行失败摘要；仅在 failed 终态有值，前端置顶展示（比埋时间线 note 更醒目）。 */
+  failureSummary?: string | null
+  /** 执行尝试次数；缺失表示服务端未投影，前端不展示 0 次的假象。 */
+  attempt?: number
   evidenceStatus?: ApprovalEvidenceStatus
   driftStatus?: ApprovalDriftStatus
   frozenPayloadSummary?: ApprovalSnapshotLine[]
@@ -78,6 +90,23 @@ export interface ApprovalRequest {
 }
 
 export type ApprovalListResponse = Paged<ApprovalRequest>
+
+/** 批量拒绝单条结果：逐条继续式执行，单条失败不阻断其余。 */
+export interface ApprovalBatchRejectResultItem {
+  requestId: string
+  ok: boolean
+  error?: string
+}
+
+/** POST /admin/v2/approval-requests/batch-reject 请求体：非空、≤50 条、reason 必填。 */
+export interface ApprovalBatchRejectRequest {
+  requestIds: string[]
+  reason: string
+}
+
+export interface ApprovalBatchRejectResponse {
+  results: ApprovalBatchRejectResultItem[]
+}
 
 /** 仅演示模式的领域入口申请载荷；生产仍由领域 adapter 规范化。 */
 export interface DemoApprovalRequestInput {

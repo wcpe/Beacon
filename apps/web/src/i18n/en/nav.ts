@@ -6,6 +6,8 @@ export const nav = {
     cluster: 'Cluster',
     observability: 'Observability',
     delivery: 'Delivery',
+    // 任务：无分组标题的顶层项（运维总览 / 全局审批）在命令面板里的副标题
+    task: 'Tasks',
     system: 'System',
   },
   dashboard: 'Dashboard',

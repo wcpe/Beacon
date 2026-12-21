@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { setupServer } from 'msw/node'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { SystemStatus } from '@beacon/contracts'
+import { allHandlers } from '@beacon/devmock'
 
 import AppShell from '../shell/app-shell'
 import DocumentTitle from '../shell/document-title'
@@ -142,13 +144,19 @@ describe('全站路由', () => {
 })
 
 describe('侧栏导航', () => {
-  it('含顶层运维总览与四个大域分组标题', () => {
+  it('含顶层运维总览 / 审批与四个大域分组标题', () => {
     renderAt('/dashboard')
     const nav = desktopSidebar()
     expect(nav.getByRole('link', { name: '运维总览' })).toBeInTheDocument()
+    // 全局审批已升为顶层项：紧跟运维总览，不再挂在交付域下
+    expect(nav.getByRole('link', { name: '审批' })).toHaveAttribute('href', '/approvals')
     for (const group of ['集群', '可观测', '交付', '系统']) {
       expect(nav.getByText(group)).toBeInTheDocument()
     }
+    // 顶层项必须先于所有分组标题出现
+    const links = nav.getAllByRole('link').map((el) => el.getAttribute('href'))
+    expect(links[0]).toBe('/dashboard')
+    expect(links[1]).toBe('/approvals')
   })
 
   it('交付大域挂文件资产 / 配置中心 / 变更单 / 交付历史四页', () => {
@@ -170,6 +178,55 @@ describe('侧栏导航', () => {
     const nav = desktopSidebar()
     expect(nav.getByRole('link', { name: '配置中心' })).toHaveAttribute('aria-current', 'page')
     expect(nav.getByRole('link', { name: '变更单' })).not.toHaveAttribute('aria-current')
+  })
+
+  it('审批工作台自动选中首行后，审批入口仍是当前页', async ({ onTestFinished }) => {
+    const server = setupServer(...allHandlers)
+    server.listen({ onUnhandledRequest: 'error' })
+    onTestFinished(() => {
+      server.close()
+    })
+    renderAt('/approvals')
+    const nav = desktopSidebar()
+    expect(nav.getByRole('link', { name: '审批' })).toHaveAttribute('aria-current', 'page')
+
+    // 等待工作台真正进入详情子路由，避免只测到列表返回前的初始高亮。
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="approval-card"]')).toHaveAttribute('aria-current', 'true')
+    })
+    expect(nav.getByRole('link', { name: '审批' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it.each(['展开侧栏', '折叠图标轨', '移动抽屉'])('直达审批详情时%s保留高亮与交互反馈，切页后取消高亮', async (mode) => {
+    const user = userEvent.setup()
+    useShellStore.setState({ sidebarCollapsed: false, mobileNavOpen: false })
+    renderAt('/approvals/req-1')
+    if (mode === '折叠图标轨') await user.click(screen.getByRole('button', { name: '收起导航' }))
+    if (mode === '移动抽屉') await user.click(screen.getByRole('button', { name: '打开导航' }))
+    const slot = mode === '移动抽屉' ? 'mobile-sidebar' : 'desktop-sidebar'
+    const sidebar = document.querySelector<HTMLElement>(`[data-slot="${slot}"]`)
+    if (!sidebar) throw new Error(`未找到${mode}`)
+    if (mode === '移动抽屉') expect(sidebar).toHaveAttribute('data-open', 'true')
+    else expect(sidebar).toHaveAttribute('data-collapsed', String(mode === '折叠图标轨'))
+    const nav = within(sidebar)
+    const overview = nav.getByRole('link', { name: '运维总览' })
+    const approvals = nav.getByRole('link', { name: '审批' })
+    expect(approvals).toHaveAttribute('aria-current', 'page')
+    expect(approvals).toHaveClass('bg-sidebar-accent', 'hover:bg-brand-100')
+    overview.focus()
+    await user.tab()
+    expect(approvals).toHaveFocus()
+    expect(approvals).toHaveClass('focus-visible:ring-2', 'focus-visible:ring-sidebar-ring')
+
+    await user.click(overview)
+    expect(overview).toHaveAttribute('aria-current', 'page')
+    expect(approvals).not.toHaveAttribute('aria-current')
+    expect(approvals).not.toHaveClass('bg-sidebar-accent')
+  })
+
+  it.each(['/changes/history', '/system/version'])('%s 只高亮自己的入口，不误选父级', (path) => {
+    renderAt(path)
+    expect(desktopSidebar().getByRole('link', { current: 'page' })).toHaveAttribute('href', path)
   })
 })
 
@@ -196,13 +253,30 @@ describe('单层页眉（FR-187）', () => {
     expect(screen.getByRole('button', { name: '观测环境' })).toBeInTheDocument()
   })
 
-  it('审批页不再有品牌徽标特判：同样渲染观测范围选择器', () => {
+  it('审批页用静态「全局审批」范围标记替代观测范围选择器', () => {
     renderAt('/approvals')
-    // 页眉布局全站统一：环境 / 命名空间选择器固定在段 2 最左
-    expect(observationScopeFilter()).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '观测环境' })).toBeInTheDocument()
-    // 旧的「全局审批」徽标已移除（页面内部筛选逻辑不受影响）
+    // 审批是全局闸门：不继承观测环境 / 命名空间范围
+    expect(document.querySelector('[data-slot="observation-scope-filter"]')).toBeNull()
+    expect(screen.queryByRole('button', { name: '观测环境' })).toBeNull()
+    // 新的静态范围标记：非交互、只读
+    const scope = document.querySelector('[data-slot="global-approval-scope"]')
+    expect(scope).not.toBeNull()
+    expect(scope).toHaveTextContent('全局审批')
+    expect(scope?.closest('button')).toBeNull()
+    // 旧的「全局审批」徽标仍不存在
     expect(document.querySelector('[data-slot="global-approval-header"]')).toBeNull()
+  })
+
+  it('审批详情深链沿用同一范围标记', () => {
+    renderAt('/approvals/req-1')
+    expect(document.querySelector('[data-slot="global-approval-scope"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="observation-scope-filter"]')).toBeNull()
+  })
+
+  it('非审批页面仍渲染观测范围选择器且不出现审批范围标记', () => {
+    renderAt('/dashboard')
+    expect(document.querySelector('[data-slot="observation-scope-filter"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="global-approval-scope"]')).toBeNull()
   })
 })
 

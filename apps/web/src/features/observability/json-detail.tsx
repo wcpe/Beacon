@@ -4,6 +4,8 @@ import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@beacon/ui'
+
 interface JsonDetailProps {
   // 原始 JSON 文本（或非 JSON 原文）
   raw: string
@@ -148,14 +150,16 @@ export default function JsonDetail({
           </table>
         </div>
       ) : null}
-      <details className="group">
-        <summary className="cursor-pointer text-[11px] text-ink-4 hover:text-ink-2">
+      <Collapsible className="gap-1">
+        <CollapsibleTrigger level="plain" className="text-[11px] text-ink-4">
           {t('observability.common.jsonRaw', { defaultValue: '查看原文' })}
-        </summary>
-        <pre className="mt-1 max-h-40 overflow-auto rounded-lg bg-secondary/60 px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-2">
-          {typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2)}
-        </pre>
-      </details>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <pre className="max-h-40 overflow-auto rounded-lg bg-secondary/60 px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-2">
+            {typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2)}
+          </pre>
+        </CollapsibleContent>
+      </Collapsible>
     </div>
   )
 }

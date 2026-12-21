@@ -41,6 +41,13 @@ interface DataTableProps<T> {
   onRowClick?: (row: T) => void
   // 行额外类名（按行计算，如未分配高亮）
   rowClassName?: (row: T) => string | undefined
+  /**
+   * 行级属性（按行计算，如 `data-selected` / `data-request-id`）。
+   *
+   * 行元素由本组件渲染，调用方无法直接给它加属性；需要用属性表达行状态
+   * （选中态、业务主键）时走这里，避免调用方为了一个属性去复制整张表。
+   */
+  rowAttributes?: (row: T) => Record<string, string> | undefined
   // 可选分页大小；不传时保持原来的全量渲染
   pageSize?: number
   // 表格密度：默认保持原舒适间距，紧凑档用于高密度运维页
@@ -99,6 +106,7 @@ export default function DataTable<T>({
   emptyText,
   onRowClick,
   rowClassName,
+  rowAttributes,
   pageSize,
   density = 'comfortable',
   stickyHeader = false,
@@ -164,6 +172,7 @@ export default function DataTable<T>({
               return (
                 <TableRow
                   key={rowKey(row, absoluteIndex)}
+                  {...rowAttributes?.(row)}
                   className={cn(
                     onRowClick &&
                       // 可点击行：悬停底色 + 指针 + 键盘聚焦环；窄屏/触摸场景靠行尾箭头列传达可点性

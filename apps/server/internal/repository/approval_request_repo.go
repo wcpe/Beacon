@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 )
@@ -109,10 +110,23 @@ func (r *ApprovalRequestRepository) ListPage(filter ApprovalRequestListFilter) (
 		return nil, 0, err
 	}
 	var reqs []model.ApprovalRequest
-	// 默认按创建时间倒序（最新的在最上面）：审批中心是"最近发生了什么"的视角，
-	// 按 id 兜底保证同一时间戳内顺序稳定。不再把 pending 提前、也不按过期时间排序——
-	// 那会让列表顺序随状态跳变，用户难以按时间追查。
-	if err := q.Order("created_at DESC, id DESC").Limit(pageSize).Offset((page - 1) * pageSize).Find(&reqs).Error; err != nil {
+	// 将仍有效的 pending 请求置顶，并按过期时间升序排列；无过期时间的 pending 置于同组末尾。
+	// 已过期的 pending 与其他状态统一按创建时间倒序，id 作为同一时间戳内的稳定兜底。
+	now := time.Now().UTC()
+	orderExpr := clause.OrderBy{Expression: clause.Expr{
+		SQL: `
+			CASE WHEN status = ? AND (expires_at IS NULL OR expires_at > ?) THEN 0 ELSE 1 END ASC,
+			CASE WHEN status = ? AND expires_at IS NULL THEN 1 ELSE 0 END ASC,
+			CASE WHEN status = ? AND expires_at > ? THEN expires_at ELSE NULL END ASC,
+			created_at DESC,
+			id DESC`,
+		Vars: []any{
+			model.ApprovalStatusPending, now,
+			model.ApprovalStatusPending,
+			model.ApprovalStatusPending, now,
+		},
+	}}
+	if err := q.Order(orderExpr).Limit(pageSize).Offset((page - 1) * pageSize).Find(&reqs).Error; err != nil {
 		return nil, 0, err
 	}
 	return reqs, total, nil
@@ -121,6 +135,11 @@ func (r *ApprovalRequestRepository) ListPage(filter ApprovalRequestListFilter) (
 func applyApprovalFilter(q *gorm.DB, filter ApprovalRequestListFilter) *gorm.DB {
 	if filter.Status != "" {
 		q = q.Where("status = ?", filter.Status)
+	}
+	if filter.Status == model.ApprovalStatusPending {
+		// 时间已到期的行虽尚未被过期清理器迁移，也不再混入 pending 视图：
+		// 清理器落地前的兜底窗口内，前端列表 / 角标计数 / MCP own.list 的口径保持一致。
+		q = q.Where("expires_at IS NULL OR expires_at > ?", time.Now().UTC())
 	}
 	if filter.OperationKey != "" {
 		q = q.Where("operation_key = ?", filter.OperationKey)

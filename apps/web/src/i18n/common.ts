@@ -74,6 +74,11 @@ export const common = {
     namespaceGroup: '命名空间',
     emptyNote: '该环境没有映射命名空间，观测页将显示空态。',
     invalidRangeAria: '观测范围失效，请重新选择环境',
+    // 审批页页眉的静态范围标记：审批是全局闸门，不继承观测范围
+    globalApprovalScope: {
+      label: '全局审批',
+      description: '本页汇总全部待审批申请，不继承观测环境 / 命名空间范围',
+    },
   },
   // 站内开源协议页（FR-190）：项目 MIT + 运行时第三方依赖协议清单
   license: {

@@ -2,9 +2,11 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -13,6 +15,7 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/auth"
 	"github.com/wcpe/Beacon/apps/server/internal/authz"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
+	"github.com/wcpe/Beacon/apps/server/internal/redact"
 	"github.com/wcpe/Beacon/apps/server/internal/render"
 	"github.com/wcpe/Beacon/apps/server/internal/service"
 )
@@ -63,6 +66,21 @@ func NewApprovalHandler(svc ApprovalService, redeemers ...CredentialSecretRedeem
 
 type approvalRejectBody struct {
 	Reason string `json:"reason"`
+}
+
+// approvalBatchRejectMaxIDs 是单次批量拒绝的申请条数上限：
+// 批量是清理过期 / 无效申请的运维便利，不是规避逐条审查的通道，上限遏制误操作半径。
+const approvalBatchRejectMaxIDs = 50
+
+type approvalBatchRejectBody struct {
+	RequestIDs []string `json:"requestIds"`
+	Reason     string   `json:"reason"`
+}
+
+type approvalBatchRejectResult struct {
+	RequestID string `json:"requestId"`
+	OK        bool   `json:"ok"`
+	Error     string `json:"error,omitempty"`
 }
 
 // List 处理 GET /admin/v2/approval-requests。
@@ -177,7 +195,10 @@ func (h *ApprovalHandler) Detail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if view == nil {
+		// 证据适配器缺失或读取失败时退回列表投影，但详情仍须带脱敏冻结载荷——
+		// 审批人靠它看清「批准的是什么」，缺字段会让意图卡整块空白。
 		view = toApprovalView(detail, principal)
+		view["frozenPayload"] = redactApprovalPayload(detail.Payload)
 	}
 	if grantSvc, ok := h.svc.(ApprovalSensitiveAccessGrantService); ok {
 		grant, grantErr := grantSvc.DetailSensitiveAccessGrant(approvalRef(r), principal)
@@ -221,6 +242,61 @@ func (h *ApprovalHandler) Reject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render.WriteJSON(w, http.StatusOK, toApprovalView(rejected, principal))
+}
+
+// BatchReject 处理 POST /admin/v2/approval-requests/batch-reject。
+// 逐条继续式执行：单条失败不阻断其余；每条仍走 service.Reject 完整路径（能力校验 / CAS / 终态回调 / 审计），
+// 本端点只是编排复用，不旁路任何一条单拒绝语义。刻意不做批量批准——逐条快照与证据审查是审批义务。
+func (h *ApprovalHandler) BatchReject(w http.ResponseWriter, r *http.Request) {
+	principal, ok := auth.FromContext(r.Context())
+	if !ok {
+		render.WriteError(w, r, apperr.ErrAdminUnauthorized)
+		return
+	}
+	// 权限预检与单条拒绝同口径（service.ensureDecidable 的主体 / 能力检查）：
+	// 人工主体持 approval.decide；显式开启 mcp.allow-approval-decide 的内网部署放行机器主体闭环。
+	// 不满足即整体 403（一条都不执行），通过预检后逐行仍由 service 复核——预检不替代逐行校验。
+	if !principal.IsHuman() && !auth.MCPApprovalDecideEnabled() {
+		render.WriteError(w, r, apperr.ErrMachinePrincipalCannotDecide)
+		return
+	}
+	if !principal.HasCapability(auth.CapabilityApprovalDecide) {
+		render.WriteError(w, r, apperr.ErrForbidden)
+		return
+	}
+	var body approvalBatchRejectBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		render.WriteError(w, r, apperr.ErrInvalidParam)
+		return
+	}
+	if len(body.RequestIDs) == 0 || len(body.RequestIDs) > approvalBatchRejectMaxIDs {
+		render.WriteError(w, r, apperr.ErrInvalidParam)
+		return
+	}
+	if strings.TrimSpace(body.Reason) == "" {
+		render.WriteError(w, r, apperr.ErrApprovalReasonRequired)
+		return
+	}
+	results := make([]approvalBatchRejectResult, 0, len(body.RequestIDs))
+	for _, requestID := range body.RequestIDs {
+		requestID = strings.TrimSpace(requestID)
+		if _, err := h.svc.Reject(requestID, principal, clientIP(r), body.Reason); err != nil {
+			results = append(results, approvalBatchRejectResult{RequestID: requestID, OK: false, Error: approvalBatchRowError(err)})
+			continue
+		}
+		results = append(results, approvalBatchRejectResult{RequestID: requestID, OK: true})
+	}
+	render.WriteJSON(w, http.StatusOK, map[string]any{"results": results})
+}
+
+// approvalBatchRowError 把逐行失败转为对外安全文案：领域错误取其业务说明；
+// 非预期错误按 ADR-0057 与 render 同口径脱敏真因（凭据打码，运维上下文保留），不回原始错误串。
+func approvalBatchRowError(err error) string {
+	var ae *apperr.Error
+	if errors.As(err, &ae) {
+		return ae.Message
+	}
+	return redact.DesensitizeErr(err)
 }
 
 // Withdraw 处理 POST /admin/v2/approval-requests/{id}/withdraw。
@@ -304,6 +380,8 @@ func toApprovalDetailView(req model.ApprovalRequest, principal auth.Principal, e
 	view["frozenPayloadSummary"] = snapshot
 	view["currentFactsSummary"] = evidence.CurrentFactsSummary
 	view["currentDiff"] = approvalCurrentDiff(snapshot, evidence)
+	// 详情独占字段：冻结载荷经集中脱敏管道后以 JSON 对象投影（列表投影 toApprovalView 不输出）。
+	view["frozenPayload"] = redactApprovalPayload(req.Payload)
 	return view
 }
 
@@ -347,17 +425,39 @@ func safeSnapshotSummary(req model.ApprovalRequest) []map[string]string {
 	}
 }
 
+// approvalTimeline 由审批行推导决策时间线。
+//
+// 决策事件的 type 必须与真实语义一致：撤回（withdrawn）在库里不写 decider 字段、
+// decided_at 也不回写，只有 finished_at，因此不能沿用「有决策时间就是 approved」的旧假设。
+// 撤回人即申请人本人，故 actor 取 requester 而非空的 decider。
 func approvalTimeline(req model.ApprovalRequest) []map[string]any {
 	timeline := []map[string]any{{"type": "requested", "at": req.CreatedAt, "actorType": req.RequesterType, "actorId": req.RequesterID, "note": req.RequestReason}}
-	if req.DecidedAt != nil {
-		typeName := "approved"
-		if req.Status == model.ApprovalStatusRejected {
-			typeName = model.ApprovalStatusRejected
+	decisionType, decidedAt := approvalDecisionEvent(req)
+	if decidedAt != nil {
+		actorType, actorID := req.DeciderType, req.DeciderID
+		if decisionType == model.ApprovalStatusWithdrawn {
+			// 撤回没有决策者：decider 字段为空，改用申请人身份描述这条事件。
+			actorType, actorID = req.RequesterType, req.RequesterID
 		}
-		timeline = append(timeline, map[string]any{"type": typeName, "at": req.DecidedAt, "actorType": req.DeciderType, "actorId": req.DeciderID, "note": req.DecisionReason})
+		timeline = append(timeline, map[string]any{"type": decisionType, "at": decidedAt, "actorType": actorType, "actorId": actorID, "note": req.DecisionReason})
 	}
-	if req.FinishedAt != nil {
+	if req.FinishedAt != nil && req.Status != decisionType {
+		// 终态与决策事件同型时不重复出条目（如撤回/驳回时 finished_at 与决策时刻几乎同刻），
+		// 避免前端时间线把同一次动作渲染成两行。
 		timeline = append(timeline, map[string]any{"type": req.Status, "at": req.FinishedAt, "actorType": nil, "actorId": nil, "note": req.FailureSummary})
 	}
 	return timeline
+}
+
+// approvalDecisionEvent 推导决策事件的 type 与发生时刻。
+// 撤回用 finished_at 作为决策时刻（服务层撤回路径不写 decided_at），其余决策用 decided_at。
+func approvalDecisionEvent(req model.ApprovalRequest) (string, *time.Time) {
+	switch req.Status {
+	case model.ApprovalStatusWithdrawn:
+		return model.ApprovalStatusWithdrawn, req.FinishedAt
+	case model.ApprovalStatusRejected:
+		return model.ApprovalStatusRejected, req.DecidedAt
+	default:
+		return "approved", req.DecidedAt
+	}
 }

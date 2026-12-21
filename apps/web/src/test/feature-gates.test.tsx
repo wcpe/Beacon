@@ -15,7 +15,7 @@ import type { SystemStatus } from '@beacon/contracts'
 
 import AppShell from '../shell/app-shell'
 import DocumentTitle from '../shell/document-title'
-import { NAV_GROUPS } from '../routes'
+import { ALL_PAGES, NAV_GROUPS } from '../routes'
 import { CONTROL_PLANE_RESOURCES_QUERY_KEY } from '../shell/use-control-plane-resources'
 import {
   featureGatesFromStatus,
@@ -77,7 +77,8 @@ describe('门禁纯函数（FR-284）', () => {
   it('关闭时配置域四页全部不可见，其余页面不受影响', () => {
     // 关闭 + 只读网关也关：此时连历史都不可达，四页与只读历史页全不出现（FR-284 + FR-285）
     const gates = { configDelivery: false, configDeliveryReadOnly: false }
-    const pages = visiblePages(NAV_GROUPS.flatMap((group) => group.pages), gates)
+    // 用全量页面清单（含顶层运维总览 / 审批），而不是仅四大域分组
+    const pages = visiblePages(ALL_PAGES, gates)
     const paths = pages.map((page) => page.path)
     for (const hidden of ['/configs', '/assets', '/changes', '/changes/history', '/config-history']) {
       expect(paths).not.toContain(hidden)
@@ -92,7 +93,7 @@ describe('门禁纯函数（FR-284）', () => {
 
   it('开启时配置域四页全部可见（与现状逐页一致）', () => {
     const gates = { configDelivery: true, configDeliveryReadOnly: false }
-    const paths = visiblePages(NAV_GROUPS.flatMap((group) => group.pages), gates).map((page) => page.path)
+    const paths = visiblePages(ALL_PAGES, gates).map((page) => page.path)
     for (const shown of ['/configs', '/assets', '/changes', '/changes/history']) {
       expect(paths).toContain(shown)
     }

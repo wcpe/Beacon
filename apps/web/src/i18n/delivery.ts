@@ -1231,8 +1231,55 @@ export const delivery = {
   },
   // /approvals 是汇总全部待审批申请的唯一入口，不继承页眉观测筛选。
   approvals: {
+    reference: {
+      kind: {
+        server: '服务器', approval: '关联审批', 'change-order': '变更单', namespace: '命名空间',
+        zone: '小区', region: '大区', bc_cluster: 'BC 集群', lobby_cluster: '大厅集群',
+      },
+      hint: '点击查看详情',
+      openPage: '打开完整页',
+      close: '关闭查询',
+      snapshot: '申请时快照',
+      asset: '资产信息',
+      assetId: '资产编号',
+      request: '申请目标',
+      online: '在线',
+      offline: '离线',
+      readOnly: '只读查询',
+      showServers: '展开服务器列表',
+      external: '外部链接，打开前请核对目标',
+      current: '当前信息',
+      loading: '查询中…',
+      unavailable: '查询失败，请稍后重试',
+      forbidden: '无权查看此信息',
+      missing: '在指定范围内未找到记录',
+      mismatch: '编号或范围无法唯一匹配',
+      disabled: '当前未开放变更单查询',
+      gate: '功能开关',
+      name: '名称',
+      lifecycle: '生命周期',
+      placement: '当前归属',
+      connection: '连接状态',
+      draining: '排空中',
+      notDraining: '未排空',
+      sampledAt: '采样时间',
+      updatedAt: '更新时间',
+      batches: '批次数',
+      items: '变更项数',
+      targets: '目标总数',
+      serverCount: '服务器数',
+      clusterCount: 'BC 集群数',
+      proxyCount: '代理数',
+      regionCount: '大区数',
+      zoneCount: '小区数',
+      defaultEntryCount: '默认入口数',
+      memberCount: '成员数',
+      schedulableCount: '可调度数',
+      ready: '已就绪',
+      notReady: '未就绪',
+    },
     pageDesc:
-      '统一审批入口：汇总变更单、配置、文件、身份与生命周期等全部待审批申请，支持批准执行、驳回与撤回，并提供审计追溯；不继承页眉环境或命名空间筛选。',
+      '统一审批入口，不继承页眉环境或命名空间筛选。悬停预览关联信息，点击可在当前页查询。',
     columns: {
       requestId: '申请编号',
       summary: '摘要',
@@ -1240,6 +1287,28 @@ export const delivery = {
       requester: '申请主体',
       status: '状态',
       createdAt: '创建时间',
+      expiresAt: '过期',
+    },
+    // 视图切换：同一份队列的两种呈现（工作台逐条细看 / 表格横着比）
+    view: {
+      switchLabel: '视图模式',
+      workbench: '工作台',
+      table: '表格',
+    },
+    // 表格视图列头（与上方 columns 段无关：那一段是旧列表页遗留，已无引用）
+    table: {
+      col: {
+        select: '勾选',
+        summary: '摘要',
+        status: '状态',
+        risk: '风险',
+        reason: '申请理由',
+        principal: '主体',
+        createdAt: '时间',
+        actions: '操作',
+      },
+      // 过期行不折叠地排在末尾，操作列用一句话代替按钮
+      expiredHint: '已过期',
     },
     // 筛选控件：键名 = 字段名（aria-label 用），Placeholder 后缀 = 占位符，All 后缀 = 「不筛选」哨兵选项
     filters: {
@@ -1263,17 +1332,35 @@ export const delivery = {
       groups: {
       },
     },
-    // 列表区：计数、加载 / 错误态、空态与命名空间提示
+    // 列表区：加载 / 错误态、空态与命名空间提示（总数只由分页条 observability.common.pageInfo 展示）
     list: {
-      total: '共 {{count}} 条',
-      loading: '加载中…',
       loadFailed: '审批列表加载失败',
       retry: '重试',
-      emptyAll: '全局暂无待审批',
+      emptyAll: '暂无审批记录',
       emptyFiltered: '当前筛选无结果',
       clearFilters: '清除筛选',
       namespaceGlobal: '全局',
       namespaceRef: 'namespace {{id}}',
+      // 卡片 meta 行：{{time}} 为 timeUntil 倒计时；已过期行由「已过期」徽标表达，不再重复倒计时
+      expiryMeta: '{{time}}过期',
+      reasonEmpty: '未填写申请理由',
+      // 列表行漂移徽标（前端从 currentDiff 聚合）
+      driftBadge: '已漂移',
+      // 行内不渲染批准时的语义说明：高风险必须进详情看证据
+      approveRequiresDetail: '需在详情中查看证据后审批',
+    },
+    // 批量选择 / 批量拒绝（仅 pending 且可拒绝的行可勾选）
+    batch: {
+      selectAll: '全选可批量操作的申请',
+      selectRow: '选择申请 {{id}}',
+      selectedCount: '已选 {{count}} 条',
+      rejectSelected: '批量拒绝',
+      clearSelection: '清除选择',
+    },
+    // 「时间已过期但仍 pending」的兜底分区：sweeper 上线后理论上不该有，防御性分组折叠展示
+    expiredSection: {
+      title: '已过期',
+      hint: '可批量拒绝清理',
     },
     // 申请状态（筛选选项、状态徽标、时间线条目类型回退共用）
     status: {
@@ -1296,6 +1383,19 @@ export const delivery = {
       high: '高',
       critical: '严重',
     },
+    // 相对时间（列表扫读用；绝对时间放悬浮提示）
+    timeAgo: {
+      justNow: '刚刚',
+      minutes: '{{count}} 分钟前',
+      hours: '{{count}} 小时前',
+      days: '{{count}} 天前',
+    },
+    // 过期倒计时（未到期时用；已过期由状态徽标表达）
+    timeUntil: {
+      minutes: '{{count}} 分钟后',
+      hours: '{{count}} 小时后',
+      days: '{{count}} 天后',
+    },
     // 风险徽标：{{risk}} 取自 risk.*
     riskBadge: '{{risk}}风险',
     principal: {
@@ -1316,14 +1416,198 @@ export const delivery = {
         currentFacts: '当前事实',
         diff: '快照 / 当前差异',
         timeline: '时间线',
+        // 快照 / 事实 / 差异三区块合并后的单一分区标题（「目标现在怎么样」）
+        targetState: '目标状态',
+        // 申请理由独立成卡的分区标题
+        reason: '申请理由',
       },
+      // 申请理由卡的申请人一行：{{principal}} 取 principal.*，{{name}} 为缩短后的主体 id
+      requestedBy: '{{principal}} · {{name}}',
       resultLink: '查看领域结果与审计',
+      // resultRef 不是网址（形如 apr-result-<id> 的不透明引用）时的标签与复制动作
+      resultRef: '结果引用',
+      copy: '复制',
+      copied: '已复制',
+      // 底部机器元信息一行：哈希与版本
+      payloadHash: '载荷 {{hash}}',
+      version: 'v{{version}}',
+      // 机器元信息折叠触发器（载荷哈希 / 版本 / 过期时间等追溯字段默认收起）
+      machineInfo: '机器信息',
+      // 失败申请顶部的失败摘要与尝试次数
+      failedNoReason: '执行失败（未提供失败摘要）',
+      attemptCount: '第 {{count}} 次尝试',
       noActions: '当前主体没有可执行的审批操作。',
+      // 列表 / 详情共用的过期与相对时间表达
+      expiresAt: '过期时间 {{time}}',
+      expiredBanner: '申请已过期，无法再批准执行；如仍需该操作请重新提交申请。',
+      evidenceUnavailable: '该操作类型暂不提供实时事实对比，请依据上方冻结快照与申请理由审批。',
       // 批准被阻断的原因（与按钮禁用同源判定）
       blocked: {
         drift: '当前事实已漂移，需按当前事实重新申请',
         evidence: '快照或当前证据不可用/已过期',
         expired: '申请已过期',
+      },
+      // 归属变化对照块（拓扑类操作）：左「当前」→ 右「审批后」
+      compare: {
+        title: '归属变化',
+        current: '当前',
+        after: '审批后',
+        // 快照里三个归属 id 全为 null：该服务器确实没有归属，不是「取不到」
+        unassigned: '未分配',
+        note: '右侧为申请意图，实际执行以目标状态校验为准',
+      },
+    },
+    // 主从工作台右栏（常驻详情面板）的空态与快捷键提示
+    panel: {
+      noSelection: '在左侧选择一条申请',
+      filteredOut: '该申请不在当前筛选结果中',
+      loading: '加载审批详情…',
+      loadFailed: '审批详情加载失败',
+      retry: '重试',
+    },
+    shortcuts: {
+      navigate: '↑↓ 切换',
+      approve: '⌘/Ctrl+Enter 批准并执行',
+      // 操作条右侧一行小字（窄屏隐藏，键盘操作才在桌面端）
+      hint: '↑↓ 切换 · ⌘/Ctrl+Enter 批准并执行',
+    },
+    // 目标状态证据区（快照 / 事实 / 对照合并后的单一分区）
+    evidence: {
+      // 差异对照表的三列表头
+      columns: {
+        item: '项目',
+        atRequest: '申请时',
+        now: '现在',
+      },
+      // 漂移徽标：前端从 currentDiff 聚合，不依赖后端 driftStatus
+      driftBadge: '{{count}} 项漂移',
+      // 后端只报 driftStatus=detected 但没有逐行明细时的兜底徽标
+      driftBadgeGeneric: '已漂移',
+      // 未变化事实默认折叠的一行摘要
+      unchangedCollapsed: '目标状态与申请时一致 · {{count}} 项',
+      // 无变化时的压缩分区（N 项一致）
+      consistent: '目标状态 · {{count}} 项一致',
+      noFacts: '目标状态：该操作未提供快照或实时事实',
+      // 只有申请时快照才有的行（实时事实无对应行），单独小字列出
+      snapshotOnly: '申请时快照（{{count}} 项）',
+      // 证据行值的中文化：命名空间数字主键 → 显示名
+      namespaceValue: '{{name}} (命名空间 {{id}})',
+      // 证据行值的中文化：服务器行值补显示名
+      serverValue: '{{name}} ({{id}})',
+    },
+    // 证据行里出现的枚举值中文化
+    enums: {
+      // 生命周期：与 system.lifecycle.status 复用同一套中文口径
+      lifecycle: {
+        active: '有效',
+        archived: '已归档',
+        tombstoned: '已墓碑',
+      },
+      // 交付变更单状态（证据行 `当前状态=pending_approval` 等）
+      orderStatus: {
+        pending_approval: '待审批',
+        approved: '已批准',
+        rolling: '下发中',
+        paused: '已暂停',
+        succeeded: '已完成',
+        failed: '失败',
+        cancelled: '已取消',
+        rolled_back: '已回滚',
+      },
+    },
+    // 操作意图卡：一句话意图 + 参数表
+    intent: {
+      title: '操作意图',
+      // 交付变更单深链（pending_approval 下证据事实为空，这是唯一能看到变更内容的通道）
+      openChangeOrder: '查看变更单 {{order}}',
+      // 未收录进白名单的参数折叠入口
+      moreParams: '更多参数（{{count}} 项）',
+      precondition: '执行前校验：{{text}}',
+      booleanYes: '是',
+      booleanNo: '否',
+      listSeparator: '、',
+      // 服务器超过 3 台时收敛为计数
+      serverCount: '{{count}} 台服务器',
+      // 目标解析失败时的兜底展示（迁移到「未分配」也走同一句）
+      targetUnassigned: '未分配',
+      // 目标类型的机器枚举中文化（targetKind）
+      targetKinds: {
+        zone: '小区',
+        region: '大区',
+        bc_cluster: 'BC 集群',
+        lobby_cluster: '大厅集群',
+        server: '服务器',
+        namespace: '命名空间',
+        change_order: '变更单',
+      },
+      // 参数名：键为白名单内的语义键（PARAM_LABELS 的取值）
+      params: {
+        target: '目标',
+        targetKind: '目标类型',
+        targetType: '目标类型',
+        server: '服务器',
+        servers: '服务器',
+        isDefaultEntry: '设为默认入口',
+        archiveReason: '归档原因',
+        reason: '原因',
+        order: '变更单',
+        batch: '批次',
+        expectedStatus: '期望状态',
+        expectedVersion: '期望版本',
+        expectedLifecycle: '期望生命周期',
+        forceUnbindOccupier: '强制解绑占用',
+        identity: '身份',
+        namespace: '命名空间',
+        namespaceCode: '命名空间编码',
+        change: '变更',
+        draining: '排空状态',
+        mode: '模式',
+      },
+      // 一句话意图模板：键 = operationKind，值带插值
+      templates: {
+        deliveryApprove: '批准交付变更单 {{order}}',
+        deliveryResume: '继续交付变更单 {{order}}',
+        deliveryConfirmBatch: '确认变更单 {{order}} 的第 {{batch}} 批',
+        deliveryConfirmBatchNoBatch: '确认变更单 {{order}} 的下一批',
+        deliveryRollback: '回滚变更单 {{order}}',
+        deliveryRollbackFinish: '结束变更单 {{order}} 的回滚',
+        deliveryDraftDelete: '删除变更单 {{order}} 的草稿',
+        identityApprove: '确认接入身份 {{identity}}',
+        identityUnbind: '解绑身份 {{identity}}',
+        identityEnable: '启用身份 {{identity}}',
+        identityResolveConflict: '处置身份冲突 {{identity}}',
+        identityAllowReapply: '允许身份 {{identity}} 重新申请',
+        topologyServerAssign: '把 {{servers}} 分配到 {{target}}',
+        topologyLobbyMemberMove: '把服务器 {{server}} 迁入 {{target}}',
+        topologyServerRezone: '把 {{servers}} 换区到 {{target}}',
+        topologyDefaultEntrySet: '把服务器 {{server}} 设为默认入口',
+        topologyDefaultEntryUnset: '取消服务器 {{server}} 的默认入口',
+        topologyDrainingDisable: '取消服务器 {{server}} 的排空',
+        fileImport: '导入文件 {{target}}',
+        serverArchive: '归档服务器 {{server}}',
+        serverRestore: '恢复服务器 {{server}}',
+        serverPermanentDelete: '永久删除服务器 {{server}}',
+        namespaceArchive: '归档命名空间 {{namespace}}',
+        namespaceRestore: '恢复命名空间 {{namespace}}',
+        namespacePermanentDelete: '永久删除命名空间 {{namespace}}',
+        mcpClientCreate: '创建 MCP 客户端 {{client}}',
+        mcpClientRotate: '轮换 MCP 客户端 {{client}} 的密钥',
+        credentialCreate: '创建 API 密钥 {{name}}',
+        credentialRotate: '轮换 API 密钥 {{name}}',
+      },
+      // 列表行的简短形态：只有动作 + 资源（目标部分列表省略，详情看）
+      listTemplates: {
+        deliveryApprove: '批准变更单 #{{resource}}',
+        deliveryResume: '继续变更单 #{{resource}}',
+        deliveryConfirmBatch: '确认变更单 #{{resource}} 的批次',
+        deliveryRollback: '回滚变更单 #{{resource}}',
+        deliveryRollbackFinish: '结束变更单 #{{resource}} 的回滚',
+        deliveryDraftDelete: '删除变更单 #{{resource}} 草稿',
+        lobbyMemberMove: '迁入 {{resource}}',
+        serverArchive: '归档 {{resource}}',
+        serverRestore: '恢复 {{resource}}',
+        serverPermanentDelete: '永久删除 {{resource}}',
+        drainingDisable: '取消 {{resource}} 的排空',
       },
     },
     // 审批动作（按钮与二次确认弹窗共用）
@@ -1339,6 +1623,13 @@ export const delivery = {
       approveDesc: '批准只调用统一审批 API，服务端将自动创建执行任务。',
       rejectDesc: '拒绝后申请进入终态，必须填写原因。',
       withdrawDesc: '撤回后申请进入终态，原因可选。',
+      batchRejectTitle: '批量拒绝 {{count}} 条申请',
+      batchRejectDesc: '所选申请将全部进入终态，必须填写共用拒绝原因。',
+    },
+    // 批量拒绝结果反馈（toast）：逐条继续式执行，失败行逐条回报不静默
+    batchResult: {
+      allOk: '已拒绝 {{count}} 条申请',
+      partialFail: '已拒绝 {{ok}} 条，失败 {{fail}} 条：{{error}}',
     },
     // 前端内部错误（缺申请编号时会在确认弹窗内回显）
     errors: {
