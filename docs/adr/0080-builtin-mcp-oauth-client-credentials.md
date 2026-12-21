@@ -1,6 +1,6 @@
 # ADR-0080：内置公网 MCP Streamable HTTP 与 OAuth Client Credentials 边界
 
-**状态**：已接受（2026-07-29；在 MCP 范围内部分取代 [ADR-0026](0026-runtime-api-keys-and-readonly-role.md) 的“不使用 OAuth”结论）
+**状态**：已接受（2026-07-29；[ADR-0097](0097-mcp-development-mode-and-approval-bypass.md) 仅在 MCP 开发部署策略下部分取代危险调用必须人审的要求；在 MCP 范围内部分取代 [ADR-0026](0026-runtime-api-keys-and-readonly-role.md) 的“不使用 OAuth”结论，其余决策继续有效）
 
 ## 背景
 

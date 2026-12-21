@@ -100,6 +100,8 @@
 | [0094](0094-v1-agent-data-plane-authoritative-identity.md) | v1 agent 数据面以 DB 权威身份替代共享 token 信任 | 已接受；取代 [0009](0009-control-plane-auth-pulled-forward.md) 中「agent 侧共享 token 不升级为安全边界」的条款，并取代 [0040](0040-agent-readonly-log-tail.md) 决策 4、[0042](0042-admin-api-token.md) 中关于共享 token 非安全边界的表述 |
 | [0095](0095-agent-config-push-and-credential-guard.md) | 控制面可下发 agent 运行配置，但接入目标与身份永远留在本地 | 已接受；推翻 [0011](0011-third-party-file-override-and-restricted-reload-command.md) 决策 3 中「命令首 token 白名单放 agent 本地、不由控制面下发」一条（前提为内网可达），其余约束不变 |
 | [0096](0096-split-lobby-cluster-and-shared-game-pool.md) | 入口大厅与共享游戏池必须分成两个池 | 已接受；调度准入与池模型分离，取代此前把两类池混用的做法 |
+| [0097](0097-mcp-development-mode-and-approval-bypass.md) | MCP 部署级开发免审策略与既有审批边界 | 已接受；仅在开发部署策略下部分取代 ADR-0079/0080/0095 的 MCP 人审要求 |
+| [0098](0098-access-and-automation-navigation.md) | 接入与自动化导航归类（部分取代 ADR-0048） | 已接受 |
 
 > 模板：状态 / 背景 / 决策 / 理由 / 后果 / 备选方案。
 
