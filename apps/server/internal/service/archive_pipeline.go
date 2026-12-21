@@ -403,6 +403,14 @@ func (r *archiveItemRunner) hashRows(db *gorm.DB, tableName string, samplePKs []
 		return "", err
 	}
 	for i := range rows {
+		// 旧流水日表没有关联列，新归档表将其默认置空；只补缺列，已存在的值仍须逐项校验。
+		if r.dom.name == RouteKindMCPInvocation {
+			for _, column := range []string{"approval_request_id", "execution_policy"} {
+				if _, ok := rows[i][column]; !ok {
+					rows[i][column] = ""
+				}
+			}
+		}
 		h.Write([]byte(canonicalizeRow(rows[i])))
 		h.Write([]byte{0x1e})
 	}

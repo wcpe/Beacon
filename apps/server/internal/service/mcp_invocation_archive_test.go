@@ -163,6 +163,36 @@ func TestMCPInvocationArchiveDryRunAndExecute(t *testing.T) {
 	}
 }
 
+// 旧热表缺少审批关联两列；归档仍需按全部业务列取样校验，再删除热表。
+func TestMCPInvocationArchiveLegacyTable(t *testing.T) {
+	svc, hot, archive := newArchiveTestService(t)
+	day := archiveTestNow.AddDate(0, 0, -200)
+	table := seedMCPInvocationDailyTable(t, hot, day, 3)
+	for _, column := range []string{"approval_request_id", "execution_policy"} {
+		if err := hot.Exec("ALTER TABLE " + table + " DROP COLUMN " + column).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	job, err := svc.CreateJob(model.ArchiveModeExecute, []string{"mcp_invocation"}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.drainActive(context.Background())
+	item := fetchArchiveItem(t, hot, job.ID, table)
+	if item.Phase != model.ArchiveItemDone || item.VerifyPassed == nil || !*item.VerifyPassed || hot.Migrator().HasTable(table) {
+		t.Fatalf("旧表归档须通过校验才可删除热表：阶段=%s，错误=%s", item.Phase, item.Error)
+	}
+	var rows []model.MCPInvocation
+	if err := archive.Table(table).Find(&rows).Error; err != nil || len(rows) != 3 {
+		t.Fatalf("旧版流水应全部归档：行数=%d，错误=%v", len(rows), err)
+	}
+	for _, row := range rows {
+		if row.ApprovalRequestID != "" || row.ExecutionPolicy != "" || row.ClientID != "c1" {
+			t.Fatalf("旧记录不能反推策略或丢失原业务列：%+v", row)
+		}
+	}
+}
+
 // fetchArchiveItem 按任务 + 目标表取归档工作项。
 func fetchArchiveItem(t *testing.T, db *gorm.DB, jobID uint, table string) model.ArchiveJobItem {
 	t.Helper()

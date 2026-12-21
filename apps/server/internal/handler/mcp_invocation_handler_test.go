@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
+	"github.com/wcpe/Beacon/apps/server/internal/auth"
 	"github.com/wcpe/Beacon/apps/server/internal/config"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
@@ -21,12 +22,12 @@ import (
 
 // mcpInvocationItemKeys 是 contracts MCPInvocationItem 的全部键（逐键契约断言用，camelCase）。
 var mcpInvocationItemKeys = []string{
-	"invocationId", "clientId", "profile", "toolName", "riskLevel", "result", "reason",
+	"invocationId", "clientId", "profile", "toolName", "riskLevel", "result", "reason", "approvalRequestId", "executionPolicy",
 	"targetDigest", "argKeys", "argBytes", "durationMs", "traceId", "clientIp", "errorSummary", "createdAt",
 }
 
-// newMCPInvocationRouter 构造挂 sqlite 真仓库的流水查询路由。
-func newMCPInvocationRouter(t *testing.T, name string) (chi.Router, *repository.MCPInvocationRepository, *gorm.DB) {
+// MCP 管理端点测试使用独立的内存库。
+func newMCPQueryDB(t *testing.T, name string) *gorm.DB {
 	t.Helper()
 	db, err := store.Open(config.DatabaseConfig{
 		Driver: "sqlite", DSN: "file:" + name + "?mode=memory&cache=shared",
@@ -36,8 +37,17 @@ func newMCPInvocationRouter(t *testing.T, name string) (chi.Router, *repository.
 		t.Fatalf("打开内存 sqlite 失败: %v", err)
 	}
 	t.Cleanup(func() { store.Close(db) })
+	return db
+}
+
+// newMCPInvocationRouter 构造挂 sqlite 真仓库的流水查询路由。
+func newMCPInvocationRouter(t *testing.T, name string) (chi.Router, *repository.MCPInvocationRepository, *gorm.DB) {
+	t.Helper()
+	db := newMCPQueryDB(t, name)
 	repo := repository.NewMCPInvocationRepository(db)
-	h := NewMCPInvocationHandler(service.NewMCPInvocationService(nil, repo))
+	svc := service.NewMCPInvocationService(nil, repo)
+	svc.SetApprovalReader(repository.NewApprovalRequestRepository(db))
+	h := NewMCPInvocationHandler(svc)
 	r := chi.NewRouter()
 	// 与 router.go 的注册形态一致（含路径参数名，详情据它直定日表）。
 	r.Get("/admin/v2/mcp/invocations", h.List)
@@ -171,6 +181,8 @@ func TestMCPInvocationListEndpointFiltersAndPaging(t *testing.T) {
 		{"按工具", "/admin/v2/mcp/invocations?tool=beacon.files.create", 1},
 		{"按 clientId", "/admin/v2/mcp/invocations?clientId=client-a", 2},
 		{"按结果", "/admin/v2/mcp/invocations?result=rejected", 2},
+		{"危险筛选", "/admin/v2/mcp/invocations?dangerOnly=true", 2},
+		{"危险筛选与客户端求交", "/admin/v2/mcp/invocations?dangerOnly=true&clientId=client-c", 1},
 		{"按风险等级", "/admin/v2/mcp/invocations?riskLevel=critical", 1},
 		{"按原因", "/admin/v2/mcp/invocations?reason=production_mode", 1},
 		{"无过滤全部", "/admin/v2/mcp/invocations", 4},
@@ -237,6 +249,7 @@ func TestMCPInvocationListEndpointRejectsInvalidParams(t *testing.T) {
 		"/admin/v2/mcp/invocations?result=success",
 		"/admin/v2/mcp/invocations?riskLevel=medium",
 		"/admin/v2/mcp/invocations?reason=whatever",
+		"/admin/v2/mcp/invocations?dangerOnly=maybe",
 		"/admin/v2/mcp/invocations?from=2026-07-12T00:00:00Z&to=2026-07-11T00:00:00Z",
 	}
 	for _, path := range paths {
@@ -305,6 +318,65 @@ func TestMCPInvocationDetailEndpoint(t *testing.T) {
 				t.Fatalf("错误码=%q，期望 %q", body.Code, apperr.ErrMCPInvocationNotFound.Code)
 			}
 		})
+	}
+}
+
+// 受理后执行结果可变化，详情每次向统一审批表取最新受控字段，绝不把受理认成成功。
+func TestMCPInvocationDetailApprovalHTTP(t *testing.T) {
+	r, repo, db := newMCPInvocationRouter(t, "mcp_inv_approval_http")
+	if err := db.AutoMigrate(&model.ApprovalRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	const id = "apr_00112233445566778899aabb"
+	row := seedMCPInvocation(t, repo, time.Now().UnixMilli(), func(m *model.MCPInvocation) {
+		m.ToolName = "beacon.assets.preview.request"
+		m.ApprovalRequestID, m.ExecutionPolicy = id, model.ApprovalPolicyMCPDevelopment
+	})
+	approval := model.ApprovalRequest{
+		RequestID: id, Status: model.ApprovalStatusExecuting, RequesterType: auth.PrincipalKindMCP,
+		RequesterID: row.ClientID, OperationKind: "agent.command.fs_browse", Payload: "SECRET-DO-NOT-EXPOSE",
+		LeaseOwner: "SECRET-DO-NOT-EXPOSE", DecisionReason: model.ApprovalPolicyMCPDevelopment,
+	}
+	if err := db.Create(&approval).Error; err != nil {
+		t.Fatal(err)
+	}
+	get := func(principal auth.Principal) map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/admin/v2/mcp/invocations/"+row.InvocationID, nil)
+		if principal.ID != "" {
+			req = req.WithContext(auth.WithPrincipal(req.Context(), principal))
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		var item map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &item); err != nil || rec.Code != http.StatusOK || item["approvalRequestId"] != id || item["executionPolicy"] != model.ApprovalPolicyMCPDevelopment || item["result"] != model.MCPInvocationResultOK {
+			t.Fatalf("受理关联不正确：状态=%d，错误=%v", rec.Code, err)
+		}
+		if strings.Contains(rec.Body.String(), "SECRET-DO-NOT-EXPOSE") {
+			t.Fatal("执行详情泄露了审批载荷、授权或凭据")
+		}
+		return item
+	}
+	admin := auth.HumanPrincipal("admin")
+	if got := get(admin); got["executionStatus"] != model.ApprovalStatusExecuting || got["resultRef"] != "" || got["failureSummary"] != "" || len(got) != len(mcpInvocationItemKeys)+3 {
+		t.Fatalf("受理时详情状态不应为成功：%v", got)
+	}
+	for _, p := range []auth.Principal{{}, auth.APIKeyPrincipal("reader", "只读", "readonly", "")} {
+		if got := get(p); len(got) != len(mcpInvocationItemKeys) {
+			t.Errorf("无审批读取权限时不应包含审批状态：%v", got)
+		}
+	}
+	if err := db.Model(&approval).Updates(map[string]any{"status": model.ApprovalStatusSucceeded, "result_ref": "agent-sensitive-operation:command:42:grant:SECRET-DO-NOT-EXPOSE"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := get(admin); got["executionStatus"] != model.ApprovalStatusSucceeded || got["resultRef"] != "agent-sensitive-operation:command:42" {
+		t.Fatalf("只应提供可追踪命令号：%v", got)
+	}
+	if err := db.Model(&approval).Updates(map[string]any{"status": model.ApprovalStatusFailed, "result_ref": "", "failure_summary": "执行出错：password=SECRET-DO-NOT-EXPOSE"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := get(admin); got["executionStatus"] != model.ApprovalStatusFailed || got["failureSummary"] == "" {
+		t.Fatalf("失败应显示安全摘要：%v", got)
 	}
 }
 

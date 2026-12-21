@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
+	"github.com/wcpe/Beacon/apps/server/internal/auth"
 	"github.com/wcpe/Beacon/apps/server/internal/config"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
@@ -327,5 +328,54 @@ func TestMCPInvocationDetail(t *testing.T) {
 				t.Fatalf("应返回 %s（404），实际 %v", apperr.ErrMCPInvocationNotFound.Code, err)
 			}
 		})
+	}
+}
+
+type mcpInvocationApprovalReaderStub struct {
+	request *model.ApprovalRequest
+}
+
+func (s mcpInvocationApprovalReaderStub) FindByPublicID(string) (*model.ApprovalRequest, error) {
+	return s.request, nil
+}
+
+// TestMCPInvocationDetailApprovalProjection 验证详情只从审批权威状态投影结果，
+// 且缺少 approval.read 时不返回执行状态。
+func TestMCPInvocationDetailApprovalProjection(t *testing.T) {
+	_, svc, repo := mcpInvocationServiceSQLite(t, "mcp_invocation_approval_projection")
+	day := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
+	row := mcpInvocationRowAt(day.UnixMilli(), "c1", "beacon.config.publish", func(r *model.MCPInvocation) {
+		r.ApprovalRequestID = "apr_projection"
+		r.ExecutionPolicy = model.MCPInvocationExecutionPolicyApproval
+	})
+	if _, err := repo.FlushDaily([]model.MCPInvocation{row}); err != nil {
+		t.Fatalf("写入流水失败: %v", err)
+	}
+	req := &model.ApprovalRequest{
+		RequestID: row.ApprovalRequestID, RequesterType: auth.PrincipalKindMCP, RequesterID: row.ClientID,
+		Status: model.ApprovalStatusFailed, FailureSummary: "执行失败摘要",
+	}
+	svc.SetApprovalReader(mcpInvocationApprovalReaderStub{request: req})
+	for _, principal := range []auth.Principal{
+		auth.HumanPrincipal("operator"), auth.MCPPrincipal(row.ClientID, "当前客户端", model.MCPClientProfileAutomation),
+	} {
+		allowed, err := svc.DetailWithPrincipal(row.InvocationID, principal)
+		if err != nil || allowed.Approval == nil || allowed.Approval.ExecutionStatus != req.Status || allowed.Approval.FailureSummary != req.FailureSummary {
+			t.Fatalf("有权读取该申请时应返回权威状态: detail=%+v err=%v", allowed, err)
+		}
+	}
+	for _, principal := range []auth.Principal{
+		auth.SystemPrincipal(), auth.APIKeyPrincipal("key", "只读", "readonly", ""),
+		auth.MCPPrincipal("other", "其它客户端", model.MCPClientProfileAutomation),
+	} {
+		blocked, err := svc.DetailWithPrincipal(row.InvocationID, principal)
+		if err != nil || blocked.Approval != nil {
+			t.Errorf("无权读取该申请的 %s 不得获取执行状态：%+v，%v", principal.AuditRef(), blocked.Approval, err)
+		}
+	}
+	req.RequesterID = "other"
+	blocked, err := svc.DetailWithPrincipal(row.InvocationID, auth.HumanPrincipal("operator"))
+	if err != nil || blocked.Approval != nil {
+		t.Fatalf("流水主体与申请主体不一致时不得返回执行状态：%+v，%v", blocked.Approval, err)
 	}
 }

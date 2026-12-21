@@ -2,10 +2,13 @@ package service
 
 import (
 	"log/slog"
+	"strings"
 	"sync/atomic"
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
+	"github.com/wcpe/Beacon/apps/server/internal/auth"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
+	"github.com/wcpe/Beacon/apps/server/internal/redact"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
 )
 
@@ -19,14 +22,33 @@ const (
 	mcpInvocationMaxLimit     = 100
 )
 
+// MCPInvocationApprovalReader 是流水详情读取审批权威状态的最小接口。
+type MCPInvocationApprovalReader interface {
+	FindByPublicID(requestID string) (*model.ApprovalRequest, error)
+}
+
+// MCPInvocationApprovalStatus 是详情向有审批读取权限的调用者投影的受控状态。
+type MCPInvocationApprovalStatus struct {
+	ExecutionStatus string
+	ResultRef       string
+	FailureSummary  string
+}
+
+// MCPInvocationDetail 是流水基础行与可选审批状态的详情结果。
+type MCPInvocationDetail struct {
+	Row      model.MCPInvocation
+	Approval *MCPInvocationApprovalStatus
+}
+
 // MCPInvocationService 是 MCP 工具调用流水的写入方与查询服务（FR-240）。
 //
 // 写入不阻塞主路径（spec §3.5）：Record 只做「打包一行 + 非阻塞入队」，DB IO 全在后台写入协程；
 // 队列满即丢弃该行并 WARN（携带累计丢弃数），**绝不阻塞、绝不让调用失败**。
 type MCPInvocationService struct {
 	// Writer 是泛化异步日表写入通道（须已注册 RouteKindMCPInvocation 路由）。
-	Writer *AsyncDailyWriter
-	repo   *repository.MCPInvocationRepository
+	Writer         *AsyncDailyWriter
+	repo           *repository.MCPInvocationRepository
+	approvalReader MCPInvocationApprovalReader
 	// dropped 累计入队失败（队列满 / 路由未注册）丢弃的行数，供日志与自观测（原子读写，请求路径只加不减）。
 	dropped int64
 }
@@ -35,6 +57,13 @@ type MCPInvocationService struct {
 // repo 供列表与详情查询。
 func NewMCPInvocationService(writer *AsyncDailyWriter, repo *repository.MCPInvocationRepository) *MCPInvocationService {
 	return &MCPInvocationService{Writer: writer, repo: repo}
+}
+
+// SetApprovalReader 注入审批权威读取端口；未注入时详情不猜测执行状态。
+func (s *MCPInvocationService) SetApprovalReader(reader MCPInvocationApprovalReader) {
+	if s != nil {
+		s.approvalReader = reader
+	}
 }
 
 // Record 实现 server.MCPInvocationRecorder：非阻塞投递一行流水到异步写入通道。
@@ -69,15 +98,16 @@ const mcpInvocationNoUpperBoundMs int64 = 4102444800000 // 2100-01-01T00:00:00Z
 
 // MCPInvocationListParams 是流水列表查询入参（spec §3.7；六维过滤 + 游标分页）。
 type MCPInvocationListParams struct {
-	ToolName  string
-	ClientID  string
-	Result    string
-	RiskLevel string
-	Reason    string
-	FromMs    int64
-	ToMs      int64
-	Cursor    int
-	Limit     int
+	ToolName   string
+	ClientID   string
+	Result     string
+	RiskLevel  string
+	Reason     string
+	DangerOnly bool
+	FromMs     int64
+	ToMs       int64
+	Cursor     int
+	Limit      int
 }
 
 // MCPInvocationPage 是流水列表的游标分页结果（NextCursor 空串表示无下一页）。
@@ -105,7 +135,7 @@ func (s *MCPInvocationService) List(p MCPInvocationListParams) (MCPInvocationPag
 	offset := clampOffset(p.Cursor)
 	rows, hasMore, err := s.repo.QueryInvocations(repository.MCPInvocationQuery{
 		ToolName: p.ToolName, ClientID: p.ClientID, Result: p.Result,
-		RiskLevel: p.RiskLevel, Reason: p.Reason,
+		RiskLevel: p.RiskLevel, Reason: p.Reason, DangerOnly: p.DangerOnly,
 		FromMs: fromMs, ToMs: toMs, Offset: offset, Limit: limit,
 	})
 	if err != nil {
@@ -128,6 +158,50 @@ func (s *MCPInvocationService) Detail(invocationID string) (model.MCPInvocation,
 		return model.MCPInvocation{}, apperr.ErrMCPInvocationNotFound
 	}
 	return *row, nil
+}
+
+// DetailWithPrincipal 返回流水详情；审批状态仅从权威审批表读取，并按调用者权限投影。
+func (s *MCPInvocationService) DetailWithPrincipal(invocationID string, principal auth.Principal) (MCPInvocationDetail, error) {
+	row, err := s.Detail(invocationID)
+	if err != nil {
+		return MCPInvocationDetail{}, err
+	}
+	detail := MCPInvocationDetail{Row: row}
+	principal = auth.NormalizePrincipal(principal)
+	if row.ApprovalRequestID == "" || s.approvalReader == nil || !principal.HasCapability(auth.CapabilityApprovalRead) {
+		return detail, nil
+	}
+	req, err := s.approvalReader.FindByPublicID(row.ApprovalRequestID)
+	if err != nil {
+		return MCPInvocationDetail{}, err
+	}
+	if req == nil || req.RequestID != row.ApprovalRequestID || req.RequesterType != auth.PrincipalKindMCP || req.RequesterID != row.ClientID {
+		return detail, nil
+	}
+	// 与审批详情保持相同边界：人类可查全局；机器只能查自己申请的单据。
+	if !principal.IsHuman() && !sameRequester(req, principal) {
+		return detail, nil
+	}
+	detail.Approval = &MCPInvocationApprovalStatus{
+		ExecutionStatus: req.Status,
+		ResultRef:       MCPInvocationResultReference(req.ResultRef),
+		FailureSummary:  redact.Desensitize(req.FailureSummary),
+	}
+	return detail, nil
+}
+
+// MCPInvocationResultReference 只保留领域回执引用，剔除一次性授权引用。
+func MCPInvocationResultReference(value string) string {
+	if prefix, _, ok := strings.Cut(value, ":grant:"); ok {
+		return prefix
+	}
+	if strings.HasPrefix(value, "agent-sensitive-operation/") {
+		parts := strings.Split(value, "/")
+		if len(parts) >= 2 {
+			return strings.Join(parts[:2], "/")
+		}
+	}
+	return redact.Desensitize(value)
 }
 
 // validateMCPInvocationQuery 校验列表查询的枚举维度与时间窗（spec §3.7）。
