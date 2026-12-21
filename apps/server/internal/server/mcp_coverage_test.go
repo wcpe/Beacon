@@ -109,6 +109,7 @@ func mcpCoverageTestHandlers() Handlers {
 		MCPProtocol:          &MCPProtocolHandler{},
 		MCPInvocation:        &handler.MCPInvocationHandler{},
 		Approval:             &handler.ApprovalHandler{},
+		Notification:         &handler.NotificationHandler{},
 		Command:              &handler.CommandHandler{},
 		Browse:               &handler.BrowseHandler{},
 		Asset:                &handler.AssetHandler{},

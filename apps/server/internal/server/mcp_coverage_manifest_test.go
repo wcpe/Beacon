@@ -809,6 +809,18 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "restricted", Domain: "配置/文件/资产", Reason: "受管资产先验清单、归属和运行资格，沿用敏感规则、原因、实时读取和专项审计；MCP 只投影大小、类型和截断标记，不暴露正文。", Tools: []string{"beacon.assets.preview.summary"}, Keys: []string{
 		"POST /admin/v2/assets/preview",
 	}},
+	{Status: "restricted", Domain: "通知", Reason: "控制台通知是跨主体的操作员收件箱；不向机器提供全局消息、未读数或实时订阅。", Keys: []string{
+		"GET /admin/v2/notifications",
+		"GET /admin/v2/notifications/unread-count",
+		"GET /admin/v2/notifications/events",
+	}},
+	{Status: "restricted", Domain: "通知", Reason: "已读状态属于操作员，机器调用不能替操作员清除提醒。", Keys: []string{
+		"POST /admin/v2/notifications/{id}/read",
+		"POST /admin/v2/notifications/read-all",
+	}},
+	{Status: "restricted", Domain: "审批", Reason: "批量拒绝是管理台逐条拒绝的编排，机器端仅在独立审批决定开关及能力允许时逐条调用。", Tools: []string{"beacon.approvals.reject"}, Keys: []string{
+		"POST /admin/v2/approval-requests/batch-reject",
+	}},
 }
 
 var mcpCoverageToolGroups = []mcpCoverageToolGroup{
