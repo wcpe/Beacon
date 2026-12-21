@@ -27,7 +27,11 @@ function namespaceName(state: ClusterState, id: number): string {
 
 /** env 行 → 契约视图（补映射 namespace 摘要 + 计数） */
 function toEnvItem(state: ClusterState, env: EnvRow): EnvItem {
-  const refs: EnvNamespaceRef[] = env.namespaceIds.map((id) => ({ id, name: namespaceName(state, id) }))
+  const refs: EnvNamespaceRef[] = env.namespaceIds.map((id) => {
+    const ns = state.namespaces.find((item) => item.id === id)
+    const name = ns?.name ?? namespaceName(state, id)
+    return { id, name, code: ns?.code ?? name, displayName: ns?.displayName ?? name }
+  })
   return {
     id: env.id,
     name: env.name,
@@ -36,6 +40,7 @@ function toEnvItem(state: ClusterState, env: EnvRow): EnvItem {
     description: env.description,
     namespaces: refs,
     namespaceCount: refs.length,
+    mappingVersion: `v:${[...env.namespaceIds].sort((a, b) => a - b).join(',')}`,
     createdAt: env.createdAt,
     updatedAt: env.updatedAt,
   }
@@ -56,6 +61,7 @@ interface UpdateEnvBody {
 }
 
 interface SetNamespacesBody {
+  expectedVersion?: string
   namespaceIds?: number[]
 }
 
@@ -78,10 +84,12 @@ export const envHandlers: HttpHandler[] = [
     const url = new URL(request.url)
     const keyword = queryStr(url, 'keyword')?.toLowerCase() ?? null
     const state = getClusterState()
+    const requestedId = queryStr(url, 'id')
     const rows: EnvItem[] = state.envs
+      .filter((env) => requestedId === null || env.id === Number(requestedId))
       .filter((env) => keyword === null || (env.code ?? env.name).toLowerCase().includes(keyword) || (env.displayName ?? env.name).toLowerCase().includes(keyword))
       .map((env) => toEnvItem(state, env))
-    const { items, total } = paginate(rows, url)
+    const { items, total } = url.search === '' ? { items: rows, total: rows.length } : paginate(rows, url)
     return HttpResponse.json({ items, total } satisfies EnvListResponse)
   }),
 
@@ -159,6 +167,9 @@ export const envHandlers: HttpHandler[] = [
       return jsonError(404, 'ENV_NOT_FOUND', 'env 不存在')
     }
     const body = await readBody<SetNamespacesBody>(info.request)
+    if (body.expectedVersion !== undefined && body.expectedVersion !== toEnvItem(state, env).mappingVersion) {
+      return jsonError(409, 'ENV_NAMESPACE_CONFLICT', '映射已被其他人修改，请刷新后重新核对')
+    }
     const wanted = dedupe(body.namespaceIds ?? [])
     for (const nsId of wanted) {
       if (!state.namespaces.some((ns) => ns.id === nsId)) {

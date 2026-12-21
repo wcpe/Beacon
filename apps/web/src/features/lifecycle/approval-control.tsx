@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Label, Textarea } from '@beacon/ui'
@@ -10,6 +11,7 @@ import { createLifecycleApprovalRequest } from '../../api/approvals'
 import { fetchServerLifecycleImpact } from '../../api/cluster'
 import { fetchNamespaceLifecycleImpact, fetchNamespacePermanentDeletionImpact } from '../../api/system'
 import { isDemoMode } from '../../demo-mode'
+import { Retry } from '../env/resource-directory'
 
 type LifecycleSubject = 'namespace' | 'server'
 type Impact = NamespaceLifecycleImpact | ServerLifecycleImpact
@@ -23,6 +25,7 @@ interface LifecycleApprovalControlProps {
 }
 
 export default function LifecycleApprovalControl({ subject, id, stableID, lifecycle = 'active', onRequested }: LifecycleApprovalControlProps) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [action, setAction] = useState<LifecycleAction>(lifecycle === 'archived' ? 'restore' : 'archive')
   const [reason, setReason] = useState('')
@@ -31,72 +34,80 @@ export default function LifecycleApprovalControl({ subject, id, stableID, lifecy
 
   const impact = useQuery({
     queryKey: ['lifecycle-impact', subject, id, action],
-    queryFn: () => loadImpact(subject, id, action),
+    queryFn: async () => {
+      const result = await loadImpact(subject, id, action)
+      // 防止旧目标或过期生命周期的影响预览被用于另一个申请。
+      const matches = result.action === action || (action === 'permanent-delete' && result.action === 'namespace.permanent_delete')
+      if (subject === 'namespace' && (!('code' in result) || result.namespaceId !== id || result.code !== stableID || !matches || result.currentLifecycle !== lifecycle)) {
+        throw new Error(t('system.resources.unavailable'))
+      }
+      return result
+    },
     enabled: open && ticketID === null,
   })
-
   const submit = useMutation({
     mutationFn: () => createLifecycleApprovalRequest(requestBody(subject, id, action, reason, confirmation), lifecycleIdempotencyKey(subject, id, action)),
-    onSuccess: (ticket) => {
-      setTicketID(ticket.approvalRequestId)
-      onRequested?.()
-    },
+    onSuccess: (ticket) => { setTicketID(ticket.approvalRequestId); onRequested?.() },
   })
-
-  if (isDemoMode()) {
-    return null
+  const close = () => {
+    if (submit.isPending) return
+    setOpen(false)
+    setReason('')
+    setConfirmation('')
+    setTicketID(null)
+    submit.reset()
   }
-  if (lifecycle === 'tombstoned') {
-    return <Badge variant="off">已墓碑</Badge>
-  }
+  if (isDemoMode() && subject === 'server') return null
+  if (lifecycle === 'tombstoned') return <Badge variant="off">{t('system.resources.statuses.tombstoned')}</Badge>
 
   const permanent = action === 'permanent-delete'
-  const canSubmit = impact.data !== undefined && reason.trim() !== '' && (!permanent || confirmation === stableID) && !submit.isPending
-  const availableActions = lifecycle === 'archived' ? ['restore', 'permanent-delete'] as LifecycleAction[] : ['archive'] as LifecycleAction[]
-
+  const canSubmit = impact.isSuccess && !impact.isFetching && reason.trim() !== '' && (!permanent || confirmation === stableID) && !submit.isPending
+  const availableActions: LifecycleAction[] = lifecycle === 'archived' ? ['restore', 'permanent-delete'] : ['archive']
   return (
     <>
       <Button size="sm" variant="outline" onClick={() => { setOpen(true) }}>
-        {lifecycle === 'archived' ? '生命周期操作' : '申请归档'}
+        {t(lifecycle === 'archived' ? 'system.resources.operations' : 'system.resources.action.archive')}
       </Button>
-      <Dialog open={open} onOpenChange={(next) => { closeDialog(next, setOpen, setReason, setConfirmation, setTicketID) }}>
-        <DialogContent>
+      <Dialog open={open} onOpenChange={(next) => { if (!next) close() }}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{subject === 'namespace' ? '命名空间生命周期审批' : '服务器生命周期审批'}</DialogTitle>
-            <DialogDescription>先确认服务端影响预览，再创建统一审批申请；页面不会直接变更生命周期。</DialogDescription>
+            <DialogTitle>{t('system.resources.approvalTitle', { subject: t(`system.lifecycle.subject.${subject}`) })}</DialogTitle>
+            <DialogDescription>{t('system.resources.approvalDesc')}</DialogDescription>
           </DialogHeader>
+          <code className="break-all text-xs">{stableID} · #{id}</code>
           {ticketID ? (
             <div className="grid gap-2 rounded-lg border border-brand-100 bg-brand-50 px-3 py-3 text-sm text-ink-2" role="status">
-              <span>审批申请已创建，等待审批中心执行。</span>
-              <Link className="w-fit text-brand underline-offset-4 hover:underline" to={`/approvals/${encodeURIComponent(ticketID)}`}>查看统一审批</Link>
+              <span>{t(submit.data?.status === 'pending' ? 'system.resources.approvalCreated' : 'system.resources.approvalCheck')}</span>
+              <Link className="w-fit text-brand hover:underline" to={`/approvals/${encodeURIComponent(ticketID)}`}>{t('system.resources.approvalLink')}</Link>
             </div>
           ) : (
             <>
               <div className="flex flex-wrap gap-2">
                 {availableActions.map((candidate) => (
-                  <Button key={candidate} size="sm" variant={candidate === action ? 'secondary' : 'outline'} onClick={() => { setAction(candidate); setConfirmation('') }}>
-                    {actionLabel(candidate)}
+                  <Button key={candidate} size="sm" disabled={submit.isPending} variant={candidate === action ? 'secondary' : 'outline'}
+                    onClick={() => { setAction(candidate); setConfirmation(''); submit.reset() }}>
+                    {t(`system.resources.action.${candidate}`)}
                   </Button>
                 ))}
               </div>
               <ImpactPreview query={impact} />
               <div className="grid gap-1.5">
-                <Label htmlFor={`lifecycle-reason-${subject}-${String(id)}`}>申请原因</Label>
-                <Textarea id={`lifecycle-reason-${subject}-${String(id)}`} value={reason} onChange={(event) => { setReason(event.target.value) }} rows={2} />
+                <Label htmlFor={`lifecycle-reason-${subject}-${String(id)}`}>{t('system.resources.reason')}</Label>
+                <Textarea id={`lifecycle-reason-${subject}-${String(id)}`} disabled={submit.isPending} value={reason} onChange={(event) => { setReason(event.target.value) }} rows={2} />
               </div>
               {permanent && (
                 <div className="grid gap-1.5">
-                  <Label htmlFor={`lifecycle-confirm-${subject}-${String(id)}`}>请输入完整标识确认永久删除</Label>
-                  <Input id={`lifecycle-confirm-${subject}-${String(id)}`} value={confirmation} onChange={(event) => { setConfirmation(event.target.value) }} placeholder={stableID} />
-                  <p className="text-xs text-destructive">此操作不可恢复，历史仍保留，标识永不复用。</p>
+                  <Label htmlFor={`lifecycle-confirm-${subject}-${String(id)}`}>{t('system.resources.requireCode')}</Label>
+                  <Input id={`lifecycle-confirm-${subject}-${String(id)}`} disabled={submit.isPending} value={confirmation} onChange={(event) => { setConfirmation(event.target.value) }} placeholder={stableID} />
+                  <p className="text-xs text-destructive">{t('system.resources.irreversible')}</p>
                 </div>
               )}
-              {submit.error && <p className="text-sm text-destructive">{messageOf(submit.error)}</p>}
+              {submit.error && <p role="alert" className="text-sm text-destructive">{submit.error.message}</p>}
             </>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => { setOpen(false) }}>{ticketID ? '关闭' : '取消'}</Button>
-            {!ticketID && <Button disabled={!canSubmit} onClick={() => { submit.mutate() }}>{submit.isPending ? '正在提交' : '创建审批申请'}</Button>}
+            <Button variant="outline" disabled={submit.isPending} onClick={close}>{t(ticketID ? 'system.common.close' : 'system.common.cancel')}</Button>
+            {!ticketID && <Button disabled={!canSubmit} onClick={() => { submit.mutate() }}>{t(submit.isPending ? 'system.resources.submitting' : 'system.resources.submit')}</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -123,41 +134,24 @@ function lifecycleIdempotencyKey(subject: LifecycleSubject, id: number, action: 
   return `${subject}-${String(id)}-${action}-${randomId()}`
 }
 
-function closeDialog(next: boolean, setOpen: (value: boolean) => void, setReason: (value: string) => void, setConfirmation: (value: string) => void, setTicketID: (value: string | null) => void) {
-  setOpen(next)
-  if (!next) {
-    setReason('')
-    setConfirmation('')
-    setTicketID(null)
-  }
-}
-
 function ImpactPreview({ query }: { query: ReturnType<typeof useQuery<Impact>> }) {
-  const lines = useMemo(() => impactLines(query.data), [query.data])
-  if (query.isLoading) {
-    return <div className="grid gap-2 rounded-lg bg-surface-2 px-3 py-3" aria-label="正在加载影响预览"><div className="h-4 w-1/3 animate-pulse rounded bg-surface-3" /><div className="h-10 animate-pulse rounded bg-surface-3" /></div>
+  const { t } = useTranslation()
+  if (query.isError) return <Retry error={query.error} retry={() => { void query.refetch() }} />
+  const impact = query.data
+  if (!impact || query.isFetching) {
+    return <div className="grid gap-2 rounded-lg bg-surface-2 px-3 py-3" aria-label={t('system.resources.loadingImpact')}><div className="h-4 w-1/3 animate-pulse rounded bg-surface-3" /><div className="h-10 animate-pulse rounded bg-surface-3" /></div>
   }
-  if (query.isError) {
-    return <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{messageOf(query.error)}。请重新打开后重试。</p>
-  }
-  return <div className="grid gap-1.5 rounded-lg bg-surface-2 px-3 py-3 text-sm"><span className="font-medium text-ink-1">服务端影响预览</span>{lines.map((line) => <span key={line} className="text-ink-3">{line}</span>)}</div>
-}
-
-function impactLines(impact: Impact | undefined): string[] {
-  if (impact === undefined) return []
-  if ('summary' in impact) return impact.summary
-  return [
-    `身份绑定 ${String(impact.identityCount)}，活动身份 ${String(impact.activeIdentityCount)}`,
-    `活动命令 ${String(impact.activeCommandCount)}，当前在线 ${impact.online ? '是' : '否'}`,
+  const lines = 'summary' in impact ? [
+    t('system.resources.impactNamespace', { servers: impact.serverCount, active: impact.activeServerCount, identities: impact.identityCount }),
+    ...impact.summary,
+  ] : [
+    t('system.resources.impactIdentity', { total: impact.identityCount, active: impact.activeIdentityCount }),
+    t('system.resources.impactServer', { total: impact.activeCommandCount, online: t(impact.online ? 'system.resources.yes' : 'system.resources.no') }),
   ]
-}
-
-function actionLabel(action: LifecycleAction): string {
-  if (action === 'archive') return '申请归档'
-  if (action === 'restore') return '申请恢复'
-  return '申请永久删除'
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return (
+    <div className="grid gap-1.5 rounded-lg bg-surface-2 px-3 py-3 text-sm">
+      <span className="font-medium text-ink-1">{t('system.resources.impact')}</span>
+      {lines.map((line) => <span key={line} className="text-ink-3">{line}</span>)}
+    </div>
+  )
 }

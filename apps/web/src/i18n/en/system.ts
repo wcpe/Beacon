@@ -1,5 +1,8 @@
 // English mirror — system domain copy (/settings /system /system/version /api-keys /namespaces).
+import { resources } from './resources'
+
 export const system = {
+  resources,
   // Cross-page system-domain common copy (self-contained; do not reuse common domain)
   common: {
     cancel: 'Cancel',
@@ -629,7 +632,7 @@ export const system = {
   // Agent access & config (FR-279): runtime parameters pushed by scope after /beacon join
   agentSettings: {
     mission:
-      'Agents onboarded with /beacon join <address> <token> get their runtime parameters pushed from here by scope; changes hot-reload within ~30 seconds, and a disconnected agent keeps using the last cached push.',
+      'Agents join via /beacon join. The control plane stores settings by scope; disconnected agents keep their last cached configuration.',
     scope: {
       namespace: 'Namespace',
       namespacePlaceholder: 'Select a namespace',
@@ -687,7 +690,7 @@ export const system = {
     highRisk: {
       badge: 'High risk',
       title: 'High-risk setting: command whitelist',
-      body: 'override.command-whitelist decides which console commands the agent may execute — the only path from control plane to a real action on the managed end (ADR-0011). Command dispatch only stops when this layer override is revoked (falling back to the layer above); confirm the command has been reviewed on the plugin side before widening it, and note every change is audited with its author and reason.',
+      body: 'override.command-whitelist controls which console commands the agent may run. Removing an override falls back to the previous layer and may not stop command dispatch. Review plugin restrictions first. A batch containing this setting requires approval.',
       // Key name kept as jsonHint: the HighRiskNotice component rendering it is out of scope here
       jsonHint: 'Comma- or newline-separated command first tokens, e.g. reload, taboolib (not a JSON array)',
       // One actionable message per issue: a generic "invalid format" pushes people back to JSON
@@ -701,7 +704,7 @@ export const system = {
     // Hard constraint on the value itself (independent of the key)
     value: {
       empty:
-        'Clearing is not revoking: empty values are always rejected; revoking this layer override needs the "revoke override" action (not available in this UI yet)',
+        'Clearing is not revoking. Empty values are rejected. Use “Revoke override” to fall back to the parent layer.',
     },
     // Local-authority keys: the control plane may never push these
     localOnly: {
@@ -726,7 +729,7 @@ export const system = {
       noChange: 'No pending changes',
       submit: 'Save {{count}} change(s)',
       submitting: 'Pushing…',
-      saved: 'Pushed; the agent will hot-reload within about 30 seconds',
+      saved: 'Saved by the control plane. Online agents typically pull within about 30 seconds. Node application is not confirmed.',
       submitted: 'Submitted for approval (ticket {{id}}); it reaches the agent only after approval',
       // Ticket already finished: nothing was pushed this time and it can never be pushed as-is
       ticketTerminal:
@@ -743,6 +746,21 @@ export const system = {
         'Console commands allowed to run (comma- or newline-separated command first tokens, e.g. reload, taboolib)',
       'delivery.config-reload-timeout-ms': 'Config reload timeout (ms): a reload exceeding it is abandoned and reported',
       'timing.poll-timeout-ms': 'Long-poll hold ceiling (ms); effective value is min(server ceiling, this)',
+      'timing.heartbeat-fallback-ms': 'Heartbeat fallback interval when long polling is unavailable (ms)',
+      'backoff.initial-ms': 'Initial reconnect backoff (ms)',
+      'backoff.max-ms': 'Maximum reconnect backoff (ms)',
+      'backoff.multiplier': 'Reconnect backoff multiplier (1–10)',
+      'backoff.jitter-ratio': 'Reconnect jitter ratio (0–1)',
+      'snapshot.enabled': 'Persist a local snapshot of effective settings',
+      'snapshot.file-name': 'Snapshot filename without directory separators',
+      'file-tree.enabled': 'Synchronize managed file trees',
+      'file-tree.target-sub-dir': 'File tree destination relative to the server root',
+      'file-tree.applied-manifest-file-name': 'Applied file tree manifest filename',
+      'override.backup-dir-name': 'Backup directory name relative to the agent data directory',
+      'proxy.home-group': 'Home region of the BC proxy',
+      'proxy.home-zone': 'Home zone of the BC proxy',
+      'assets.manifest-file-name': 'Local asset manifest cache filename',
+      'delivery.reload-pool-size': 'Maximum concurrent plugin reloads on one server (1–256)',
       'timing.request-timeout-ms': 'Single HTTP request timeout (ms)',
       'messaging.enabled': 'Whether the cross-server message channel is enabled',
       'messaging.rpc-timeout-ms': 'Message RPC timeout (ms)',

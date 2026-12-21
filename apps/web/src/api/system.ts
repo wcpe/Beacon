@@ -165,13 +165,17 @@ export function cancelArchiveJob(id: number): Promise<ArchiveJobDetail> {
 // ---- /namespaces namespace 与互通信任（v2）----
 
 export interface NamespaceQuery {
+  id?: number
+  envId?: number
+  unassigned?: boolean
+  occupiedByOtherThan?: number
   keyword?: string
   lifecycleStatus?: 'active' | 'archived' | 'tombstoned' | 'all'
   page?: number
   pageSize?: number
 }
 
-export function fetchNamespaceList(query: NamespaceQuery): Promise<NamespaceListResponse> {
+export function fetchNamespaceList(query: NamespaceQuery = {}): Promise<NamespaceListResponse> {
   return request('GET', `/admin/v2/namespaces${buildQuery({ ...query })}`)
 }
 
@@ -220,6 +224,7 @@ export function rotateNamespaceToken(id: number): Promise<NamespaceCreated> {
 }
 
 export interface TrustQuery {
+  namespaceId?: number
   fromNamespaceId?: number
   toNamespaceId?: number
   capability?: string
@@ -228,7 +233,7 @@ export interface TrustQuery {
   pageSize?: number
 }
 
-export function fetchTrusts(query: TrustQuery): Promise<NamespaceTrustListResponse> {
+export function fetchTrusts(query: TrustQuery = {}): Promise<NamespaceTrustListResponse> {
   return request('GET', `/admin/v2/namespace-trusts${buildQuery({ ...query })}`)
 }
 
@@ -251,12 +256,13 @@ export function revokeTrust(id: number, reason: string): Promise<NamespaceTrustI
 // env 是纯展示 / 过滤维度：env→namespace 映射整体替换（PUT 幂等），一个 namespace 至多属一个 env。
 
 export interface EnvQuery {
+  id?: number
   keyword?: string
   page?: number
   pageSize?: number
 }
 
-export function fetchEnvList(query: EnvQuery): Promise<EnvListResponse> {
+export function fetchEnvList(query: EnvQuery = {}): Promise<EnvListResponse> {
   return request('GET', `/admin/v2/envs${buildQuery({ ...query })}`)
 }
 
@@ -286,6 +292,6 @@ export function deleteEnv(id: number): Promise<void> {
 }
 
 /** 整体替换 env→namespace 映射：被其他 env 占用的 namespace 返回 409 指明冲突方。 */
-export function setEnvNamespaces(id: number, namespaceIds: number[]): Promise<EnvItem> {
-  return request('PUT', `/admin/v2/envs/${String(id)}/namespaces`, { namespaceIds })
+export function setEnvNamespaces(id: number, namespaceIds: number[], expectedVersion?: string): Promise<EnvItem> {
+  return request('PUT', `/admin/v2/envs/${String(id)}/namespaces`, { namespaceIds, expectedVersion })
 }

@@ -19,9 +19,10 @@ interface TokenDialogProps {
   onOpenChange: (open: boolean) => void
   // 一次性明文接入 token
   token: string
+  rotated?: boolean
 }
 
-export default function TokenDialog({ open, onOpenChange, token }: TokenDialogProps) {
+export default function TokenDialog({ open, onOpenChange, token, rotated }: TokenDialogProps) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
 
@@ -53,13 +54,13 @@ export default function TokenDialog({ open, onOpenChange, token }: TokenDialogPr
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t('system.namespaces.tokenTitle')}</DialogTitle>
+          <DialogTitle>{t(rotated ? 'system.namespaces.token.rotated' : 'system.namespaces.tokenTitle')}</DialogTitle>
           <DialogDescription>{t('system.namespaces.tokenDesc')}</DialogDescription>
         </DialogHeader>
         <div className="grid gap-1.5">
           <Label>{t('system.namespaces.tokenLabel')}</Label>
           <div className="flex items-center gap-2">
-            <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-3 py-2 font-mono text-sm">
+            <code className="min-w-0 flex-1 break-all rounded-md bg-muted px-3 py-2 font-mono text-sm">
               {token}
             </code>
             <Button size="sm" variant="outline" onClick={copy}>

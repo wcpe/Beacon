@@ -10,30 +10,49 @@
 // 导致所有观测 / 集群页的 env 收窄静默失效；现统一以页眉实际选择为准。
 import type { EnvItem } from '@beacon/contracts'
 import { useQuery } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
 
 import { fetchEnvList } from '../../api/system'
+import { fetchAllPagedItems } from '../../api/http'
 import {
   ALL_OBSERVATION_ENV,
+  completeMapping,
   deriveObservationScope,
   type DerivedObservationScope,
   useObservationScopeSelection,
 } from './observation-scope'
 
-/** 全量 env 选项查询（顶栏过滤器与作用域解析共用同一 query key，避免重复请求）。 */
+/** 观测范围需要完整映射（含未在选项页的当前目标）。无参目录兼容全量，按环境选择时仅回查该环境。 */
 export function useEnvOptionsQuery() {
+  const { t } = useTranslation()
+  const selection = useObservationScopeSelection()
+  const id = selection.kind === 'env' ? selection.envId : undefined
   return useQuery({
-    queryKey: ['envs', 'options'],
-    queryFn: () => fetchEnvList({ pageSize: 100 }),
+    queryKey: ['envs', 'options', id],
+    queryFn: async () => {
+      const first = await fetchEnvList({ id })
+      // 兼容无参仍有默认页长的控制面。只在确实被截断时补页，复用首页并在范围解析前核对完整性。
+      if (id !== undefined || first.items.length === first.total) return first
+      if (!first.items.length) throw new Error(t('system.resources.incomplete'))
+      const items = await fetchAllPagedItems(first.items.length, (page, pageSize) =>
+        page === 1 ? Promise.resolve(first) : fetchEnvList({ page, pageSize }),
+      )
+      if (items.length !== first.total || new Set(items.map((env) => env.id)).size !== first.total) {
+        throw new Error(t('system.resources.incomplete'))
+      }
+      return { items, total: first.total }
+    },
   })
 }
 
 /** 全量 env 选项（顶栏过滤器与作用域解析共用同一 query key，避免重复请求）。 */
 export function useEnvOptions(): EnvItem[] {
-  return useEnvOptionsQuery().data?.items ?? []
+  const query = useEnvOptionsQuery()
+  return query.isError ? [] : query.data?.items ?? []
 }
 
 /**
- * 观测范围是否仍在解析（选了具体 env 但 env 选项尚未就绪）。
+ * 观测范围是否仍在解析（已选具体环境或命名空间，映射仍未就绪）。
  *
  * 此间 `useEnvNamespaceScope()` 会返回空集合（fail-closed）——页面**应显示骨架而非空态**，
  * 否则会把「范围还在解析」误报成「无数据」。全部环境无需 env 选项即可解析，故不算 pending。
@@ -41,7 +60,7 @@ export function useEnvOptions(): EnvItem[] {
 export function useEnvScopePending(): boolean {
   const selection = useObservationScopeSelection()
   const query = useEnvOptionsQuery()
-  return selection.kind === 'env' && query.isLoading
+  return (selection.kind === 'env' || (selection.kind === 'all' && !!selection.namespaceId)) && query.isLoading
 }
 
 /** 将选中的 env id 解析为 namespace id 作用域；失效选项和空映射均停止查询。 */
@@ -52,7 +71,8 @@ export function resolveEnvNamespaceScope(
   if (envId === ALL_OBSERVATION_ENV) {
     return null
   }
-  return envs.find((item) => item.id === envId)?.namespaces.map((namespace) => namespace.id) ?? []
+  const env = envs.find((item) => item.id === envId)
+  return env && completeMapping(env) ? env.namespaces.map((namespace) => namespace.id) : []
 }
 
 /** 把页眉观测范围映射为受限 namespace id 集合（null=全部；[]=无效 / 空映射，必须停止请求）。 */
@@ -87,7 +107,8 @@ export function resolveEnvNamespaceCodes(
   if (envId === ALL_OBSERVATION_ENV) {
     return null
   }
-  return envs.find((item) => item.id === envId)?.namespaces.map((namespace) => namespace.name) ?? []
+  const env = envs.find((item) => item.id === envId)
+  return env && completeMapping(env) ? env.namespaces.map((namespace) => namespace.code ?? namespace.name) : []
 }
 
 /** 当前页眉观测范围映射的 namespace 名称集合。 */
@@ -97,7 +118,7 @@ export function useEnvNamespaceCodes(): string[] | null {
   if (ids === null) {
     return null
   }
-  const nameById = new Map(envs.flatMap((env) => env.namespaces).map((namespace) => [namespace.id, namespace.name]))
+  const nameById = new Map(envs.flatMap((env) => env.namespaces).map((namespace) => [namespace.id, namespace.code ?? namespace.name]))
   return ids.map((id) => nameById.get(id)).filter((name): name is string => name !== undefined)
 }
 

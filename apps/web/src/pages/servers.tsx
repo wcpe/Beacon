@@ -71,7 +71,17 @@ export default function ServersPage() {
         }}
         pendingCount={pendingCount}
       />
-      <PendingSheet open={pendingOpen} onOpenChange={setPendingOpen} />
+      <PendingSheet
+        open={pendingOpen || searchParams.get('status') === 'pending'}
+        onOpenChange={(open) => {
+          setPendingOpen(open)
+          if (!open && searchParams.get('status') === 'pending') {
+            const next = new URLSearchParams(searchParams)
+            next.delete('status')
+            setSearchParams(next, { replace: true })
+          }
+        }}
+      />
       <HealthSheet
         serverId={healthTarget?.serverId ?? null}
         namespaceId={healthTarget?.namespaceId ?? null}

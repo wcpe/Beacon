@@ -1,5 +1,8 @@
 // 系统域文案（/settings /system /system/version /api-keys /namespaces）：由系统域页面 agent 维护，其他域勿改
+import { resources } from './resources'
+
 export const system = {
+  resources,
   // 系统域跨页通用文案（不复用 common 域，保持本域自洽）
   common: {
     cancel: '取消',
@@ -609,7 +612,7 @@ export const system = {
   // Agent 接入与配置（FR-279）：/beacon join 接入后的运行参数按作用域下发
   agentSettings: {
     mission:
-      '用 /beacon join <地址> <令牌> 接入的 agent，其运行参数在这里按作用域下发；保存后 agent 在约 30 秒内热生效，断连时用本地缓存的最后一次下发值。',
+      '节点通过 /beacon join 接入；控制面保存下发配置，断连的节点仍使用最后一次本地缓存。',
     scope: {
       namespace: '命名空间',
       namespacePlaceholder: '选择命名空间',
@@ -666,7 +669,7 @@ export const system = {
     highRisk: {
       badge: '高危',
       title: '高危配置：命令白名单',
-      body: 'override.command-whitelist 决定 agent 能执行哪些控制台命令——这是「控制面 → 被管理端」唯一能落地执行动作的入口（ADR-0011）。只有撤销本层覆盖（回到上一级）才会关闭命令派发；放宽前请确认命令已在插件侧审核完毕，每次改动都会记录下发人与原因。',
+      body: 'override.command-whitelist 控制 Agent 允许执行的控制台命令。撤销覆盖会回退到上一级，并不一定关闭命令派发。变更前请核对插件侧限制，含此项的整批改动都须审批。',
       // 键名沿用 jsonHint：渲染它的 HighRiskNotice 不在本次改动范围。文案口径已改为 stringList
       jsonHint: '逗号或换行分隔的命令首 token，如 reload, taboolib（不要写成 JSON 数组）',
       // 逐类问题给「能照做」的提示：笼统的「格式错误」会把人推回 JSON 老路
@@ -680,7 +683,7 @@ export const system = {
     // 取值本身的硬约束（与键无关）
     value: {
       empty:
-        '清空不等于撤销：空值服务端一律拒绝，撤销本层覆盖须走「撤销覆盖」入口（本版界面尚未提供）',
+        '清空不等于撤销：服务端不接受空值。要回退到上一级，请选择「撤销本层覆盖」。',
     },
     // 本机权威键：控制面永远无权下发
     localOnly: {
@@ -705,7 +708,7 @@ export const system = {
       noChange: '没有待下发的改动',
       submit: '保存 {{count}} 项改动',
       submitting: '下发中…',
-      saved: '已下发，agent 将在约 30 秒内热生效',
+      saved: '控制面已保存。在线节点通常在约 30 秒内拉取，尚未收到节点生效回报。',
       submitted: '已提交审批（票据 {{id}}），批准后才会下发到 agent',
       // 票据已终结：本次没下发，且这条变更再也提交不出去——必须说清，不能留着「已提交审批」
       ticketTerminal: '该变更的审批票据已终结（{{status}}），本次未下发，请修改原因后重新提交',
@@ -720,6 +723,21 @@ export const system = {
         '允许执行的控制台命令白名单（逗号或换行分隔的命令首 token，如 reload, taboolib）',
       'delivery.config-reload-timeout-ms': '配置文件重载超时（毫秒）：热重载超过此时长即放弃本次重载并告警',
       'timing.poll-timeout-ms': '长轮询挂起上限（毫秒），实际取 min(服务端上限, 此值)',
+      'timing.heartbeat-fallback-ms': '长轮询不可用时的心跳回退间隔（毫秒）',
+      'backoff.initial-ms': '重连初始退避（毫秒）',
+      'backoff.max-ms': '重连退避上限（毫秒）',
+      'backoff.multiplier': '重连退避倍数（1 至 10）',
+      'backoff.jitter-ratio': '重连退避抖动比例（0 至 1）',
+      'snapshot.enabled': '是否持久化本地有效配置快照',
+      'snapshot.file-name': '有效配置快照文件名，不含路径分隔符',
+      'file-tree.enabled': '是否启用文件树托管同步',
+      'file-tree.target-sub-dir': '文件树目标子目录，相对服务器根目录',
+      'file-tree.applied-manifest-file-name': '文件树已应用清单文件名',
+      'override.backup-dir-name': '覆盖前的备份目录名，相对 Agent 数据目录',
+      'proxy.home-group': 'BC 代理所属大区',
+      'proxy.home-zone': 'BC 代理所属小区',
+      'assets.manifest-file-name': '本地资产清单缓存文件名',
+      'delivery.reload-pool-size': '单服同时重载的插件上限（1 至 256）',
       'timing.request-timeout-ms': '单次 HTTP 请求超时（毫秒）',
       'messaging.enabled': '是否启用跨服消息通道',
       'messaging.rpc-timeout-ms': '消息 RPC 超时（毫秒）',

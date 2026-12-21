@@ -25,6 +25,16 @@ describe('FR-214 observation scope selection', () => {
     expect(deriveObservationScope({ kind: 'env', envId: 3 }, envs)).toMatchObject({ kind: 'env', envId: 3, empty: true })
   })
 
+  it('无有效编码、命名空间重复归属或映射不完整时拒绝解析为可写目标', () => {
+    const dangling = [{ id: 1, namespaces: [{ id: 11, name: '' }] }]
+    expect(deriveObservationScope({ kind: 'env', envId: 1, namespaceId: 11 }, dangling).kind).toBe('invalid')
+    expect(deriveObservationScope({ kind: 'all', namespaceId: 11 }, dangling).kind).toBe('invalid')
+    const duplicate = [...envs, { id: 4, namespaces: [{ id: 11, name: 'prod' }] }]
+    expect(deriveObservationScope({ kind: 'all', namespaceId: 11 }, duplicate).kind).toBe('invalid')
+    const incomplete = [{ id: 1, namespaces: [{ id: 11, name: 'prod' }], namespaceCount: 2 }]
+    expect(deriveObservationScope({ kind: 'env', envId: 1 }, incomplete).kind).toBe('invalid')
+  })
+
   it('失效 env 或错配 namespace 必须进入 invalid，绝不回退全部', () => {
     expect(deriveObservationScope({ kind: 'env', envId: 99 }, envs).kind).toBe('invalid')
     expect(deriveObservationScope({ kind: 'env', envId: 1, namespaceId: 21 }, envs).kind).toBe('invalid')

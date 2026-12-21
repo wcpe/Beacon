@@ -26,6 +26,7 @@ import {
   readBody,
   type MockRequestInfo,
 } from '../http'
+import { getClusterState } from '../data/cluster'
 import { defineScenarioStore } from '../store'
 import { getMockDataVolumeCount, type MockScenario } from '../scenario'
 import { isoOffset, pseudoSha256 } from '../support'
@@ -443,6 +444,8 @@ function advanceExecution(row: ApprovalRequest, state: ApprovalState): void {
   const polls = (state.executionPolls[row.requestId] ?? 0) + 1
   state.executionPolls[row.requestId] = polls
   if (polls >= 2) {
+    resourceEffects.get(row)?.()
+    resourceEffects.delete(row)
     touch(row, 'succeeded', '执行已受理并完成', 'human', 'admin')
     projectDemoGrant(row, state)
   }
@@ -679,9 +682,52 @@ async function batchReject(info: MockRequestInfo): Promise<Response> {
   return HttpResponse.json({ results } satisfies ApprovalBatchRejectResponse)
 }
 
+// 资源域的申请与审批中心使用同一票据；仅当审批执行完成才实际更新模拟数据。
+const resourceEffects = new WeakMap<ApprovalRequest, () => void>()
+
+export function createResourceApproval(operationKey: string, namespaceId: number, reason: string, summary: string, apply: () => void): Response {
+  const state = getApprovalState()
+  const ordinal = 10_000 + state.rows.length
+  const requestId = `apr_resource_${String(ordinal)}`
+  const row = makeApproval({ ordinal, requestId, operationKey, resourceType: 'namespace', resourceId: String(namespaceId),
+    requestReason: reason, riskLevel: 'high', status: 'pending', requesterType: 'human', requesterId: 'admin', namespaceId,
+    safeSummary: summary, ageMs: 0 })
+  state.rows.unshift(row)
+  resourceEffects.set(row, apply)
+  return HttpResponse.json({ approvalRequestId: requestId, operationKey, status: row.status }, { status: 202 })
+}
+
+// MCP 管理台的申请与历史流水均使用此处的审批读模型；只接收脱敏摘要，不接收明文凭据。
+export function registerMcpApproval(
+  input: Omit<Parameters<typeof makeApproval>[0], 'ordinal'>,
+  apply?: () => void,
+): ApprovalRequest {
+  const state = getApprovalState()
+  const existing = state.rows.find((row) => row.requestId === input.requestId)
+  if (existing) return existing
+  const row = makeApproval({ ...input, ordinal: 10_000 + state.rows.length })
+  state.rows.unshift(row)
+  if (apply) resourceEffects.set(row, apply)
+  return row
+}
+
 async function createDemoApproval(info: MockRequestInfo): Promise<Response> {
-  const body = await readBody<DemoApprovalRequestInput>(info.request)
-  const allowed = new Set<DemoApprovalRequestInput['operationKey']>(['agent.command.resync', 'agent.command.tail_logs', 'agent.command.fs_browse', 'config.sensitive_plaintext_read', 'message.payload.read'])
+  const body = await readBody<Omit<DemoApprovalRequestInput, 'operationKey'> & {
+    operationKey: string; reason?: string; parameters?: { namespaceId?: number; confirmationCode?: string }
+  }>(info.request)
+  if (body.operationKey && ['namespace.archive', 'namespace.restore', 'namespace.permanent_delete'].includes(body.operationKey)) {
+    const item = getClusterState().namespaces.find((row) => row.id === body.parameters?.namespaceId)
+    if (!item || !body.reason?.trim()) return jsonError(400, 'invalid_param', '必须指定命名空间和原因')
+    const permanent = body.operationKey === 'namespace.permanent_delete'
+    const archive = body.operationKey === 'namespace.archive'
+    if ((item.lifecycle ?? 'active') !== (archive ? 'active' : 'archived') || (permanent && body.parameters?.confirmationCode !== (item.code ?? item.name))) {
+      return jsonError(409, 'illegal_state', '当前状态或确认标识不符合要求')
+    }
+    return createResourceApproval(body.operationKey, item.id, body.reason, `${body.operationKey} · ${item.name}`, () => {
+      item.lifecycle = permanent ? 'tombstoned' : archive ? 'archived' : 'active'
+    })
+  }
+  const allowed = new Set<string>(['agent.command.resync', 'agent.command.tail_logs', 'agent.command.fs_browse', 'config.sensitive_plaintext_read', 'message.payload.read'])
   const { operationKey, resourceType, resourceId, requestReason, safeSummary } = body
   if (!operationKey || !resourceType || !resourceId || !requestReason || !safeSummary || !allowed.has(operationKey) || resourceId.trim() === '' || requestReason.trim() === '' || safeSummary.trim() === '') {
     return jsonError(400, 'invalid_demo_approval', '演示审批申请参数无效')
@@ -690,7 +736,7 @@ async function createDemoApproval(info: MockRequestInfo): Promise<Response> {
 }
 
 function createApproval(
-  operationKey: DemoApprovalRequestInput['operationKey'],
+  operationKey: string,
   resourceType: string,
   resourceId: string,
   requestReason: string,

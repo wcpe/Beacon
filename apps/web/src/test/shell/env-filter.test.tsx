@@ -67,6 +67,37 @@ function renderFilter() {
 }
 
 describe('页眉观测范围选择器', () => {
+  it('全部环境下若无参只返回首页，仍可解析后续页中的当前命名空间', async () => {
+    const requests: number[] = []
+    server.use(http.get('/admin/v2/envs', ({ request }) => {
+      const page = Number(new URL(request.url).searchParams.get('page') ?? 1)
+      requests.push(page)
+      return HttpResponse.json({ items: [{ id: page, name: `env-${String(page)}`, namespaces: [{ id: page, name: `ns-${String(page)}` }] }], total: 3 })
+    }))
+    setObservationScope({ kind: 'all', namespaceId: 3 })
+    renderFilter()
+    expect((await screen.findAllByText('ns-3')).length).toBeGreaterThan(0)
+    expect(requests.sort()).toEqual([1, 2, 3])
+    expect(getObservationScopeSelection()).toEqual({ kind: 'all', namespaceId: 3 })
+  })
+
+  it('百条后的已选环境按主键回填，并可从菜单搜到另一个环境', async () => {
+    const rows = Array.from({ length: 130 }, (_, index) => ({ id: index + 1, name: `env-${String(index + 1)}`, namespaces: [{ id: index + 1, name: `ns-${String(index + 1)}` }] }))
+    server.use(http.get('/admin/v2/envs', ({ request }) => {
+      const params = new URL(request.url).searchParams
+      const matches = rows.filter((row) => (!params.has('id') || Number(params.get('id')) === row.id) && row.name.includes(params.get('keyword') ?? ''))
+      return HttpResponse.json({ items: matches.slice(0, Number(params.get('pageSize') ?? 20)), total: matches.length })
+    }))
+    setObservationScope({ kind: 'env', envId: 129, namespaceId: 129 })
+    renderFilter()
+    expect(await screen.findByText('env-129')).toBeInTheDocument()
+    await userEvent.click(screen.getAllByRole('button', { name: /环境|命名空间/ })[0])
+    const menu = within(await screen.findByRole('menu'))
+    await userEvent.type(menu.getByRole('textbox'), 'env-125')
+    await userEvent.click(await menu.findByRole('menuitemradio', { name: /^env-125/ }))
+    expect(getObservationScopeSelection()).toEqual({ kind: 'env', envId: 125 })
+  })
+
   it('选中项以 menuitemradio 暴露，并带 aria-checked', async () => {
     setLocale('zh-CN')
     renderFilter()
