@@ -7,7 +7,8 @@ import type { TFunction } from 'i18next'
 
 import type { ApprovalDiffLine, ApprovalSnapshotLine } from '@beacon/contracts'
 
-import { serverRowIdFromLabel, type ApprovalNameResolver } from './name-resolution'
+import { serverResourceIds, serverRowIdFromLabel, type ApprovalNameResolver } from './name-resolution'
+import { locationTarget, orderTarget, positiveId, serverTarget, type ApprovalReferenceTarget } from './reference-model'
 
 /** 证据分桶结果：变化行、未变化行、快照独有行。 */
 export interface EvidenceBuckets {
@@ -29,7 +30,7 @@ export function bucketEvidence(
   factLines: ApprovalSnapshotLine[],
   diffLines: ApprovalDiffLine[],
 ): EvidenceBuckets {
-  const factLabels = new Set(factLines.map((line) => line.label))
+  const factLabels = new Set([...factLines, ...diffLines].map((line) => line.label))
   return {
     changed: diffLines.filter((line) => line.changed),
     unchanged: diffLines.filter((line) => !line.changed),
@@ -81,20 +82,58 @@ export function readableEnumValue(t: TFunction, value: string): string {
 export function readableLabel(label: string, resolver: ApprovalNameResolver): string {
   const rowId = serverRowIdFromLabel(label)
   if (rowId === null) return label
-  // 只有 label 里真的出现这个数字才替换，避免「批次 2」这类被误认
-  if (!label.includes(String(rowId))) return label
   const named = resolver.serverName(rowId)
-  if (named === null) return label
-  return label.replace(String(rowId), named)
+  return named === null ? label : label.replace(String(rowId), () => named)
 }
 
-/**
- * 证据行 label 中「命名空间」这一行的定位串。
- *
- * 它不是界面文案，而是**服务端证据投影写死的行定位键**（`frozen_payload_summary`
- * 里的 label 原文），在中文/英文界面下都长这样——所以不放进 i18n，只做等值比对。
- */
-const NAMESPACE_LINE_LABEL = '命名空间'
+// 这些是后端证据投影的定位键，不是界面文案。旧版的「当前大区 / 当前小区」存的是编码，不是主键。
+const NAMESPACE_LABELS = new Set(['命名空间', '来源命名空间', '目标命名空间'])
+
+function isServerValue(label: string): boolean {
+  if (label === '服务' || label === '服务器') return true
+  const rowId = serverRowIdFromLabel(label)
+  // 「服务 N 当前生命周期」只有标签引用服务器，值是状态枚举。
+  return rowId !== null && label === `服务 ${String(rowId)}`
+}
+
+interface ServerResourcePart {
+  prefix: string
+  token: string
+  target: ApprovalReferenceTarget | null
+}
+
+/** 只解释服务端明确给出的类型和标识；发生漂移时两列各自使用自己的业务编号。 */
+export function evidenceValueTarget(
+  label: string,
+  value: string,
+  resolver: ApprovalNameResolver,
+): ApprovalReferenceTarget | ServerResourcePart[] | null {
+  if (isServerValue(label)) return value === '' ? null : serverTarget(resolver, value)
+  if (label === '目标' || label === '目标资源') {
+    const parts = value.split(':')
+    if (parts.length !== 2 || parts[1] === '') return null
+    const [kind, rawId] = parts
+    if (kind === 'server') {
+      const ids = serverResourceIds(rawId)
+      if (ids.length === 0) return null
+      if (ids.length === 1) return serverTarget(resolver, ids[0])
+      const tokens = rawId.split(',')
+      return ids.map((id, index) => ({
+        prefix: index === 0 ? `${kind}:` : ',',
+        token: tokens[index],
+        target: serverTarget(resolver, id),
+      }))
+    }
+    const id = positiveId(rawId)
+    if (id === null) return null
+    return kind === 'change-order' || kind === 'change_order' ? orderTarget(resolver, id) : locationTarget(resolver, kind, id)
+  }
+  const id = positiveId(value)
+  if (id === null) return null
+  if (NAMESPACE_LABELS.has(label)) return locationTarget(resolver, 'namespace', id)
+  if (label === '变更单') return orderTarget(resolver, id)
+  return null
+}
 
 /**
  * 证据行 value 的中文化：
@@ -109,22 +148,13 @@ export function readableValue(
   value: string,
   resolver: ApprovalNameResolver,
 ): string {
-  const trimmed = value.trim()
-  if (trimmed === '') return value
-  if (label === NAMESPACE_LINE_LABEL && /^\d+$/.test(trimmed)) {
-    const namespaceId = Number.parseInt(trimmed, 10)
-    const named = resolver.namespaceName(namespaceId)
-    if (named !== null) {
-      return t('delivery.approvals.evidence.namespaceValue', { name: named, id: String(namespaceId) })
-    }
-    return value
+  if (value === '') return value
+  if (NAMESPACE_LABELS.has(label)) {
+    const id = positiveId(value)
+    const name = id === null ? null : resolver.namespaceName(id)
+    return name === null ? value : t('delivery.approvals.evidence.namespaceValue', { name, id: value })
   }
-  const rowId = serverRowIdFromLabel(label)
-  if (rowId !== null) {
-    const named = resolver.serverName(rowId)
-    if (named !== null && named !== trimmed) {
-      return t('delivery.approvals.evidence.serverValue', { name: named, id: trimmed })
-    }
-  }
+  // 显示名解析器已包含业务标识，不再拼接一次，更不能用当前行号替换历史编号。
+  if (isServerValue(label)) return resolver.serverName(value) ?? value
   return readableEnumValue(t, value)
 }

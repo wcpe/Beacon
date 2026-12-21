@@ -8,7 +8,7 @@ import { Link, NavLink } from 'react-router-dom'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 import { fetchSystemStatus } from '../api/system'
-import { NAV_GROUPS, TOP_LEVEL_PAGES, type NavPage } from '../routes'
+import { APPROVALS_PAGE, NAV_GROUPS, TOP_LEVEL_PAGES, type NavPage } from '../routes'
 import { useShellStore } from '../store'
 import { useFeatureGates, visibleNavGroups } from './use-feature-gates'
 
@@ -36,7 +36,8 @@ function SidebarNavItem({
   const label = t(page.titleKey)
   return (
     <NavLink
-      end
+      // 审批详情只是同页选中；其余入口仍精确匹配，避免「交付历史」同时点亮「变更单」。
+      end={page.path !== APPROVALS_PAGE.path}
       to={page.path}
       title={label}
       aria-label={label}
@@ -46,11 +47,12 @@ function SidebarNavItem({
       className={({ isActive }) =>
         [
           'group relative flex items-center overflow-hidden whitespace-nowrap rounded-lg text-[12.5px] transition-[padding,background-color]',
+          'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring',
           SIDEBAR_MOTION,
           collapsed ? 'delay-[50ms] motion-reduce:delay-0' : 'delay-0',
           collapsed ? 'justify-center px-0 py-2' : 'justify-start py-[7px] pl-9 pr-2.5',
           isActive
-            ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground'
+            ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground hover:bg-brand-100 dark:hover:bg-brand-200'
             : 'text-ink-2 hover:bg-surface-2 hover:text-ink-1',
         ].join(' ')
       }

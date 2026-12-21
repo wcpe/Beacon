@@ -4,14 +4,37 @@
 // 这里把 id 映射成可读名；任何一路拉取失败都只让对应映射为空并回落原值——
 // 富化是增强，不是硬依赖，绝不能让详情渲染不出来。
 import { useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { skipToken, useQuery } from '@tanstack/react-query'
 
 import type { ApprovalRequest } from '@beacon/contracts'
 
 import { fetchLobbyClusters, fetchNamespaces, fetchServers, fetchZoneTree } from '../../api/cluster'
+import { positiveId } from './reference-model'
+
+/** 只保留速查需要的身份与摘要，不把整份快照传给浮层。 */
+export interface ApprovalServerRef {
+  namespaceId: number
+  serverId: string
+  rowId?: number
+  displayName?: string
+  kind?: string
+  zoneName?: string
+  regionName?: string
+  bcClusterName?: string
+  online?: boolean
+  draining?: boolean
+  lifecycle?: string
+  source: 'snapshot' | 'asset' | 'request'
+}
 
 /** 显示名解析器：所有方法都可安全调用，解析不到时原样回落。 */
 export interface ApprovalNameResolver {
+  namespaceId: number | null
+  /** 没有范围可能是全局申请，也可能是相互矛盾的范围；后者不得按全局查询。 */
+  namespaceConflict?: true
+  serverRef: (id: number | string) => ApprovalServerRef | null
+  targetPath: (kind: string, id: number) => string | null
+  zoneRegionId: (zoneId: number) => number | null
   /** namespace 数字主键 → 显示名；未知返回 null（调用点自行决定回落形态） */
   namespaceName: (id: number | null | undefined) => string | null
   /** 拓扑目标（zone / region / bc_cluster / lobby_cluster）→ 显示名；未知返回 null */
@@ -21,12 +44,6 @@ export interface ApprovalNameResolver {
   /** 证据行 label 里的 `服务 {rowId}` 提主键用 */
   serverRowIdFromLabel: (label: string) => number | null
   /**
-   * 小区 → 所属大区显示名（拓扑「换区到某大区」的对照需要它）：
-   * 服务器快照只带 zoneId，要跟「审批后的大区」对齐比较，就得反查大区名。
-   * 未知返回 null（调用点自行回落小区名）。
-   */
-  zoneRegionName: (zoneId: number | null | undefined) => string | null
-  /**
    * 判断一个裸 token（无 `server_id=` 前缀）是否是已知服务器业务 id。
    * 自由文本（时间线 note / 理由）里常直接写 `lobby-1` 这类业务 id；
    * 是已知服务器时返回规范化 serverId 供站内引用，未知返回 null。
@@ -34,96 +51,147 @@ export interface ApprovalNameResolver {
   bareServerRef: (token: string) => string | null
 }
 
-/** 从 `服务 26` / `服务 26 当前生命周期` 这类证据行 label 里取出服务器行主键。 */
+/** 证据标签必须符合服务端约定；批次、资源版本等数字不是服务器行号。 */
 export function serverRowIdFromLabel(label: string): number | null {
-  const matched = /(\d+)/.exec(label)
-  if (matched === null) return null
-  const id = Number.parseInt(matched[1], 10)
-  return Number.isInteger(id) && id > 0 ? id : null
+  return positiveId(/^服务 (\d+)(?: 当前生命周期)?$/.exec(label)?.[1])
 }
 
-/** payload 内嵌服务器快照的形状（`server` 单对象 / `serverSnapshot` 单对象或数组）。 */
-interface EmbeddedServerSnapshot {
-  id?: unknown
-  serverId?: unknown
-  displayName?: unknown
+// 仅接受能作为单个查询标识的值。未知格式保留原文，不拼成查询参数。
+function businessId(value: unknown): string | null {
+  return typeof value === 'string' && /^[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,127}$/u.test(value) ? value : null
 }
 
-/** 内嵌快照里允许用于展示的字段集合。 */
+/** 服务器资源的纯数字列表是行号；其他值只可能是单一业务编号。 */
+export function serverResourceIds(resourceId: string): (string | number)[] {
+  if (/^\d+(?:,\d+)*$/.test(resourceId)) {
+    const ids = resourceId.split(',').map(positiveId)
+    return ids.every((id): id is number => id !== null) ? ids : []
+  }
+  return businessId(resourceId) === null ? [] : [resourceId]
+}
+
 export interface EmbeddedServerEntry {
   rowId: number | null
+  namespaceId: number | null
   serverId: string | null
   displayName: string | null
+  zoneId: number | null
+  bcClusterId: number | null
+  kind?: string
+  online?: boolean
+  draining?: boolean
+  lifecycle?: string
 }
 
 function readSnapshot(value: unknown): EmbeddedServerEntry | null {
-  if (typeof value !== 'object' || value === null) return null
-  const shape = value as EmbeddedServerSnapshot
-  const rowId = typeof shape.id === 'number' ? shape.id : null
-  const serverId = typeof shape.serverId === 'string' && shape.serverId !== '' ? shape.serverId : null
-  const displayName = typeof shape.displayName === 'string' && shape.displayName !== '' ? shape.displayName : null
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const shape = value as Record<string, unknown>
+  const rowId = positiveId(shape.id)
+  const serverId = businessId(shape.serverId)
   if (rowId === null && serverId === null) return null
-  return { rowId, serverId, displayName }
+  return {
+    rowId, serverId,
+    namespaceId: positiveId(shape.namespaceId),
+    displayName: typeof shape.displayName === 'string' && shape.displayName !== '' ? shape.displayName : null,
+    zoneId: positiveId(shape.zoneId),
+    bcClusterId: positiveId(shape.bcClusterId),
+    ...(typeof shape.kind === 'string' && { kind: shape.kind }),
+    ...(typeof shape.online === 'boolean' && { online: shape.online }),
+    ...(typeof shape.draining === 'boolean' && { draining: shape.draining }),
+    ...(typeof shape.lifecycle === 'string' && { lifecycle: shape.lifecycle }),
+  }
 }
 
-/**
- * 收集 payload 内嵌的服务器快照。
- *
- * 高频操作（topology.lobby_member.move / server_assign / server.archive）都把目标服务器的
- * 完整行快照塞在 payload 里且自带 displayName——用它优先，省掉一次额外请求。
- */
-export function embeddedServerEntries(payload: Record<string, unknown> | undefined): EmbeddedServerEntry[] {
-  if (payload === undefined) return []
-  const entries: EmbeddedServerEntry[] = []
-  for (const key of ['server', 'serverSnapshot']) {
-    const raw = payload[key]
-    if (Array.isArray(raw)) {
-      for (const item of raw) {
-        const entry = readSnapshot(item)
-        if (entry !== null) entries.push(entry)
-      }
-      continue
+/** 同时兼容服务器单对象和批量快照；保留缺失、非法字段的区别，供作用域和归属分别判断。 */
+export function serverSnapshotCandidates(payload: Record<string, unknown> | undefined): unknown[] {
+  if (!payload) return []
+  const values: unknown[] = []
+  for (const value of [payload.server, payload.serverSnapshot]) {
+    if (Array.isArray(value)) {
+      for (const item of value) values.push(item)
+    } else if (value !== undefined) {
+      values.push(value)
     }
-    const entry = readSnapshot(raw)
-    if (entry !== null) entries.push(entry)
   }
-  return entries
+  return values
+}
+
+export function embeddedServerEntries(payload: Record<string, unknown> | undefined): EmbeddedServerEntry[] {
+  return serverSnapshotCandidates(payload).map(readSnapshot).filter((entry) => entry !== null)
 }
 
 interface ServerRefs {
   rowIds: number[]
   serverIds: string[]
+  snapshots: EmbeddedServerEntry[]
 }
 
-/** 收集详情里出现过的服务器标识（行主键与业务 serverId 分开），用于精确批量查询。 */
+/** 兼容只有差异行的历史申请。两侧都要核对，避免同一行号的不同业务编号被覆盖。 */
+function evidenceLines(row: ApprovalRequest) {
+  const lines = [...(row.frozenPayloadSummary ?? []), ...(row.currentFactsSummary ?? [])]
+  for (const { label, snapshot, current } of row.currentDiff ?? []) {
+    lines.push({ label, value: snapshot })
+    if (current !== snapshot) lines.push({ label, value: current })
+  }
+  return lines
+}
+
+/** 不继承页眉。历史记录缺范围时，只采信同一份申请中明确且一致的范围线索。 */
+function approvalNamespaceId(row: ApprovalRequest | undefined): number | null | 'conflict' {
+  if (!row) return null
+  const sources = [row.namespaceId, row.frozenPayload?.namespaceId]
+  for (const entry of serverSnapshotCandidates(row.frozenPayload)) {
+    if (typeof entry === 'object' && entry !== null && 'namespaceId' in entry) sources.push(entry.namespaceId)
+  }
+  for (const line of evidenceLines(row)) {
+    if (line.label === '命名空间' && /^\d+$/.test(line.value)) sources.push(line.value)
+  }
+  let scope: number | null = null
+  for (const source of sources) {
+    if (source === null || source === undefined) continue
+    const id = positiveId(source)
+    if (id === null || (scope !== null && scope !== id)) return 'conflict'
+    scope = id
+  }
+  return scope
+}
+
+/** 只从结构化申请参数和服务器证据取候选，绝不把自由文本直接发给资产接口。 */
 function collectServerRefs(row: ApprovalRequest): ServerRefs {
   const rowIds = new Set<number>()
   const serverIds = new Set<string>()
-  // resourceType=server 时 resourceId 就是业务 serverId（如 game-1），本身已可读但仍要参与映射
-  if (row.resourceType === 'server' && row.resourceId !== '') {
-    serverIds.add(row.resourceId)
-  }
-  for (const line of [...(row.frozenPayloadSummary ?? []), ...(row.currentFactsSummary ?? [])]) {
-    const rowId = serverRowIdFromLabel(line.label)
-    if (rowId !== null) rowIds.add(rowId)
+  const add = (value: unknown) => {
+    if (typeof value === 'number') {
+      if (positiveId(value) !== null) rowIds.add(value)
+    } else {
+      const id = businessId(value)
+      if (id !== null) serverIds.add(id)
+    }
   }
   const payload = row.frozenPayload
-  if (payload !== undefined) {
-    const rawIds = payload.serverIds
-    if (Array.isArray(rawIds)) {
-      for (const id of rawIds) {
-        if (typeof id === 'number') rowIds.add(id)
-      }
-    }
-    const rawId = payload.serverId
-    if (typeof rawId === 'string' && rawId !== '') serverIds.add(rawId)
-    if (typeof rawId === 'number') rowIds.add(rawId)
-    for (const entry of embeddedServerEntries(payload)) {
-      if (entry.rowId !== null) rowIds.add(entry.rowId)
-      if (entry.serverId !== null) serverIds.add(entry.serverId)
+  if (row.resourceType === 'server') serverResourceIds(row.resourceId).forEach(add)
+  if ((payload?.targetKind ?? payload?.targetType) === 'server') {
+    if (typeof payload?.targetId === 'string') serverResourceIds(payload.targetId).forEach(add)
+    else add(payload?.targetId)
+  }
+  add(payload?.serverId)
+  add(positiveId(payload?.serverRowId))
+  if (Array.isArray(payload?.serverIds)) payload.serverIds.forEach(add)
+  if (Array.isArray(payload?.serverRowIds)) payload.serverRowIds.forEach((id: unknown) => { add(positiveId(id)) })
+  const snapshots = embeddedServerEntries(payload)
+  for (const line of evidenceLines(row)) {
+    const rowId = serverRowIdFromLabel(line.label)
+    if (rowId !== null) rowIds.add(rowId)
+    if (line.label === '服务' || line.label === '服务器' || (rowId !== null && line.label === `服务 ${String(rowId)}`)) {
+      const entry = readSnapshot({ id: rowId, serverId: line.value })
+      if (entry?.serverId) snapshots.push(entry)
     }
   }
-  return { rowIds: [...rowIds], serverIds: [...serverIds] }
+  for (const entry of snapshots) {
+    add(entry.rowId)
+    add(entry.serverId)
+  }
+  return { rowIds: [...rowIds], serverIds: [...serverIds], snapshots }
 }
 
 /** 拼 `显示名 (serverId)`；两者都缺则 null。 */
@@ -134,201 +202,163 @@ export function composeServerLabel(displayName: string | null, serverId: string 
   return displayName ?? serverId
 }
 
-/** 服务器展示信息的查询结果缓存（同一 serverId 多次出 lens 时复用）。 */
-interface ServerLabelEntry {
-  displayName: string | null
-  serverId: string | null
-}
+/** 服务器行号与业务编号的双索引；值为 null 表示身份冲突。 */
+type ServerIndex = Map<number | string, ApprovalServerRef | null>
 
-interface NameMaps {
-  namespaces: Map<number, string>
-  targets: Map<string, string>
-  servers: Map<string, ServerLabelEntry>
-  /** 小区 id → 所属大区显示名（拓扑对照的「当前大区」由此反查） */
-  zoneRegions: Map<number, string>
-}
-
-function targetKey(kind: string, id: number): string {
-  return `${kind}#${String(id)}`
+/** 数字和字符串分别索引；同一来源中不唯一的映射不能被后续条目覆盖。 */
+function indexServer(index: ServerIndex, ref: ApprovalServerRef) {
+  const previous = index.get(ref.serverId)
+  const rowId = ref.rowId ?? previous?.rowId
+  const row = rowId === undefined ? undefined : index.get(rowId)
+  if (previous === null || row === null || (row && row.serverId !== ref.serverId) ||
+      (previous?.rowId !== undefined && previous.rowId !== rowId)) {
+    index.set(ref.serverId, null)
+    if (rowId !== undefined) index.set(rowId, null)
+    if (previous?.rowId !== undefined) index.set(previous.rowId, null)
+    if (row) index.set(row.serverId, null)
+    return
+  }
+  const entry = previous ? { ...previous, rowId, displayName: previous.displayName ?? ref.displayName } : ref
+  index.set(ref.serverId, entry)
+  if (rowId !== undefined) index.set(rowId, entry)
 }
 
 function buildNameMaps(
-  namespaces: { id: number; displayName?: string; code?: string; name: string }[] | undefined,
-  zoneTree:
-    | {
-        clusters: {
-          id: number
-          displayName?: string
-          name: string
-          regions: {
-            id: number
-            displayName?: string
-            name: string
-            zones: { id: number; displayName?: string; name: string }[]
-          }[]
-        }[]
-      }
-    | undefined,
-  lobbyClusters: { id: number; namespaceName: string }[] | undefined,
-  servers: { id: number; serverId: string; displayName?: string }[] | undefined,
-): NameMaps {
-  const namespaceMap = new Map<number, string>()
-  for (const item of namespaces ?? []) {
-    const label = item.displayName ?? item.code ?? item.name
-    if (label !== '') namespaceMap.set(item.id, label)
-  }
-  const targetMap = new Map<string, string>()
-  const zoneRegionMap = new Map<number, string>()
-  for (const cluster of zoneTree?.clusters ?? []) {
-    targetMap.set(targetKey('bc_cluster', cluster.id), cluster.displayName ?? cluster.name)
+  namespaceId: number,
+  refs: ServerRefs,
+  tree: Awaited<ReturnType<typeof fetchZoneTree>> | undefined,
+  lobbies: Awaited<ReturnType<typeof fetchLobbyClusters>> | undefined,
+  servers: Awaited<ReturnType<typeof fetchServers>> | undefined,
+) {
+  const targets = new Map<string, { name: string; path: string }>()
+  const regions = new Map<number, number>()
+  for (const cluster of tree?.namespaceId === namespaceId ? tree.clusters : []) {
+    const bc = cluster.displayName ?? cluster.name
+    targets.set(`bc_cluster#${String(cluster.id)}`, { name: bc, path: bc })
     for (const region of cluster.regions) {
-      const regionLabel = region.displayName ?? region.name
-      targetMap.set(targetKey('region', region.id), regionLabel)
+      const name = region.displayName ?? region.name
+      const path = `${bc} / ${name}`
+      targets.set(`region#${String(region.id)}`, { name, path })
       for (const zone of region.zones) {
-        targetMap.set(targetKey('zone', zone.id), zone.displayName ?? zone.name)
-        zoneRegionMap.set(zone.id, regionLabel)
+        const label = zone.displayName ?? zone.name
+        targets.set(`zone#${String(zone.id)}`, { name: label, path: `${path} / ${label}` })
+        regions.set(zone.id, region.id)
       }
     }
   }
-  for (const lobby of lobbyClusters ?? []) {
-    // 大厅集群契约不带 displayName：一个命名空间只有一间大厅，故用命名空间名兜底可读性
-    targetMap.set(targetKey('lobby_cluster', lobby.id), lobby.namespaceName)
+  for (const lobby of lobbies?.items ?? []) {
+    if (lobby.namespaceId !== namespaceId) continue
+    targets.set(`lobby_cluster#${String(lobby.id)}`, { name: lobby.namespaceName, path: lobby.namespaceName })
   }
-  const serverMap = new Map<string, ServerLabelEntry>()
-  for (const server of servers ?? []) {
-    const entry: ServerLabelEntry = { displayName: server.displayName ?? null, serverId: server.serverId }
-    // 行主键与业务 serverId 双索引：证据行只给 rowId，payload 里多是 serverId
-    serverMap.set(`row#${String(server.id)}`, entry)
-    serverMap.set(`sid#${server.serverId}`, entry)
+  const snapshots: ServerIndex = new Map()
+  const assets: ServerIndex = new Map()
+  for (const item of refs.snapshots) {
+    if (!item.serverId || (item.namespaceId !== null && item.namespaceId !== namespaceId)) continue
+    indexServer(snapshots, {
+      namespaceId, source: 'snapshot', serverId: item.serverId, rowId: item.rowId ?? undefined,
+      displayName: item.displayName ?? undefined, kind: item.kind, online: item.online,
+      draining: item.draining, lifecycle: item.lifecycle,
+      zoneName: targets.get(`zone#${String(item.zoneId)}`)?.name,
+      regionName: item.zoneId === null ? undefined : targets.get(`region#${String(regions.get(item.zoneId))}`)?.name,
+      bcClusterName: targets.get(`bc_cluster#${String(item.bcClusterId)}`)?.name,
+    })
   }
-  return { namespaces: namespaceMap, targets: targetMap, servers: serverMap, zoneRegions: zoneRegionMap }
+  for (const item of servers?.items ?? []) {
+    if (item.namespaceId !== namespaceId || !item.serverId) continue
+    indexServer(assets, {
+      namespaceId, source: 'asset', serverId: item.serverId, rowId: item.id,
+      displayName: item.displayName, kind: item.kind, online: item.online,
+      draining: item.draining, lifecycle: item.lifecycle, zoneName: item.zoneName ?? undefined,
+      regionName: item.regionName ?? undefined, bcClusterName: item.bcClusterName ?? undefined,
+    })
+  }
+  const requested = new Set(refs.serverIds)
+  const serverRef = (id: number | string): ApprovalServerRef | null => {
+    const snapshot = snapshots.get(id)
+    if (snapshot !== undefined) {
+      if (!snapshot || snapshot.displayName) return snapshot
+      const asset = assets.get(snapshot.serverId)
+      // 证据只冻结编号时，可借同一资产的展示名，但不混入当前状态。
+      return asset?.displayName && (snapshot.rowId === undefined || snapshot.rowId === asset.rowId)
+        ? { ...snapshot, displayName: asset.displayName }
+        : snapshot
+    }
+    const asset = assets.get(id)
+    if (asset !== undefined) {
+      if (!asset) return null
+      const other = typeof id === 'number' ? asset.serverId : asset.rowId
+      if (other !== undefined && snapshots.has(other)) {
+        const frozen = snapshots.get(other)
+        if (frozen?.serverId !== asset.serverId || (frozen.rowId !== undefined && frozen.rowId !== asset.rowId)) return null
+      }
+      return asset
+    }
+    return typeof id === 'string' && requested.has(id) ? { namespaceId, serverId: id, source: 'request' } : null
+  }
+  return { targets, regions, serverRef }
 }
 
 const EMPTY_RESOLVER: ApprovalNameResolver = {
+  namespaceId: null,
+  serverRef: () => null,
+  targetPath: () => null,
+  zoneRegionId: () => null,
   namespaceName: () => null,
   targetName: () => null,
   serverName: (id) => (id === null || id === undefined ? null : String(id)),
   serverRowIdFromLabel,
-  zoneRegionName: () => null,
   bareServerRef: () => null,
 }
 
-/**
- * 审批详情/列表用的名称解析器。
- *
- * 拉取策略（都是新增读请求，缓存 5 分钟，不阻塞首屏——加载期间先渲染原值）：
- * - namespaces 全量（量小，一次足够）；
- * - zone-tree 按申请所属命名空间（全局操作 namespaceId 缺失，取全部）；
- * - lobby-clusters 同上，覆盖 targetKind=lobby_cluster（payload 实测值）；
- * - servers 仅在详情里真的出现服务器标识时按需查询。
- */
+/** 详情只按申请的唯一范围查询；缺省、矛盾时连旧的全局缓存也不使用。 */
 export function useApprovalNames(row: ApprovalRequest | undefined): ApprovalNameResolver {
-  const namespaceId = typeof row?.namespaceId === 'number' ? row.namespaceId : undefined
-
-  const namespacesQuery = useQuery({
-    queryKey: ['approvals', 'names', 'namespaces'],
-    queryFn: () => fetchNamespaces(),
-    staleTime: 5 * 60_000,
-    retry: false,
-  })
-
-  const zoneTreeQuery = useQuery({
-    queryKey: ['approvals', 'names', 'zone-tree', namespaceId ?? 'all'],
-    queryFn: () => fetchZoneTree(namespaceId),
-    staleTime: 5 * 60_000,
-    retry: false,
-  })
-
-  const lobbyQuery = useQuery({
-    queryKey: ['approvals', 'names', 'lobby-clusters', namespaceId ?? 'all'],
-    queryFn: () => fetchLobbyClusters(namespaceId ?? 0),
-    staleTime: 5 * 60_000,
-    retry: false,
-  })
-
-  const serverRefs = useMemo<ServerRefs>(
-    () => (row === undefined ? { rowIds: [], serverIds: [] } : collectServerRefs(row)),
+  const base = useListNameResolver()
+  const scope = useMemo(() => approvalNamespaceId(row), [row])
+  const namespaceId = typeof scope === 'number' ? scope : null
+  const refs = useMemo<ServerRefs>(
+    () => row ? collectServerRefs(row) : { rowIds: [], serverIds: [], snapshots: [] },
     [row],
   )
-  // key 用排序后的稳定串：同一详情重复渲染不会反复发请求
-  const serverRefKey = useMemo(() => {
-    const rowPart = [...serverRefs.rowIds].sort((a, b) => a - b).join(',')
-    const sidPart = [...serverRefs.serverIds].sort((a, b) => a.localeCompare(b)).join(',')
-    return `${rowPart}|${sidPart}`
-  }, [serverRefs])
-  const hasServerRefs = serverRefs.rowIds.length > 0 || serverRefs.serverIds.length > 0
-  // 只有 rowId（证据行 `服务 26`）时服务端没有按行主键过滤的参数，
-  // 只能按命名空间取一页再本地建索引；ServerQuery.serverIds 只认业务 serverId。
-  const onlyRowIds = serverRefs.serverIds.length === 0 && serverRefs.rowIds.length > 0
-
-  const serversQuery = useQuery({
-    queryKey: ['approvals', 'names', 'servers', namespaceId ?? 'all', serverRefKey],
-    queryFn: () =>
-      fetchServers(
-        onlyRowIds
-          ? { namespaceId, pageSize: 200 }
-          : { namespaceId, serverIds: serverRefs.serverIds.join(','), pageSize: 200 },
-      ),
-    enabled: hasServerRefs,
-    staleTime: 5 * 60_000,
-    retry: false,
+  const options = { staleTime: 5 * 60_000, retry: false, enabled: namespaceId !== null }
+  const { data: tree } = useQuery({
+    ...options,
+    queryKey: ['approvals', 'names', 'zone-tree', namespaceId ?? 'all'],
+    queryFn: namespaceId === null ? skipToken : () => fetchZoneTree(namespaceId),
   })
-
-  // 冻结载荷里内嵌的服务器快照自带 displayName：优先于任何请求结果
-  const embedded = useMemo(() => {
-    const byRow = new Map<number, EmbeddedServerEntry>()
-    const byServerId = new Map<string, EmbeddedServerEntry>()
-    for (const entry of embeddedServerEntries(row?.frozenPayload)) {
-      if (entry.rowId !== null) byRow.set(entry.rowId, entry)
-      if (entry.serverId !== null) byServerId.set(entry.serverId, entry)
-    }
-    return { byRow, byServerId }
-  }, [row?.frozenPayload])
-
-  return useMemo(() => {
-    if (row === undefined) return EMPTY_RESOLVER
-    const maps = buildNameMaps(
-      namespacesQuery.data?.items,
-      zoneTreeQuery.data,
-      lobbyQuery.data?.items,
-      serversQuery.data?.items,
-    )
-    const resolveServer = (id: number | string | null | undefined): string | null => {
-      if (id === null || id === undefined || id === '') return null
-      const embeddedHit =
-        typeof id === 'number' ? embedded.byRow.get(id) : embedded.byServerId.get(id)
-      if (embeddedHit !== undefined && embeddedHit.displayName !== null) {
-        return composeServerLabel(embeddedHit.displayName, embeddedHit.serverId)
-      }
-      const key = typeof id === 'number' ? `row#${String(id)}` : `sid#${id}`
-      const known = maps.servers.get(key)
-      if (known !== undefined) return composeServerLabel(known.displayName, known.serverId)
-      // 解析不到就退回原值：绝不因解析失败显示空白
-      return String(id)
-    }
+  const { data: lobbies } = useQuery({
+    ...options,
+    queryKey: ['approvals', 'names', 'lobby-clusters', namespaceId ?? 'all'],
+    queryFn: namespaceId === null ? skipToken : () => fetchLobbyClusters(namespaceId),
+  })
+  // 行号不能当业务编号传给接口；只有行号时最多读取本命名空间的一页。
+  const rowKey = [...refs.rowIds].sort((a, b) => a - b).join(',')
+  const serverIds = [...refs.serverIds].sort((a, b) => a.localeCompare(b)).slice(0, 200).join(',')
+  const { data: servers } = useQuery({
+    ...options,
+    queryKey: ['approvals', 'names', 'servers', namespaceId ?? 'all', `${rowKey}|${serverIds}`],
+    queryFn: namespaceId === null ? skipToken : () => fetchServers({ namespaceId, pageSize: 200, ...(serverIds && { serverIds }) }),
+    enabled: namespaceId !== null && (rowKey !== '' || serverIds !== ''),
+  })
+  return useMemo<ApprovalNameResolver>(() => {
+    if (scope === 'conflict') return { ...base, namespaceConflict: true }
+    if (namespaceId === null) return base
+    const { targets, regions, serverRef } = buildNameMaps(namespaceId, refs, tree, lobbies, servers)
     return {
-      namespaceName: (id) => {
-        if (id === null || id === undefined) return null
-        return maps.namespaces.get(id) ?? null
-      },
-      targetName: (kind, id) => {
-        if (kind === null || kind === undefined || kind === '' || id === null || id === undefined) return null
-        return maps.targets.get(targetKey(kind, id)) ?? null
-      },
-      serverName: resolveServer,
-      serverRowIdFromLabel,
-      zoneRegionName: (zoneId) => {
-        if (zoneId === null || zoneId === undefined) return null
-        return maps.zoneRegions.get(zoneId) ?? null
+      ...base, namespaceId, serverRef,
+      targetName: (kind, id) => targets.get(`${String(kind)}#${String(id)}`)?.name ?? null,
+      targetPath: (kind, id) => targets.get(`${kind}#${String(id)}`)?.path ?? null,
+      zoneRegionId: (id) => regions.get(id) ?? null,
+      serverName: (id) => {
+        if (id == null || id === '') return null
+        const ref = serverRef(id)
+        return ref ? composeServerLabel(ref.displayName ?? null, ref.serverId) : String(id)
       },
       bareServerRef: (token) => {
-        if (token === '') return null
-        // 内嵌快照与按需查询两个来源都算「已知」：任一命中即证明这个串确是一台服务器
-        if (embedded.byServerId.has(token)) return token
-        return maps.servers.get(`sid#${token}`)?.serverId ?? null
+        const ref = serverRef(token)
+        return ref && ref.source !== 'request' ? ref.serverId : null
       },
     }
-  }, [row, namespacesQuery.data, zoneTreeQuery.data, lobbyQuery.data, serversQuery.data, embedded])
+  }, [base, scope, namespaceId, refs, tree, lobbies, servers])
 }
 
 /**
@@ -350,13 +380,8 @@ export function useListNameResolver(): ApprovalNameResolver {
       if (label !== '') map.set(item.id, label)
     }
     return {
+      ...EMPTY_RESOLVER,
       namespaceName: (id) => (id === null || id === undefined ? null : (map.get(id) ?? null)),
-      targetName: () => null,
-      // 列表行资源 id 本身就是业务 serverId（game-1 / lobby-1），可读，无需再查
-      serverName: (id) => (id === null || id === undefined ? null : String(id)),
-      serverRowIdFromLabel,
-      zoneRegionName: () => null,
-      bareServerRef: () => null,
     }
   }, [namespacesQuery.data])
 }

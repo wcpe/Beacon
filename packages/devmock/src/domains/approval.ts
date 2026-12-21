@@ -81,6 +81,8 @@ function makeApproval(input: {
   failureSummary?: string | null
   /** 执行尝试次数 */
   attempt?: number
+  /** 可覆盖到期时间；null 用于覆盖真实后端的无到期申请。 */
+  expiresAt?: string | null
 }): ApprovalRequest {
   const requestedAt = isoOffset(-input.ageMs)
   const updatedAt = input.status === 'pending' ? requestedAt : isoOffset(-Math.max(30 * 60_000, input.ageMs - HOUR))
@@ -111,7 +113,7 @@ function makeApproval(input: {
     approvedBy: input.status === 'succeeded' || input.status === 'executing' || input.status === 'failed' ? 'admin' : null,
     rejectReason: input.status === 'rejected' ? '风险窗口不匹配，需补充回滚计划' : null,
     decisionReason: input.status === 'pending' ? null : decisionNote(input.status),
-    expiresAt: isoOffset(DAY - input.ageMs),
+    expiresAt: input.expiresAt !== undefined ? input.expiresAt : isoOffset(DAY - input.ageMs),
     version: 1,
     namespaceId: input.namespaceId,
     canApprove: input.status === 'pending' && input.requesterType !== 'mcp' && input.requesterType !== 'api_key' && input.requesterType !== 'system',
@@ -316,16 +318,48 @@ function buildApproval(scenario: MockScenario): ApprovalState {
       requesterType: 'human',
       requesterId: 'ops-zhao',
       namespaceId: 1,
-      safeSummary: '把 game-1 换区到大区 2',
-      requestReason: '机房搬迁：game-1 与其依赖的代理需同区',
+      safeSummary: '把 game-1 换区到华南大区',
+      requestReason: '机房搬迁：game-1 与其依赖的代理需同区，关联申请 apr_change_9101',
       ageMs: 20 * 60_000,
       // 真机 topology.server_rezone 形态：目标在顶层，当前归属在 serverSnapshot 数组里
       frozenPayload: {
-        targetId: 2,
+        targetId: 21,
         targetKind: 'region',
-        serverIds: [1],
-        serverSnapshot: [{ id: 1, serverId: 'game-1', zoneId: 1, bcClusterId: 1, lobbyClusterId: null }],
+        serverIds: [1004],
+        serverSnapshot: [{ id: 1004, serverId: 'game-1', namespaceId: 1, zoneId: 30, bcClusterId: 10, lobbyClusterId: null }],
       },
+    }),
+    // 排序回归样本：无到期时间的 pending 必须排在所有有 expiresAt 的 pending 之后。
+    makeApproval({
+      ordinal: 9110,
+      requestId: 'apr_no_expiry_9110',
+      operationKey: 'agent.command.tail_logs',
+      resourceType: 'server',
+      resourceId: 'backend-no-expiry',
+      riskLevel: 'high',
+      status: 'pending',
+      requesterType: 'human',
+      requesterId: 'ops-no-expiry',
+      namespaceId: 1,
+      safeSummary: '无到期时间的日志查看申请',
+      ageMs: 10 * 60_000,
+      expiresAt: null,
+    }),
+    // 与 9103 共享 createdAt，验证非 pending 的 ordinal/id 降序稳定打破平局。
+    makeApproval({
+      ordinal: 9111,
+      requestId: 'apr_succeeded_tie_9111',
+      operationKey: 'config.publish',
+      resourceType: 'config_version',
+      resourceId: 'cfg-1843',
+      riskLevel: 'medium',
+      status: 'succeeded',
+      requesterType: 'human',
+      requesterId: 'ops-tie',
+      namespaceId: 1,
+      safeSummary: '同一创建时间的配置发布申请',
+      ageMs: 5 * HOUR,
+      resultRef: '/configs?version=cfg-1843',
     }),
   ]
   if (scenario === 'huge') {
@@ -498,6 +532,28 @@ function emitApprovalNotification(
   })
 }
 
+function compareApprovalRows(left: ApprovalRequest, right: ApprovalRequest): number {
+  const now = Date.now()
+  const leftExpires = left.status === 'pending' && left.expiresAt !== null ? Date.parse(left.expiresAt) : null
+  const rightExpires = right.status === 'pending' && right.expiresAt !== null ? Date.parse(right.expiresAt) : null
+  const leftHasExpiry = leftExpires !== null && !Number.isNaN(leftExpires)
+  const rightHasExpiry = rightExpires !== null && !Number.isNaN(rightExpires)
+  // 仅未过期 pending 进入首桶；过期 pending 与终态共同按历史创建时间排序。
+  const leftBucket = left.status === 'pending' && leftHasExpiry && leftExpires > now ? 0 : left.status === 'pending' && !leftHasExpiry ? 2 : 1
+  const rightBucket = right.status === 'pending' && rightHasExpiry && rightExpires > now ? 0 : right.status === 'pending' && !rightHasExpiry ? 2 : 1
+  if (leftBucket !== rightBucket) return leftBucket - rightBucket
+  if (leftBucket === 0 && rightBucket === 0 && leftExpires !== rightExpires) {
+    const leftExpiry = leftExpires ?? Number.POSITIVE_INFINITY
+    const rightExpiry = rightExpires ?? Number.POSITIVE_INFINITY
+    return leftExpiry - rightExpiry
+  }
+
+  const leftCreated = Date.parse(left.createdAt ?? '')
+  const rightCreated = Date.parse(right.createdAt ?? '')
+  if (leftCreated !== rightCreated) return rightCreated - leftCreated
+  return Number(right.id) - Number(left.id)
+}
+
 function listApprovals(request: Request): Response {
   const url = new URL(request.url)
   const state = getApprovalState()
@@ -531,14 +587,7 @@ function listApprovals(request: Request): Response {
     if (expiresFrom !== null && (Number.isNaN(expiresAt) || expiresAt < expiresFrom)) return false
     if (expiresTo !== null && (Number.isNaN(expiresAt) || expiresAt > expiresTo)) return false
     return true
-  }).sort((left, right) => {
-    if (left.status === 'pending' && right.status !== 'pending') return -1
-    if (left.status !== 'pending' && right.status === 'pending') return 1
-    if (left.status === 'pending' && right.status === 'pending') {
-      return Date.parse(left.expiresAt ?? '') - Date.parse(right.expiresAt ?? '')
-    }
-    return Date.parse(right.createdAt ?? '') - Date.parse(left.createdAt ?? '')
-  })
+  }).sort(compareApprovalRows)
   const { items, total } = paginate(rows, url)
   return HttpResponse.json({ items, total } satisfies ApprovalListResponse)
 }

@@ -7,23 +7,33 @@
 //
 // 渲染边界：payload 已由服务端集中脱敏，前端仍只按白名单取键——嵌套的 serverSnapshot
 // 是 10+ 字段的完整行快照，不递归平铺，只从中取 displayName / serverId 参与名称解析。
-import { useMemo } from 'react'
+import { Fragment, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { ExternalLink } from 'lucide-react'
 
 import type { ApprovalRequest } from '@beacon/contracts'
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, SectionLabel } from '@beacon/ui'
 
-import { composeServerLabel, embeddedServerEntries, type ApprovalNameResolver } from './name-resolution'
+import ApprovalPages from './approval-pages'
+import { ApprovalReference } from './approval-reference'
 import { APPROVAL_LABEL_GRID } from './layout'
+import { composeServerLabel, embeddedServerEntries, serverResourceIds, type ApprovalNameResolver } from './name-resolution'
+import { locationTarget, orderTarget, positiveId, serverTarget, type ApprovalReferenceTarget } from './reference-model'
+
+/** 保留原始标识和逐项文案，不能从翻译后的计数、显示名或分隔符反推标识。 */
+interface IntentReference {
+  id: number | string
+  text: string
+  target: ApprovalReferenceTarget | null
+}
 
 /** 参数表的单行。 */
 export interface IntentParam {
   key: string
   label: string
   value: string
+  references?: IntentReference[]
 }
 
 /** 意图卡模型：纯函数产出，便于单测与列表行复用。 */
@@ -126,10 +136,25 @@ function readBoolean(payload: Record<string, unknown>, key: string): boolean | n
   return typeof raw === 'boolean' ? raw : null
 }
 
-function readNumberArray(payload: Record<string, unknown>, key: string): number[] {
-  const raw = payload[key]
-  if (!Array.isArray(raw)) return []
-  return raw.filter((item): item is number => typeof item === 'number')
+const SERVER_KEYS = ['serverId', 'serverIds', 'serverRowId', 'serverRowIds']
+const INLINE_SERVER_LIMIT = 3
+
+/** 数字是行号，字符串是业务标识；显式行号字段即使以十进制字符串传输也只按行号处理。 */
+function serverIds(key: string, raw: unknown): (number | string)[] {
+  if (key === 'targetId' && typeof raw === 'string') return serverResourceIds(raw)
+  const items: unknown[] = Array.isArray(raw) ? raw : [raw]
+  const rowsOnly = key === 'serverRowId' || key === 'serverRowIds'
+  return items.flatMap((item): (number | string)[] => {
+    if (!rowsOnly && typeof item === 'string' && item !== '' && !item.includes(',')) return [item]
+    const rowId = positiveId(item)
+    return rowId === null ? [] : [rowId]
+  })
+}
+
+function serverSummary(t: TFunction, names: string[]): string {
+  return names.length > INLINE_SERVER_LIMIT
+    ? t('delivery.approvals.intent.serverCount', { count: names.length })
+    : names.join(t('delivery.approvals.intent.listSeparator'))
 }
 
 /** targetKind 的中文名（目标类型本身也是机器枚举，直接摆给审批人等于没解释）。 */
@@ -152,6 +177,23 @@ export function describeTarget(
   return kindText === null ? `#${String(id)}` : `${kindText} #${String(id)}`
 }
 
+/** 缺失或不合法的目标不代表取消归属；只有分配和迁移允许显式空类型配零编号。 */
+function topologyTarget(
+  t: TFunction,
+  resolver: ApprovalNameResolver,
+  operation: string,
+  payload: Record<string, unknown>,
+): string | null {
+  const kind = payload.targetKind ?? payload.targetType
+  if (kind === '' && (payload.targetId === 0 || payload.targetId === '0')) {
+    return operation === 'topology.server_assign' || operation === 'topology.lobby_member.move'
+      ? t('delivery.approvals.intent.targetUnassigned')
+      : null
+  }
+  if (kind !== 'zone' && kind !== 'region' && kind !== 'bc_cluster' && kind !== 'lobby_cluster' && kind !== 'shared_pool') return null
+  return describeTarget(t, resolver, kind, positiveId(payload.targetId))
+}
+
 /**
  * 服务器展示：优先 payload 内嵌快照的 displayName（零额外请求），
  * 其次按 rowId / serverId 查解析层；列表超过 3 台时收敛为「N 台服务器」。
@@ -161,32 +203,22 @@ function describeServers(
   resolver: ApprovalNameResolver,
   payload: Record<string, unknown>,
 ): string | null {
-  const named: string[] = []
-  const rowIds = [...readNumberArray(payload, 'serverIds'), ...readNumberArray(payload, 'serverRowIds')]
-  for (const id of rowIds) {
-    const label = resolver.serverName(id)
-    if (label !== null) named.push(label)
+  const named = new Map<number | string, string>()
+  for (const key of SERVER_KEYS) {
+    for (const id of serverIds(key, payload[key])) {
+      const label = resolver.serverName(id)
+      if (label !== null) named.set(resolver.serverRef(id)?.serverId ?? id, label)
+    }
   }
-  const singleServerId = readString(payload, 'serverId')
-  if (singleServerId !== null) {
-    const label = resolver.serverName(singleServerId)
-    if (label !== null) named.push(label)
-  }
-  const singleRowId = readNumber(payload, 'serverRowId')
-  if (singleRowId !== null) {
-    const label = resolver.serverName(singleRowId)
-    if (label !== null) named.push(label)
-  }
-  // 内嵌快照（server / serverSnapshot）自带 displayName：resolver 已优先采用，
-  // 这里再兜一层是为了 serverIds 与快照条数不一致时仍能给出可读名
+  // 同一台服可能在参数中给行号、快照中给业务编号。按标识合并，而不是按显示名去重。
   for (const entry of embeddedServerEntries(payload)) {
-    const label = composeServerLabel(entry.displayName, entry.serverId)
-    if (label !== null) named.push(label)
+    const id = entry.serverId ?? entry.rowId
+    if (id === null) continue
+    if (entry.serverId !== null && entry.rowId !== null) named.delete(entry.rowId)
+    const label = entry.displayName === null ? resolver.serverName(id) : composeServerLabel(entry.displayName, entry.serverId)
+    if (label !== null) named.set(id, label)
   }
-  const unique = [...new Set(named)].filter((item) => item !== '')
-  if (unique.length === 0) return null
-  if (unique.length <= 3) return unique.join(t('delivery.approvals.intent.listSeparator'))
-  return t('delivery.approvals.intent.serverCount', { count: unique.length })
+  return named.size === 0 ? null : serverSummary(t, [...named.values()])
 }
 
 /** 单台服务器（move / archive / draining 这类以一台为目标的模板）。 */
@@ -210,10 +242,7 @@ function describeSingleServer(
     const label = resolver.serverName(rowId)
     if (label !== null) return label
   }
-  // resourceType=server 时 resourceId 就是业务 serverId（game-1 本身已可读）
-  if (row.resourceType === 'server' && row.resourceId !== '') {
-    return resolver.serverName(row.resourceId) ?? row.resourceId
-  }
+  if (row.resourceType === 'server' && row.resourceId !== '') return listResource(resolver, row)
   if (row.resourceId !== '') return row.resourceId
   return describeServers(t, resolver, payload)
 }
@@ -235,14 +264,12 @@ function renderParamValue(
   if (typeof raw === 'number') {
     if (key === 'orderId') return `#${String(raw)}`
     if (key === 'namespaceId') return resolver.namespaceName(raw) ?? `#${String(raw)}`
-    if (key === 'targetId') return describeTarget(t, resolver, readString(payload, 'targetKind'), raw)
-    if (key === 'serverRowId') return resolver.serverName(raw) ?? String(raw)
+    if (key === 'targetId' && positiveId(raw) !== null) return describeTarget(t, resolver, readString(payload, 'targetKind'), raw)
     return String(raw)
   }
   if (typeof raw === 'string') {
     if (raw === '') return null
     if (key === 'targetKind' || key === 'targetType') return targetKindLabel(t, raw) ?? raw
-    if (key === 'serverId') return resolver.serverName(raw) ?? raw
     if (key === 'identityId') return raw.length > 16 ? `${raw.slice(0, 12)}…` : raw
     if (key === 'orderId') return `#${raw}`
     if (key === 'expectedStatus' || key === 'expectedLifecycle') {
@@ -253,14 +280,7 @@ function renderParamValue(
   }
   if (Array.isArray(raw)) {
     const numbers = raw.filter((item): item is number => typeof item === 'number')
-    if (numbers.length > 0) {
-      if (key === 'serverIds' || key === 'serverRowIds') {
-        const names = numbers.map((id) => resolver.serverName(id) ?? String(id))
-        if (names.length <= 3) return names.join(t('delivery.approvals.intent.listSeparator'))
-        return t('delivery.approvals.intent.serverCount', { count: names.length })
-      }
-      return numbers.join(t('delivery.approvals.intent.listSeparator'))
-    }
+    if (numbers.length > 0) return numbers.join(t('delivery.approvals.intent.listSeparator'))
     const strings = raw.filter((item): item is string => typeof item === 'string')
     if (strings.length > 0) return strings.join(t('delivery.approvals.intent.listSeparator'))
     return null
@@ -269,36 +289,62 @@ function renderParamValue(
   return null
 }
 
+/** 只有白名单中的明确标识能生成引用；「更多参数」永远不走这里。 */
+function intentParamValue(
+  t: TFunction,
+  resolver: ApprovalNameResolver,
+  key: string,
+  payload: Record<string, unknown>,
+): Pick<IntentParam, 'value' | 'references'> | null {
+  const raw = payload[key]
+  const kind = key === 'targetId' ? readString(payload, 'targetKind') ?? readString(payload, 'targetType') : null
+  if (SERVER_KEYS.includes(key) || kind === 'server') {
+    const references = serverIds(key, raw).map((id) => ({
+      id,
+      text: resolver.serverName(id) ?? String(id),
+      target: serverTarget(resolver, id),
+    }))
+    if (references.length > 0) return { value: serverSummary(t, references.map((ref) => ref.text)), references }
+  }
+  const value = renderParamValue(t, resolver, key, raw, payload)
+  if (value === null) return null
+  const id = positiveId(raw)
+  if (id === null) return { value }
+  let target: ApprovalReferenceTarget | null = null
+  if (key === 'orderId' || kind === 'change_order' || kind === 'change-order') target = orderTarget(resolver, id)
+  else if (key === 'namespaceId') target = locationTarget(resolver, 'namespace', id)
+  else if (kind !== null) target = locationTarget(resolver, kind, id)
+  if (target === null) return { value }
+  const text = 'name' in target ? target.name : value
+  return { value: text, references: [{ id, text, target }] }
+}
+
 /** 参数表构建：白名单有序 + 未收录键折叠。 */
 function buildParams(
   t: TFunction,
   resolver: ApprovalNameResolver,
   payload: Record<string, unknown>,
+  target: string | null = null,
 ): { params: IntentParam[]; extraParams: IntentParam[] } {
   const params: IntentParam[] = []
   const extraParams: IntentParam[] = []
-  const seen = new Set<string>()
-  const push = (target: IntentParam[], key: string) => {
-    if (seen.has(key)) return
+  // 归档等申请可能只带快照；只取标识，不递归展示服务器快照，也不重复已列出的服务器。
+  const fields = SERVER_KEYS.some((key) => serverIds(key, payload[key]).length > 0)
+    ? payload
+    : { ...payload, serverIds: embeddedServerEntries(payload).map((entry) => entry.rowId ?? entry.serverId) }
+  for (const key of PARAM_ORDER) {
     const labelKey = PARAM_LABELS.get(key)
-    if (labelKey === undefined) return
-    const value = renderParamValue(t, resolver, key, payload[key], payload)
-    if (value === null) return
-    seen.add(key)
-    target.push({
-      key,
-      label: t(`delivery.approvals.intent.params.${labelKey}`),
-      value,
-    })
+    if (labelKey === undefined) continue
+    const param = intentParamValue(t, resolver, key, fields)
+    if (param === null) continue
+    if (key === 'targetId' && target !== null) param.value = target
+    params.push({ key, label: t(`delivery.approvals.intent.params.${labelKey}`), ...param })
   }
-  for (const key of PARAM_ORDER) push(params, key)
   // 未收录但有值的键：机器可读但决策价值不明，折叠展示而不是静默丢弃
   for (const key of Object.keys(payload)) {
-    if (seen.has(key) || META_KEYS.has(key) || PARAM_LABELS.has(key)) continue
+    if (META_KEYS.has(key) || PARAM_LABELS.has(key)) continue
     const value = renderParamValue(t, resolver, key, payload[key], payload)
-    if (value === null) continue
-    seen.add(key)
-    extraParams.push({ key, label: key, value })
+    if (value !== null) extraParams.push({ key, label: key, value })
   }
   return { params, extraParams }
 }
@@ -315,13 +361,13 @@ function buildSentence(
   row: ApprovalRequest,
   payload: Record<string, unknown>,
   fallback: string,
+  orderId: number | null,
+  target: string | null,
 ): string {
   const kind = row.operationKind
   const template = (name: string, vars: Record<string, string>): string =>
     t(`delivery.approvals.intent.templates.${name}`, vars)
-  const orderId = readNumber(payload, 'orderId') ?? (row.resourceType === 'change-order' ? Number.parseInt(row.resourceId, 10) : null)
-  const order = orderId !== null && Number.isInteger(orderId) ? `#${String(orderId)}` : null
-  const target = describeTarget(t, resolver, readString(payload, 'targetKind'), readNumber(payload, 'targetId'))
+  const order = orderId === null ? null : `#${String(orderId)}`
   const server = describeSingleServer(t, resolver, payload, row)
   const servers = describeServers(t, resolver, payload)
   const namespace =
@@ -360,17 +406,11 @@ function buildSentence(
       return template('identityAllowReapply', { identity })
     // ---- 拓扑 ----
     case 'topology.server_assign':
-      return servers !== null
-        ? template('topologyServerAssign', { servers, target: target ?? t('delivery.approvals.intent.targetUnassigned') })
-        : fallback
+      return servers !== null && target !== null ? template('topologyServerAssign', { servers, target }) : fallback
     case 'topology.lobby_member.move':
-      return server !== null
-        ? template('topologyLobbyMemberMove', { server, target: target ?? t('delivery.approvals.intent.targetUnassigned') })
-        : fallback
+      return server !== null && target !== null ? template('topologyLobbyMemberMove', { server, target }) : fallback
     case 'topology.server_rezone':
-      return servers !== null
-        ? template('topologyServerRezone', { servers, target: target ?? t('delivery.approvals.intent.targetUnassigned') })
-        : fallback
+      return servers !== null && target !== null ? template('topologyServerRezone', { servers, target }) : fallback
     case 'topology.default_entry.change': {
       const value = readBoolean(payload, 'isDefaultEntry')
       if (server === null || value === null) return fallback
@@ -425,21 +465,18 @@ export function buildIntentModel(
   fallback: string,
 ): IntentModel {
   const payload = row.frozenPayload
-  const hasPayload = payload !== undefined && Object.keys(payload).length > 0
-  if (!hasPayload) {
-    return { sentence: fallback, params: [], extraParams: [], changeOrderId: null }
+  const isOrder = row.resourceType === 'change-order' || row.resourceType === 'change_order'
+  const changeOrderId = positiveId(payload?.orderId) ?? (isOrder ? positiveId(row.resourceId) : null)
+  if (payload === undefined || Object.keys(payload).length === 0) {
+    // 旧申请没有冻结参数时仍保留摘要，只为能确认身份的服务器补充查询入口。
+    const ids = row.resourceType === 'server' ? serverResourceIds(row.resourceId) : []
+    const params = ids.some((id) => resolver.serverRef(id) !== null) ? buildParams(t, resolver, { serverIds: ids }).params : []
+    return { sentence: fallback, params, extraParams: [], changeOrderId }
   }
-  const { params, extraParams } = buildParams(t, resolver, payload)
-  const rawOrderId = readNumber(payload, 'orderId')
-  const orderFromResource =
-    row.resourceType === 'change-order' ? Number.parseInt(row.resourceId, 10) : Number.NaN
-  const changeOrderId = Number.isInteger(rawOrderId)
-    ? rawOrderId
-    : Number.isInteger(orderFromResource)
-      ? orderFromResource
-      : null
+  const target = topologyTarget(t, resolver, row.operationKind, payload)
+  const { params, extraParams } = buildParams(t, resolver, payload, target)
   return {
-    sentence: buildSentence(t, resolver, row, payload, fallback),
+    sentence: buildSentence(t, resolver, row, payload, fallback, changeOrderId, target),
     params,
     extraParams,
     changeOrderId,
@@ -473,7 +510,10 @@ const LIST_SUMMARY_TEMPLATES = new Map<string, string>([
 /** 资源展示：server 类资源过一遍名称解析，其余直接用 resourceId（业务 id 本身可读）。 */
 function listResource(resolver: ApprovalNameResolver, row: ApprovalRequest): string {
   if (row.resourceId === '') return ''
-  if (row.resourceType === 'server') return resolver.serverName(row.resourceId) ?? row.resourceId
+  if (row.resourceType === 'server') {
+    const ids = serverResourceIds(row.resourceId)
+    if (ids.length > 0) return ids.map((id) => resolver.serverName(id) ?? String(id)).join(',')
+  }
   return row.resourceId
 }
 
@@ -496,6 +536,38 @@ export function buildListSummary(
   return resource === '' ? operationName : `${operationName} ${resource}`
 }
 
+/** 折叠时不创建每台服务器的触发器。 */
+function ParamReferences({ references }: { references: IntentReference[] }) {
+  const { t } = useTranslation()
+  const separator = t('delivery.approvals.intent.listSeparator')
+  return references.map(({ id, target, text }, index) => (
+    <Fragment key={`${String(id)}:${String(index)}`}>
+      {index > 0 ? separator : null}
+      <ApprovalReference token={String(id)} target={target}>{text}</ApprovalReference>
+    </Fragment>
+  ))
+}
+
+function ParamValue({ param }: { param: IntentParam }) {
+  const { t } = useTranslation()
+  const { references, value } = param
+  if (!references?.length) return value
+  if (references.length <= INLINE_SERVER_LIMIT) return <ParamReferences references={references} />
+  return (
+    <Collapsible className="min-w-0 gap-1">
+      <CollapsibleTrigger level="plain">
+        {value}
+        <span className="group-data-[state=open]/trigger:hidden"> · {t('delivery.approvals.reference.showServers')}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <ApprovalPages items={references}>
+          {(visible) => <ParamReferences references={visible} />}
+        </ApprovalPages>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
 interface IntentCardProps {
   row: ApprovalRequest
   resolver: ApprovalNameResolver
@@ -513,13 +585,13 @@ interface IntentCardProps {
  */
 export default function IntentCard({ row, resolver, fallbackSentence, model, hideSentence = false }: IntentCardProps) {
   const { t } = useTranslation()
-  const computed = useMemo(
-    () => buildIntentModel(t, resolver, row, fallbackSentence),
-    [t, resolver, row, fallbackSentence],
+  const resolved = useMemo(
+    () => model ?? buildIntentModel(t, resolver, row, fallbackSentence),
+    [model, t, resolver, row, fallbackSentence],
   )
-  const resolved = model ?? computed
+  const order = resolved.changeOrderId === null ? null : orderTarget(resolver, resolved.changeOrderId)
   return (
-    <section data-slot="approval-intent-card" className="grid gap-2 rounded-lg border border-border bg-surface-2/60 px-3 py-2.5">
+    <section key={row.requestId} data-slot="approval-intent-card" className="grid min-w-0 gap-2 rounded-lg border border-border bg-surface-2/60 px-3 py-2.5">
       <div className="flex items-start gap-2">
         <SectionLabel>{t('delivery.approvals.intent.title')}</SectionLabel>
       </div>
@@ -528,23 +600,23 @@ export default function IntentCard({ row, resolver, fallbackSentence, model, hid
           {resolved.sentence}
         </p>
       )}
-      {/* 变更单深链：delivery 类 pending_approval 下事实行为空，这是审批人看到变更内容的唯一通道 */}
-      {resolved.changeOrderId !== null ? (
-        <a
+      {/* 历史单据即使没有载荷和事实行，仍可从可靠的资源编号打开变更单。 */}
+      {order?.kind === 'change-order' ? (
+        <ApprovalReference
           data-slot="approval-intent-change-order-link"
-          className="inline-flex w-fit items-center gap-1 text-xs text-brand underline-offset-2 hover:underline"
-          href={`/changes?order=${String(resolved.changeOrderId)}`}
+          className="w-fit text-xs"
+          token={String(order.id)}
+          target={order}
         >
-          {t('delivery.approvals.intent.openChangeOrder', { order: `#${String(resolved.changeOrderId)}` })}
-          <ExternalLink className="size-3" aria-hidden />
-        </a>
+          {t('delivery.approvals.intent.openChangeOrder', { order: `#${String(order.id)}` })}
+        </ApprovalReference>
       ) : null}
       {resolved.params.length > 0 ? (
         <dl data-slot="approval-intent-params" className="grid gap-1 text-sm">
           {resolved.params.map((param) => (
-                <div className={APPROVAL_LABEL_GRID} key={param.key}>
+            <div className={APPROVAL_LABEL_GRID} key={param.key}>
               <dt className="text-ink-3">{param.label}</dt>
-              <dd className="break-all text-ink-1">{param.value}</dd>
+              <dd className="min-w-0 break-all text-ink-1"><ParamValue param={param} /></dd>
             </div>
           ))}
         </dl>
@@ -557,9 +629,9 @@ export default function IntentCard({ row, resolver, fallbackSentence, model, hid
           <CollapsibleContent>
             <dl className="grid gap-1">
               {resolved.extraParams.map((param) => (
-            <div className={APPROVAL_LABEL_GRID} key={param.key}>
-                  <dt className="font-mono text-[11px] text-ink-4">{param.label}</dt>
-                  <dd className="break-all text-ink-2">{param.value}</dd>
+                <div className={APPROVAL_LABEL_GRID} key={param.key}>
+                  <dt className="min-w-0 break-all font-mono text-[11px] text-ink-4">{param.label}</dt>
+                  <dd className="min-w-0 break-all text-ink-2">{param.value}</dd>
                 </div>
               ))}
             </dl>

@@ -14,14 +14,20 @@ interface ListCardProps {
   children: ReactNode
   // 吸底分页控件；无分页时不传
   footer?: ReactNode
+  // 卡片外壳附加类名：多栏工作台可为中间行指定最小可用高度。
+  className?: string
   // 列表区附加类名：双栏工作台类页面要抹掉内边距让分栏贴卡边（与既有 px-4 pt-1 pb-1 合并）
   contentClassName?: string
 }
 
 // 列表卡：工具条吸顶、列表自区滚动、分页吸底，整卡高度可控（超大量不无限增高）。
-export default function ListCard({ toolbar, children, footer, fill = false, contentClassName = '' }: ListCardProps) {
+export default function ListCard({
+  toolbar, children, footer, fill = false, className = '', contentClassName = '',
+}: ListCardProps) {
   return (
-    <Card className={`grid grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden py-0 ${fill ? 'md:min-h-0 md:flex-1' : ''}`}>
+    <Card
+      className={`grid grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden py-0 ${fill ? 'md:min-h-0 md:flex-1' : ''} ${className}`}
+    >
       {/* 吸顶工具条：列表滚动时保持可见 */}
       <CardHeader className="sticky top-0 z-10 border-b border-border bg-card/95 px-4 py-3 backdrop-blur supports-backdrop-filter:bg-card/80 [.border-b]:pb-3">
         {toolbar}

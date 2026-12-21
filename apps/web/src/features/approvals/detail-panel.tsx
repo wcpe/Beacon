@@ -7,7 +7,6 @@
 //   3. 吸底操作条改为 flex 兄弟节点而不是模态内的负边距 sticky。
 import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { TFunction } from 'i18next'
 import { AlertTriangle, Clock3, MoveRight, ShieldAlert } from 'lucide-react'
 
 import type { ApprovalRequest } from '@beacon/contracts'
@@ -21,10 +20,13 @@ import {
   SectionLabel,
 } from '@beacon/ui'
 
+import { useFeatureGates } from '../../shell/use-feature-gates'
+import { ApprovalReference, ApprovalReferences } from './approval-reference'
+import { approvalTarget, locationTarget, orderTarget, positiveId, serverTarget } from './reference-model'
 import EvidencePanel from './evidence-panel'
 import IntentCard, { buildIntentModel, describeTarget, type IntentModel } from './intent-card'
 import ReferenceText from './reference-text'
-import { useApprovalNames, type ApprovalNameResolver } from './name-resolution'
+import { serverResourceIds, serverSnapshotCandidates, useApprovalNames, type ApprovalNameResolver } from './name-resolution'
 import { aggregatedDriftCount } from './evidence'
 import {
   compactId,
@@ -49,100 +51,50 @@ export type ApprovalAction = 'approve' | 'reject' | 'withdraw'
  */
 const TOPOLOGY_KINDS = new Set(['topology.server_assign', 'topology.server_rezone', 'topology.lobby_member.move'])
 
-/** 服务器快照里的归属三元组（后端 serverTopologySnapshot 的脱敏投影）。 */
 interface SnapshotAttribution {
-  zoneId: number | null
-  bcClusterId: number | null
-  lobbyClusterId: number | null
+  kind: string
+  id: number | null
 }
 
-function readId(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
+/** 来源取快照中的具体归属，不能拿申请目标的类型去筛选来源。 */
+function snapshotLocation(snapshot: Record<string, unknown>): SnapshotAttribution | null {
+  const { zoneId, lobbyClusterId, bcClusterId } = snapshot
+  if (snapshot.sharedPoolId != null || (zoneId != null && lobbyClusterId != null)) return null
+  // 三项都明确为空才是未分配；缺字段或非法编号不足以作此判断。
+  if (zoneId === null && lobbyClusterId === null && bcClusterId === null) return { kind: 'unassigned', id: null }
+  const id = positiveId(zoneId ?? lobbyClusterId ?? bcClusterId)
+  if (id === null) return null
+  const kind = zoneId != null ? 'zone' : lobbyClusterId != null ? 'lobby_cluster' : 'bc_cluster'
+  return { kind, id }
 }
 
-/**
- * 收集 payload 内嵌的快照候选。
- *
- * 后端把同一份 `serverTopologySnapshot` 放在 `server`（单台）或 `serverSnapshot`
- * （数组 / 单对象）下。这里统一摊平成 unknown[]，由调用方按字段存在性挑选——
- * 用显式 unknown[] 承接数组，避免 `any[]` 在类型规则里扩散。
- */
-function collectSnapshotCandidates(payload: Record<string, unknown>): unknown[] {
-  const out: unknown[] = []
-  for (const key of ['server', 'serverSnapshot']) {
-    const raw: unknown = payload[key]
-    if (Array.isArray(raw)) {
-      const items: unknown[] = raw
-      out.push(...items)
-      continue
-    }
-    if (raw !== undefined) out.push(raw)
+/** 只展示整批可验证的共同归属。快照缺失、跨命名空间或归属不同都交给逐服证据。 */
+function commonAttribution(detail: ApprovalRequest, resolver: ApprovalNameResolver, kind: string): SnapshotAttribution | null {
+  const payload = detail.frozenPayload
+  if (payload === undefined || resolver.namespaceConflict === true) return null
+  const rows = new Set<number>()
+  let common: SnapshotAttribution | null = null
+  for (const candidate of serverSnapshotCandidates(payload)) {
+    if (typeof candidate !== 'object' || candidate === null) return null
+    const snapshot = candidate as Record<string, unknown>
+    if ('namespaceId' in snapshot && positiveId(snapshot.namespaceId) !== resolver.namespaceId) return null
+    const location = snapshotLocation(snapshot)
+    if (location === null || (common !== null && (common.kind !== location.kind || common.id !== location.id))) return null
+    common = location
+    const rowId = positiveId(snapshot.id)
+    if (rowId !== null) rows.add(rowId)
   }
-  return out
-}
-
-/**
- * 从 payload 内嵌快照里取当前归属。
- *
- * 取第一条带归属字段的快照即可——对照块的目标是「这批服务器现在在哪」，
- * 多台时差异留给「目标状态」证据区逐行说明。
- * 三个 id 全为 null 是**有效值**（未分配），不能当作「没取到」而放弃渲染。
- */
-function readSnapshotAttribution(payload: Record<string, unknown> | undefined): SnapshotAttribution | null {
-  if (payload === undefined) return null
-  for (const candidate of collectSnapshotCandidates(payload)) {
-    if (typeof candidate !== 'object' || candidate === null) continue
-    const shape = candidate as Record<string, unknown>
-    const hasAttribution = 'zoneId' in shape || 'bcClusterId' in shape || 'lobbyClusterId' in shape
-    if (!hasAttribution) continue
-    // 第一条带归属字段的快照就是「当前」，其余是同一批的兄弟台
-    return {
-      zoneId: readId(shape.zoneId),
-      bcClusterId: readId(shape.bcClusterId),
-      lobbyClusterId: readId(shape.lobbyClusterId),
-    }
+  const resourceRows = detail.resourceType === 'server'
+    ? serverResourceIds(detail.resourceId).filter((id) => typeof id === 'number') : []
+  for (const ids of [payload.serverIds, payload.serverRowIds, resourceRows]) {
+    if (Array.isArray(ids) && ids.some((id: unknown) => !rows.has(positiveId(id) ?? 0))) return null
   }
-  return null
-}
-
-/**
- * 当前归属的可读文案：维度与目标类型对齐（换到小区就看小区，换到大区就看大区），
- * 否则「当前 A / 审批后 B」两栏说的不是同一件事，对照失去意义。
- */
-function currentAttributionLabel(
-  t: TFunction,
-  resolver: ApprovalNameResolver,
-  snapshot: SnapshotAttribution,
-  targetKind: string | null,
-): string {
-  const unassigned = t('delivery.approvals.detail.compare.unassigned')
-  switch (targetKind) {
-    case 'zone':
-      return snapshot.zoneId === null ? unassigned : (describeTarget(t, resolver, 'zone', snapshot.zoneId) ?? unassigned)
-    case 'region': {
-      // 快照只带小区：大区要反查（zone-tree 里小区挂在大区下）
-      if (snapshot.zoneId !== null) {
-        const region = resolver.zoneRegionName(snapshot.zoneId)
-        if (region !== null) return region
-        const zone = describeTarget(t, resolver, 'zone', snapshot.zoneId)
-        if (zone !== null) return zone
-      }
-      if (snapshot.bcClusterId !== null) {
-        return describeTarget(t, resolver, 'bc_cluster', snapshot.bcClusterId) ?? unassigned
-      }
-      return unassigned
-    }
-    case 'bc_cluster':
-      return snapshot.bcClusterId === null
-        ? unassigned
-        : (describeTarget(t, resolver, 'bc_cluster', snapshot.bcClusterId) ?? unassigned)
-    case 'lobby_cluster':
-      return snapshot.lobbyClusterId === null
-        ? unassigned
-        : (describeTarget(t, resolver, 'lobby_cluster', snapshot.lobbyClusterId) ?? unassigned)
-    default:
-      return unassigned
+  // 先核对实际小区一致，再按区树取父级；不能把同一大区下的不同小区合并成同一来源。
+  if (kind === 'region' && common?.kind === 'zone' && common.id !== null) {
+    const id = resolver.zoneRegionId(common.id)
+    if (id !== null) return { kind, id }
   }
+  return common
 }
 
 interface CompareBlockProps {
@@ -155,15 +107,19 @@ function AttributionCompare({ detail, resolver }: CompareBlockProps) {
   const { t } = useTranslation()
   const payload = detail.frozenPayload
   const targetKind = typeof payload?.targetKind === 'string' ? payload.targetKind : null
-  const targetId = readId(payload?.targetId)
-  const snapshot = useMemo(() => readSnapshotAttribution(payload), [payload])
+  const targetId = positiveId(payload?.targetId)
+  if (!TOPOLOGY_KINDS.has(detail.operationKind) || targetKind === null || targetId === null) return null
+  if (!['zone', 'region', 'bc_cluster', 'lobby_cluster'].includes(targetKind)) return null
+  const current = commonAttribution(detail, resolver, targetKind)
+  if (current === null) return null
 
-  if (!TOPOLOGY_KINDS.has(detail.operationKind)) return null
-  if (payload === undefined || targetKind === null || targetId === null) return null
-  if (snapshot === null) return null
-
-  const current = currentAttributionLabel(t, resolver, snapshot, targetKind)
-  const after = describeTarget(t, resolver, targetKind, targetId) ?? t('delivery.approvals.intent.targetUnassigned')
+  const location = (kind: string, id: number | null) => id === null ? (
+    t('delivery.approvals.detail.compare.unassigned')
+  ) : (
+    <ApprovalReference target={locationTarget(resolver, kind, id)} token={String(id)}>
+      {describeTarget(t, resolver, kind, id)}
+    </ApprovalReference>
+  )
 
   return (
     <section data-slot="approval-compare" className="grid gap-2 rounded-lg border border-border bg-surface-2/60 px-3 py-2.5">
@@ -171,12 +127,12 @@ function AttributionCompare({ detail, resolver }: CompareBlockProps) {
       <div className="flex items-stretch gap-2">
         <div data-slot="approval-compare-current" className="grid min-w-0 flex-1 gap-0.5 rounded-md bg-muted/60 px-2.5 py-2">
           <span className="text-[11px] text-ink-4">{t('delivery.approvals.detail.compare.current')}</span>
-          <span className="break-all text-sm text-ink-2">{current}</span>
+          <span className="break-all text-sm text-ink-2">{location(current.kind, current.id)}</span>
         </div>
         <MoveRight className="mt-4 size-5 shrink-0 self-start text-ink-4" aria-hidden />
         <div data-slot="approval-compare-after" className="grid min-w-0 flex-1 gap-0.5 rounded-md bg-brand-50 px-2.5 py-2">
           <span className="text-[11px] text-ink-4">{t('delivery.approvals.detail.compare.after')}</span>
-          <span className="break-all text-sm font-medium text-ink-1">{after}</span>
+          <span className="break-all text-sm font-medium text-ink-1">{location(targetKind, targetId)}</span>
         </div>
       </div>
       <p data-slot="approval-compare-note" className="text-[11px] leading-4 text-ink-4">
@@ -222,29 +178,95 @@ function CopyButton({ value }: { value: string }) {
   )
 }
 
-/**
- * resultRef 渲染：只有「能真正打开」的引用才给链接。
- *
- * 真机的 `resultRef` 是形如 `apr-result-<id>` 的不透明引用，当 `<a href>` 渲染必 404。
- * 判定口径：`http(s)://` 外链与以单斜杠开头的站内路由都可点（mock / 部分领域确实回这种
- * 深链），其余一律渲染成等宽小字 + 复制，绝不做「点了必然 404」的假链接。
- */
-function ResultRefBlock({ resultRef }: { resultRef: string }) {
+const SENSITIVE_RESULT = /(?:token|secret|password|passwd|pwd|api[_-]?key|access[_-]?key|credential|signature|sig|authorization|grant[_-]?id)\s*[:=]/i
+
+/** 只检查结果地址，不访问它。带凭据或领取授权的旧回执连提示和复制入口都不能展示原值。 */
+function resultAddress(value: string): URL | 'masked' | null {
+  try {
+    const decoded = decodeURIComponent(value)
+    if (SENSITIVE_RESULT.test(decoded) || /^agent-sensitive-operation[:/]|\/\/[^/?#\s]+@|\b(?:bearer|basic)\s+/i.test(decoded)) {
+      return 'masked'
+    }
+    if (!/^(?:https?:\/\/|\/)[^/\\]/i.test(value) || /[\s\\]/.test(value)) {
+      return /[?#]|^(?:[\\/]|https?:)/i.test(decoded) ? 'masked' : null
+    }
+    const url = new URL(value, window.location.origin)
+    return url.username || url.password ? 'masked' : url
+  } catch {
+    // 编码异常时无法排除被转义的凭据。
+    return 'masked'
+  }
+}
+
+/** 只有明确的站内深链与领域回执才有查询对象，不存在通用的结果查询接口。 */
+function resultTarget(value: string, url: URL | null, resolver: ApprovalNameResolver, requestId: string) {
+  if (url === null) {
+    const orderId = positiveId(/^change-order-(\d+)(?:-batch-\d+)?$/.exec(value)?.[1])
+    return orderId === null ? approvalTarget(value, requestId) : orderTarget(resolver, orderId)
+  }
+  if (url.origin !== window.location.origin || url.hash) return null
+  const params = url.searchParams
+  const approval = /^\/approvals\/(apr_\w+)$/.exec(url.pathname)
+  if (approval !== null && !url.search) return approvalTarget(approval[1], requestId)
+  if (url.pathname === '/changes' && params.size === 1) {
+    const orderId = positiveId(params.get('order'))
+    return orderId === null ? null : orderTarget(resolver, orderId)
+  }
+  if (url.pathname !== '/servers') return null
+  const scoped = params.size === 2 && resolver.namespaceId !== null && positiveId(params.get('healthNamespaceId')) === resolver.namespaceId
+  const keyword = scoped ? params.get('health') : params.size === 1 ? params.get('keyword') : null
+  const id = keyword === null ? null : resolver.bareServerRef(keyword)
+  return id === null ? null : serverTarget(resolver, id)
+}
+
+function ResultRefBlock({ resultRef, resolver, requestId }: {
+  resultRef: string
+  resolver: ApprovalNameResolver
+  requestId: string
+}) {
   const { t } = useTranslation()
-  const isLink = /^https?:\/\//i.test(resultRef) || /^\/[^/]/.test(resultRef)
-  if (isLink) {
+  const { configDelivery } = useFeatureGates()
+  const url = resultAddress(resultRef)
+  if (url === 'masked') return <span className="text-ink-3">{t('delivery.configs.masked')}</span>
+
+  const target = resultTarget(resultRef, url, resolver, requestId)
+  if (url === null) {
     return (
-      <a className="text-sm text-brand underline-offset-2 hover:underline" href={resultRef}>
-        {t('delivery.approvals.detail.resultLink')}
-      </a>
+      <>
+        <span className="text-ink-3">{t('delivery.approvals.detail.resultRef')}</span>
+        <code className="min-w-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
+          <ApprovalReference target={target} token={resultRef}>{resultRef}</ApprovalReference>
+        </code>
+        <CopyButton value={resultRef} />
+      </>
     )
   }
+  const label = t('delivery.approvals.detail.resultLink')
+  if (target !== null) return <ApprovalReference target={target} token={resultRef}>{label}</ApprovalReference>
+
+  const external = url.origin !== window.location.origin
+  const path = url.pathname + url.search + url.hash
+  const knownPage = path === '/namespaces' || path === '/system/version' ||
+    (configDelivery && /^\/configs(?:\?version=[\w.-]+)?$/.test(path))
+  if (!external && !knownPage) {
+    // 未识别的地址不复制、不拼链接；查询参数可能携带与审批无关的隐私信息。
+    return <span className="text-ink-3">{t('delivery.approvals.detail.resultRef')} · {url.pathname}</span>
+  }
   return (
-    <div data-slot="approval-result-ref" className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="text-ink-3">{t('delivery.approvals.detail.resultRef')}</span>
-      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-ink-2">{resultRef}</code>
-      <CopyButton value={resultRef} />
-    </div>
+    <>
+      {external && (url.search || url.hash) ? (
+        <Button type="button" size="xs" variant="outline" onClick={() => {
+          window.open(url.href, '_blank', 'noopener,noreferrer')
+        }}>
+          {label}
+        </Button>
+      ) : (
+        <a className="text-brand underline-offset-2 hover:underline" href={resultRef} target="_blank" rel="noopener noreferrer">
+          {label}
+        </a>
+      )}
+      {external ? <span className="text-xs text-ink-3">{t('delivery.approvals.reference.external')} · {url.host}</span> : null}
+    </>
   )
 }
 
@@ -282,6 +304,7 @@ function MachineMeta({ detail }: { detail: ApprovalRequest }) {
 
 export interface ApprovalDetailProps {
   detail: ApprovalRequest
+  queue: readonly ApprovalRequest[]
   onAction: (action: ApprovalAction) => void
   actionPending: boolean
   /** 批准是否可用（父组件与快捷键共用同一判定，避免两处口径漂移） */
@@ -294,7 +317,7 @@ export interface ApprovalDetailProps {
  * 只返回「滚动正文 + 底部操作条」两个兄弟节点，外层高度与列布局由调用方（右栏容器）给：
  * 操作条因此是常驻底部的 flex 兄弟，不依赖任何负边距，换到右栏 / 移动端覆盖层都能直接复用。
  */
-export default function ApprovalDetail({ detail, onAction, actionPending, canApprove }: ApprovalDetailProps) {
+export default function ApprovalDetail({ detail, queue, onAction, actionPending, canApprove }: ApprovalDetailProps) {
   const { t } = useTranslation()
   const resolver = useApprovalNames(detail)
   const evidenceStatus = detail.evidenceStatus ?? 'available'
@@ -332,14 +355,20 @@ export default function ApprovalDetail({ detail, onAction, actionPending, canApp
   const failureSummary = detail.failureSummary ?? null
 
   return (
-    <>
-      <div data-slot="approval-detail-scroll" className="min-h-0 flex-1 overflow-y-auto">
-        <div className="grid gap-5 px-3 py-3 sm:px-4">
+    <ApprovalReferences queue={queue}>
+      <div
+        data-slot="approval-detail-scroll"
+        role="region"
+        aria-label={t('delivery.approvals.detail.title')}
+        tabIndex={0}
+        className="min-h-0 flex-1 overflow-y-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <div className="grid min-w-0 grid-cols-1 gap-5 px-3 py-3 wrap-anywhere sm:px-4">
           {/* 面板级标题：一句话意图（无 payload 时回落既有摘要）+ 状态/风险徽标同行。
               这里不再重复「审批详情」这种无信息量的标题——面板里只有一条申请。 */}
           <div className="grid gap-1.5">
             <h2 data-slot="approval-detail-headline" className="text-base font-semibold leading-6 text-ink-1">
-              {intentModel.sentence}
+              <ReferenceText text={intentModel.sentence} resolver={resolver} currentRequestId={detail.requestId} />
             </h2>
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant={riskBadgeVariant(detail.riskLevel)}>{riskBadgeLabel(t, detail.riskLevel)}</Badge>
@@ -478,9 +507,11 @@ export default function ApprovalDetail({ detail, onAction, actionPending, canApp
               ) : null}
             </Collapsible>
           ) : null}
-          {/* resultRef 不是 URL（形如 `apr-result-<id>` 的不透明引用），当 <a href> 渲染必 404；
-              http(s) 才给链接，其余渲染成等宽小字 + 一键复制。 */}
-          {detail.resultRef ? <ResultRefBlock resultRef={detail.resultRef} /> : null}
+          {detail.resultRef ? (
+            <div data-slot="approval-result-ref" className="flex flex-wrap items-center gap-2 text-sm">
+              <ResultRefBlock resultRef={detail.resultRef} resolver={resolver} requestId={detail.requestId} />
+            </div>
+          ) : null}
           {blockedReason && !(expired && isPending) ? (
             <p className="flex items-start gap-2 rounded-md bg-muted px-2.5 py-2 text-sm text-ink-2">
               <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -534,12 +565,12 @@ export default function ApprovalDetail({ detail, onAction, actionPending, canApp
               {t('delivery.approvals.actions.withdraw')}
             </Button>
           ) : null}
-          <span data-slot="approval-shortcuts-hint" className="ml-auto hidden text-[11px] text-ink-4 lg:inline">
+          <span data-slot="approval-shortcuts-hint" className="ml-auto hidden text-[11px] text-ink-4 xl:inline">
             {t('delivery.approvals.shortcuts.hint')}
           </span>
         </div>
       ) : null}
-    </>
+    </ApprovalReferences>
   )
 }
 

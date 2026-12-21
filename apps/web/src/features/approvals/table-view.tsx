@@ -235,7 +235,20 @@ export default function ApprovalTableView({
   ]
 
   return (
-    <div data-slot="approval-table">
+    <div
+      data-slot="approval-table"
+      role="region"
+      aria-label={t('delivery.approvals.view.table')}
+      tabIndex={0}
+      className="min-w-0 overflow-x-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring lg:min-h-0 lg:flex-1 lg:overflow-y-auto"
+      onKeyDownCapture={(event) => {
+        // 行默认把所有回车当作打开详情；批准组合键不能误开抽屉或触发行内按钮。
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }}
+    >
       {/* 过期分区在表格里**不折叠**：表格本就为「一次看全」而存在，
           折叠反而要求使用者先猜有没有被藏起来的行。过期行排在末尾并由行内小字标注。 */}
       <PageDataTable

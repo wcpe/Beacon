@@ -8,9 +8,9 @@
 //   workbench：上述主从双栏，详情常驻右栏 —— 适合逐条细看；
 //   table：整屏表格 + 详情抽屉 —— 适合待办积压时横着比。
 // 两者共用同一份队列数据、勾选集、选中项（requestId）与确认弹窗，只有呈现方式不同。
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ChevronDown,
@@ -24,14 +24,12 @@ import {
   Badge,
   Button,
   Checkbox,
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
   Combobox,
   Input,
   PageHeader,
   Sheet,
   SheetContent,
+  SheetTitle,
 } from '@beacon/ui'
 
 import type { ApprovalRequest, ApprovalStatus } from '@beacon/contracts'
@@ -73,7 +71,7 @@ import {
   summaryLabel,
 } from '../features/approvals/labels'
 import { notifyError, notifySuccess } from '../lib/notify'
-import { batchBarVariants, batchBarVariantsReduced, heightExpandVariants, heightExpandVariantsReduced, reducedFade, rowExitVariants, rowExitVariantsReduced, springGentle, springSnappy } from '../features/shared/motion-presets'
+import { batchBarVariants, batchBarVariantsReduced, reducedFade, rowExitVariants, rowExitVariantsReduced, springGentle } from '../features/shared/motion-presets'
 import { useTranslation } from 'react-i18next'
 import { delivery as zhDelivery } from '../i18n/delivery'
 import { delivery as enDelivery } from '../i18n/en/delivery'
@@ -113,7 +111,7 @@ interface Filters {
 }
 
 const initialFilters: Filters = {
-  status: 'pending',
+  status: 'all',
   operationKey: '',
   riskLevel: '',
   requesterType: '',
@@ -125,9 +123,9 @@ const initialFilters: Filters = {
   expiresTo: '',
 }
 
-function isDefaultPendingFilter(filters: Filters): boolean {
+function isDefaultAllFilter(filters: Filters): boolean {
   return (
-    filters.status === 'pending' &&
+    filters.status === 'all' &&
     filters.operationKey === '' &&
     filters.riskLevel === '' &&
     filters.requesterType === '' &&
@@ -302,7 +300,7 @@ function ApprovalFilters({ filters, onChange, onReset, viewMode, onViewModeChang
           onChange={(event) => {
             onChange({ keyword: event.target.value })
           }}
-          className="w-56"
+          className="min-w-0 flex-1 basis-32 sm:max-w-56"
         />
         <Button
           type="button"
@@ -327,8 +325,7 @@ function ApprovalFilters({ filters, onChange, onReset, viewMode, onViewModeChang
             aria-hidden
           />
         </Button>
-        {/* 视图切换紧跟筛选控件之后、计数之前：它是「怎么看待这份队列」的开关，
-            与筛选同属「看哪一部分、怎么看」，因此不放到页头也不放到分页旁。 */}
+        {/* 切换视图只改变呈现方式，与筛选控件放在一起。 */}
         <ApprovalViewSwitch mode={viewMode} onChange={onViewModeChange} />
         <Button type="button" variant="ghost" size="sm" className="ml-auto h-9" onClick={onReset}>
           {t('observability.common.filterReset')}
@@ -484,6 +481,8 @@ function ApprovalCard({ row, resolver, selected, checked, onToggleChecked, onOpe
   const expired = isApprovalExpired(row)
   const isPending = row.status === 'pending'
   const expiryText = formatExpiryCountdown(t, row.expiresAt)
+  // 全量视图也要明确展示每条申请的状态；本地判定过期的 pending 以已过期徽标优先。
+  const displayStatus: ApprovalStatus = expired && isPending ? 'expired' : row.status
   const namespace =
     row.namespaceId === null || row.namespaceId === undefined
       ? t('delivery.approvals.list.namespaceGlobal')
@@ -573,16 +572,12 @@ function ApprovalCard({ row, resolver, selected, checked, onToggleChecked, onOpe
             {t('delivery.approvals.list.driftBadge')}
           </Badge>
         ) : null}
-        {expired && isPending ? (
-          <Badge variant="crit" className="shrink-0 text-[10px]">
-            {statusLabel(t, 'expired')}
-          </Badge>
-        ) : row.status !== 'pending' ? (
-          // pending 是默认筛选本身，逐行重复「待审批」只是噪音；其它状态仍需明示
-          <Badge variant="outline" className="shrink-0 text-[10px]">
-            {statusLabel(t, row.status)}
-          </Badge>
-        ) : null}
+        <Badge
+          variant={displayStatus === 'expired' ? 'crit' : 'outline'}
+          className="shrink-0 text-[10px]"
+        >
+          {statusLabel(t, displayStatus)}
+        </Badge>
         {showInlineApprove ? (
           <Button
             type="button"
@@ -658,6 +653,16 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return target.closest('[contenteditable="true"]') !== null
 }
 
+// 引用小窗通过门户挂在抽屉之外；即便焦点暂时离开小窗，也要让它优先处理按键和外部点击。
+function referencePanelOpen(): boolean {
+  return document.querySelector('[data-slot="approval-reference-panel"]:not([data-state="closed"])') !== null
+}
+
+function isReferenceTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return target.closest('[data-reference-kind], [data-slot="approval-reference"], [data-slot="approval-reference-panel"]') !== null
+}
+
 function isConflictError(error: unknown): boolean {
   return error instanceof Error && 'status' in error && (error as { status?: number }).status === 409
 }
@@ -676,12 +681,12 @@ export default function ApprovalsPage() {
   // 批量勾选（requestId 集合）：仅 pending 且 canReject 的行可勾选
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set())
   const [batchDialogOpen, setBatchDialogOpen] = useState(false)
-  // 「时间已过期但仍 pending」兜底分区：默认收起——失效申请不是待办，不该与可审批行混排
-  const [expiredOpen, setExpiredOpen] = useState(false)
   // 视图模式（工作台 / 表格）：跨会话记住，默认工作台
   const [viewMode, setViewMode] = useApprovalViewMode()
-  // 使用者主动关闭了详情（表格模式的抽屉）时置位，用于抑制「无选中就自动选第一行」
-  const autoSelectSuppressed = useRef(false)
+  // 只在离开工作台的这次导航中暂停自动选中，不能抑制后续通知发来的同一申请深链。
+  const { key: locationKey } = useLocation()
+  const [tableSwitchFrom, setTableSwitchFrom] = useState<string | null>(null)
+  const drawerOpen = viewMode === 'table' && tableSwitchFrom === null && requestId !== undefined
   const listParams = useMemo(
     () => queryFromFilters(filters, page),
     [filters, page],
@@ -696,6 +701,13 @@ export default function ApprovalsPage() {
     enabled: requestId !== undefined,
     refetchInterval: (query) => (query.state.data?.status === 'executing' ? 1000 : false),
   })
+  // 速查摘要与主详情分开缓存；行内决策的目标可能不是当前路由中的申请。
+  const invalidateApprovalReference = async (targetId: string) => {
+    const reference = { queryKey: ['approval-reference', 'approval', targetId], exact: true }
+    // 先取消已关闭小窗的在途查询，避免决策前的旧回包把失效缓存重新标为新鲜。
+    await queryClient.cancelQueries(reference)
+    await queryClient.invalidateQueries(reference)
+  }
   const mutation = useMutation({
     mutationFn: async ({ type, targetId, reason }: { type: ApprovalAction; targetId: string; reason: string }) => {
       if (type === 'approve') return approveApproval(targetId)
@@ -716,11 +728,15 @@ export default function ApprovalsPage() {
         // 不失效则重新选中该申请会看到陈旧快照。用 invalidate 而非 refetch——
         // 面板可能刚切走，禁用态查询 invalidate 只会标记过期、不发请求。
         queryClient.invalidateQueries({ queryKey: ['approvals', 'detail', variables.targetId] }),
+        invalidateApprovalReference(variables.targetId),
       ])
     },
-    onError: async (error: unknown) => {
+    onError: async (error: unknown, variables) => {
       if (isConflictError(error)) {
-        await queryClient.invalidateQueries({ queryKey: ['approvals', 'list'] })
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['approvals', 'list'] }),
+          invalidateApprovalReference(variables.targetId),
+        ])
         if (requestId !== undefined) {
           await detailQuery.refetch()
         }
@@ -757,6 +773,7 @@ export default function ApprovalsPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['approvals', 'list'] }),
         requestId !== undefined && okIds.includes(requestId) ? detailQuery.refetch() : Promise.resolve(),
+        ...okIds.map(invalidateApprovalReference),
       ])
     },
   })
@@ -779,122 +796,106 @@ export default function ApprovalsPage() {
   const total = listQuery.data?.total ?? 0
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
-  // 防御性分组：sweeper 上线后 pending 视图本不该有时间过期行，
-  // 但 sweeper 是异步动作，在迁移完成前仍以本地时钟即时判定为准——
-  // 时间已过期的 pending 行一律归入底部「已过期」分区，不与可审批行混排。
-  const expiredPendingRows = useMemo(
-    () => list.filter((row) => row.status === 'pending' && isApprovalExpired(row)),
-    [list],
+  // 服务端已经按创建时间返回当前页，前端只负责展示，不把过期申请拆分到列表末尾。
+  // 这样全量视图能保留后端顺序；可执行操作仍严格限定在 pending 且服务端允许的申请上。
+  const activeRows = list
+  const visibleSelectableIds = useMemo(
+    () => activeRows.filter((row) => row.status === 'pending' && row.canReject === true).map((row) => row.requestId),
+    [activeRows],
   )
-  const activeRows = useMemo(
-    () => list.filter((row) => !(row.status === 'pending' && isApprovalExpired(row))),
-    [list],
-  )
-  // 过期行是否在视野内：工作台把它们收在可展开分区里，表格则一律平铺在末尾。
-  // 勾选范围、键盘可达范围都以此为准，两种视图的「可见即可操作」才不会漂移。
-  const expiredRowsVisible = viewMode === 'table' || expiredOpen
-  // 全选范围 = 当前可见的可选行：主列表全部可选行 + 过期分区展开时的可选行
-  const visibleSelectableIds = useMemo(() => {
-    const rows = expiredRowsVisible ? [...activeRows, ...expiredPendingRows] : activeRows
-    return rows.filter((row) => row.status === 'pending' && row.canReject === true).map((row) => row.requestId)
-  }, [activeRows, expiredPendingRows, expiredRowsVisible])
   const allVisibleChecked = visibleSelectableIds.length > 0 && visibleSelectableIds.every((id) => checkedIds.has(id))
   const someVisibleChecked = visibleSelectableIds.some((id) => checkedIds.has(id))
 
-  // 键盘上下移动的队列顺序：与视觉顺序一致（过期行不可见时不可达）
-  const navigableRows = useMemo(
-    () => (expiredRowsVisible ? [...activeRows, ...expiredPendingRows] : activeRows),
-    [activeRows, expiredPendingRows, expiredRowsVisible],
-  )
-  // 右栏是否渲染详情：以「这条在当前队列里」为准。深链指向被筛掉/已翻走的申请时，
-  // 左栏根本没有对应行，右栏硬渲染会与队列失去对应关系，因此改显空态占位。
+  // 键盘上下移动的队列顺序直接复用服务端返回顺序。
+  const navigableRows = activeRows
+  // 深链即使不在当前队列里也可展示详情；此处只判断是否需要提示、能否定位到行。
   const requestInQueue = useMemo(
     () => requestId !== undefined && navigableRows.some((row) => row.requestId === requestId),
     [navigableRows, requestId],
   )
 
-  // 自动选中：进入页面且 URL 没有选中项时，默认打开队列第一行（replace 不污染历史）。
-  // 空队列 / 加载中 / 出错时不选——右栏给空态，绝不凭空造一个选中项。
-  //
-  // 两处例外：
-  // 1. 表格模式不自动选中。表格的存在意义是「一次看全」，首屏就弹出 560px 抽屉
-  //    等于把它按工作台用；深链 /approvals/:id 进入时 requestId 已存在，照常开抽屉。
-  // 2. 使用者主动关掉抽屉后不再自动重选。关闭的表现是把 URL 清成 /approvals，
-  //    若不拦住，自动选中会立刻把第一行选上、抽屉又弹回来——关不掉。
+  // 只有工作台常驻右栏需要默认选中。切表格清理路由期间不能重新选中首行。
   useEffect(() => {
-    if (requestId !== undefined) return
-    if (autoSelectSuppressed.current) return
-    if (viewMode === 'table') return
+    if (requestId !== undefined || tableSwitchFrom !== null || viewMode === 'table') return
     if (listQuery.isLoading || listQuery.isError) return
-    if (activeRows.length === 0 && expiredPendingRows.length === 0) return
-    const first = activeRows.length > 0 ? activeRows[0] : expiredPendingRows[0]
+    if (activeRows.length === 0) return
+    const first = activeRows[0]
     void navigate(`/approvals/${encodeURIComponent(first.requestId)}`, { replace: true })
   }, [
     requestId,
+    tableSwitchFrom,
     viewMode,
     listQuery.isLoading,
     listQuery.isError,
     activeRows,
-    expiredPendingRows,
     navigate,
   ])
 
   const selectRow = (id: string) => {
-    autoSelectSuppressed.current = false
     void navigate(`/approvals/${encodeURIComponent(id)}`, { replace: true })
   }
 
-  // 关闭详情（目前只有表格模式的抽屉会主动关）：清掉选中但保留路径，
-  // 让队列留在原地而不是跳回列表页；筛选状态本就由组件持有，不受影响。
   const closeDetail = () => {
-    autoSelectSuppressed.current = true
     void navigate('/approvals', { replace: true })
   }
 
-  /**
-   * 切换视图。
-   *
-   * 切到表格时顺手清掉选中：抽屉的开合由 requestId 驱动，带着工作台的选中切过去
-   * 会立刻被 560px 的抽屉盖住整张表——而切换视图的本意正是「横着看全表」。
-   * 切回工作台则复位抑制标记，让常驻右栏照常按自动选中规则显示第一条。
-   */
+  // 偏好写入会同步刷新视图，等替换路由落地后再写，避免旧选中闪出抽屉。
+  // 用导航键而非申请编号判断：若同页深链抢先到达，应直接打开它而不是一直等空路径。
+  useEffect(() => {
+    if (tableSwitchFrom === null || tableSwitchFrom === locationKey) return
+    setTableSwitchFrom(null)
+    setViewMode('table')
+  }, [tableSwitchFrom, locationKey, setViewMode])
+
   const handleViewModeChange = (mode: ApprovalViewMode) => {
-    setViewMode(mode)
-    if (mode === 'table' && requestId !== undefined) {
+    if (mode === viewMode) return
+    if (mode === 'table') {
+      setTableSwitchFrom(locationKey)
+      // 即使首行自动选中还未落地，也用这次替换覆盖它。
       closeDetail()
       return
     }
-    autoSelectSuppressed.current = false
+    setViewMode(mode)
   }
 
-  // 选中行滚入视口：键盘 ↑↓ 与深链直开时，选中项可能落在滚动区外，
-  // 不滚过去表现为「按了键却什么都没发生」。block: 'nearest' 保证不把整块区域顶走。
-  // 两种视图的选中行锚点不同：工作台是卡片行（approval-card），表格是 tr（data-request-id）。
+  // 键盘换行或深链对应的行异步到达时，只滚动所在列表，保留整页与宽表横向位置。
   useEffect(() => {
-    if (requestId === undefined) return
-    const escaped = CSS.escape(requestId)
-    const target =
-      document.querySelector(`[data-slot="approval-card"][data-request-id="${escaped}"]`) ??
-      document.querySelector(`[data-slot="approval-table"] tr[data-request-id="${escaped}"]`)
-    target?.scrollIntoView({ block: 'nearest' })
-  }, [requestId, viewMode])
+    if (!requestInQueue || requestId === undefined) return
+    const scope = viewMode === 'table' ? 'approval-table' : 'approval-queue'
+    const scroller = document.querySelector<HTMLElement>(`[data-slot="${scope}"]`)
+    const target = scroller?.querySelector(`[data-request-id="${CSS.escape(requestId)}"]`)
+    if (!scroller || !target) return
+    const header = scroller.querySelector('[data-slot="approval-batch-bar"], thead')
+    const top = scroller.getBoundingClientRect().top
+    const visibleTop = top + (header?.getBoundingClientRect().height ?? 0)
+    const visibleBottom = top + scroller.clientHeight
+    const row = target.getBoundingClientRect()
+    if (row.top < visibleTop) scroller.scrollTop += row.top - visibleTop
+    else if (row.bottom > visibleBottom) scroller.scrollTop += row.bottom - visibleBottom
+  }, [requestId, requestInQueue, viewMode])
 
   // 键盘导航：↑↓ / j k 在队列内切换选中，⌘/Ctrl+Enter 对当前申请发起批准确认。
   // 文本输入控件内与确认弹窗打开时一律不接管按键（否则会抢走用户正在做的事）。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return
-      if (isTypingTarget(event.target)) return
+      if (event.defaultPrevented || event.isComposing || isTypingTarget(event.target)) return
+      // 表格未展开详情时允许用户用方向键滚表，不让快捷键操作隐藏的申请。
+      if (tableSwitchFrom !== null || (viewMode === 'table' && !drawerOpen)) return
+      if (isReferenceTarget(event.target) || isReferenceTarget(document.activeElement) || referencePanelOpen()) return
       if (document.querySelector('[role="alertdialog"], [data-slot="dialog-content"]') !== null) return
-      if (navigableRows.length === 0) return
-      // ⌘/Ctrl+Enter 可以凭当前申请（不必已选中某行），↑↓ 则必须有可移动的选中项
-      const detailOpen = requestId !== undefined
-      const currentIndex = navigableRows.findIndex((row) => row.requestId === requestId)
       const key = event.key
+      if (key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+        // 详情加载失败时可能仍有旧缓存，只允许对实际展示的申请发起确认。
+        if (detailQuery.isError || selected === undefined || selected.requestId !== requestId) return
+        if (selected.status !== 'pending' || selected.canApprove !== true || !approveEligible(selected)) return
+        event.preventDefault()
+        mutation.reset()
+        setAction({ type: 'approve', targetId: selected.requestId })
+        return
+      }
+      if (navigableRows.length === 0) return
+      const currentIndex = navigableRows.findIndex((row) => row.requestId === requestId)
       if (key === 'ArrowDown' || key === 'j' || key === 'J') {
-        // 表格模式：抽屉关着时不劫持 ↑↓ —— 此时用户是在滚表格，不是在翻详情。
-        // 工作台模式右栏常驻，永远在「翻详情」，维持原行为。
-        if (!detailOpen && viewMode === 'table') return
         const nextIndex = currentIndex < 0 ? 0 : Math.min(currentIndex + 1, navigableRows.length - 1)
         const target = navigableRows[nextIndex]
         if (target.requestId !== requestId) {
@@ -904,30 +905,19 @@ export default function ApprovalsPage() {
         return
       }
       if (key === 'ArrowUp' || key === 'k' || key === 'K') {
-        if (!detailOpen && viewMode === 'table') return
         const nextIndex = currentIndex <= 0 ? 0 : currentIndex - 1
         const target = navigableRows[nextIndex]
         if (target.requestId !== requestId) {
           event.preventDefault()
           selectRow(target.requestId)
         }
-        return
-      }
-      if (key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-        // 只对「当前展开的 pending 申请」发起确认；是否真的能批由 approveEligible 统一判定
-        if (selected === undefined) return
-        if (selected.status !== 'pending') return
-        if (selected.canApprove !== true || !approveEligible(selected)) return
-        event.preventDefault()
-        mutation.reset()
-        setAction({ type: 'approve', targetId: selected.requestId })
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [navigableRows, requestId, selected, mutation, viewMode])
+  }, [navigableRows, requestId, selected, detailQuery.isError, mutation, viewMode, drawerOpen, tableSwitchFrom])
 
   const toggleRowChecked = (id: string) => {
     setCheckedIds((prev) => {
@@ -1031,13 +1021,15 @@ export default function ApprovalsPage() {
         {outOfQueue ? (
           <p
             data-slot="approval-detail-filtered-hint"
-            className="border-b border-border/60 bg-surface-2 px-4 py-2 text-xs text-ink-3"
+            className="shrink-0 border-b border-border/60 bg-surface-2 px-4 py-2 text-xs text-ink-3"
           >
             {t('delivery.approvals.panel.filteredOut')}
           </p>
         ) : null}
         <ApprovalDetail
+          key={selected.requestId}
           detail={selected}
+          queue={list}
           canApprove={selected.canApprove === true && approveEligible(selected)}
           onAction={(next) => {
             mutation.reset()
@@ -1058,7 +1050,7 @@ export default function ApprovalsPage() {
         <motion.div
           data-slot="approval-batch-bar"
           className={[
-            'flex h-9 shrink-0 items-center gap-2 border-b border-border bg-surface-2/70 px-2.5 text-xs text-ink-3',
+            'flex h-9 shrink-0 items-center gap-2 border-b border-border bg-surface-2 px-2.5 text-xs text-ink-3',
             sticky ? 'sticky top-0 z-10' : '',
           ].join(' ')}
           variants={reduceMotion ? batchBarVariantsReduced : batchBarVariants}
@@ -1114,7 +1106,7 @@ export default function ApprovalsPage() {
   )
 
   return (
-    <section className="grid gap-4 md:flex md:h-full md:min-h-0 md:flex-col">
+    <section className="grid min-w-0 grid-cols-1 gap-4 lg:flex lg:h-full lg:min-h-0 lg:flex-col">
       {/* 页面身份标识：标题与说明统一由 PageHeader 承担，文档入口挂在右侧操作区。 */}
       <PageHeader
         icon={<ClipboardCheck />}
@@ -1122,13 +1114,12 @@ export default function ApprovalsPage() {
         description={t('delivery.approvals.pageDesc')}
         actions={<DocHelp topic="approvals" />}
       />
-      {/* 容器：一张 fill 列表卡。工作台模式下卡内左队列 / 右详情双栏（窄屏回落上下堆叠），
-          内容区在桌面端抹掉内边距，让左栏的右边框与批量条真正贴到卡边；
-          用 md:px-0 而非 md:p-0——与默认 px-4/pt-1/pb-1 同属性粒度的覆盖在 Tailwind
-          排序里才稳定生效。表格模式相反：表格需要正常内边距，故只给工作台抹边。 */}
+      {/* 桌面以工具条、最小正文和分页计算整卡下限；隔离正文的固有尺寸，
+          长单只在栏内滚动。可用空间不足时由主区滚动整卡，窄屏恢复自然高度。 */}
       <ListCard
         fill
-        contentClassName={viewMode === 'workbench' ? 'md:px-0 md:pt-0 md:pb-0' : ''}
+        className="min-w-0 grid-cols-1 lg:min-h-min lg:grid-rows-[auto_minmax(clamp(18rem,55dvh,24rem),1fr)_auto]"
+        contentClassName={`min-w-0 md:overflow-y-visible lg:[contain:size] ${viewMode === 'workbench' ? 'p-0' : ''}`}
         toolbar={
           <ApprovalFilters
             filters={filters}
@@ -1151,7 +1142,7 @@ export default function ApprovalsPage() {
         {viewMode === 'table' ? (
           // 表格视图：整屏表格（可审批行在前、过期行平铺在末尾），详情走右侧抽屉。
           // 加载 / 错误 / 空态复用同一套文案与重试入口，两种视图的失败表现才一致。
-          <div data-slot="approval-table-view" className="flex flex-col gap-0">
+          <div data-slot="approval-table-view" className="flex min-w-0 flex-col lg:h-full lg:min-h-0">
             {listQuery.isError ? (
               <div className="grid gap-2 py-6 text-sm">
                 <p className="text-destructive">{t('delivery.approvals.list.loadFailed')}</p>
@@ -1183,7 +1174,7 @@ export default function ApprovalsPage() {
                   actionPending={mutation.isPending || batchMutation.isPending}
                   loading={listQuery.isLoading}
                   emptyText={
-                    isDefaultPendingFilter(filters)
+                    isDefaultAllFilter(filters)
                       ? t('delivery.approvals.list.emptyAll')
                       : t('delivery.approvals.list.emptyFiltered')
                   }
@@ -1195,11 +1186,11 @@ export default function ApprovalsPage() {
           /* 双栏容器：桌面端左右并排各自滚动，窄屏上下堆叠（队列限高，详情仍在同屏可达）。
              整个工作台常驻挂载——右栏的面板 / 空态与左栏的加载、错误、空态是两条独立的状态线，
              不能让「列表还没回来」把右栏一起摘掉（否则选中态永远等到列表就绪才有处可显）。 */
-          <div data-slot="approval-workbench" className="flex flex-col md:h-full md:min-h-0 md:flex-row">
+          <div data-slot="approval-workbench" className="flex min-w-0 flex-col lg:h-full lg:min-h-0 lg:flex-row">
           {/* 左栏队列 */}
           <div
             data-slot="approval-queue"
-            className="flex max-h-[45vh] flex-col overflow-y-auto border-b border-border md:h-full md:max-h-none md:min-h-0 md:w-[360px] md:shrink-0 md:border-b-0 md:border-r"
+            className="min-w-0 max-h-[45dvh] overflow-y-auto border-b border-border lg:h-full lg:max-h-none lg:min-h-0 lg:w-[360px] lg:shrink-0 lg:border-b-0 lg:border-r"
           >
             {listQuery.isLoading ? (
               <div className="grid gap-2 p-4">
@@ -1226,7 +1217,7 @@ export default function ApprovalsPage() {
                 <AlertTriangle className="mx-auto size-6" aria-hidden />
                 <p>
                   {/* 默认 pending 筛选下的全局空态；本页不继承页眉命名空间范围。 */}
-                  {isDefaultPendingFilter(filters)
+                  {isDefaultAllFilter(filters)
                     ? t('delivery.approvals.list.emptyAll')
                     : t('delivery.approvals.list.emptyFiltered')}
                 </p>
@@ -1252,53 +1243,15 @@ export default function ApprovalsPage() {
               <AnimatePresence initial={false} key={JSON.stringify(listParams)}>
                 {activeRows.map((row) => renderCard(row))}
               </AnimatePresence>
-              {/* 过期兜底分区：时间已过期但仍 pending 的行不与可审批行混排，
-                  默认收起；标题带计数与「可批量拒绝清理」提示，展开后可勾选走批量流。 */}
-              {expiredPendingRows.length > 0 ? (
-                <Collapsible
-                  open={expiredOpen}
-                  onOpenChange={setExpiredOpen}
-                  className="gap-0 border-t border-border"
-                >
-                  <CollapsibleTrigger
-                    block
-                    heading
-                    count={`(${String(expiredPendingRows.length)})`}
-                    hint={`· ${t('delivery.approvals.expiredSection.hint')}`}
-                    className="px-2.5 py-2 hover:bg-surface-2"
-                  >
-                    {t('delivery.approvals.expiredSection.title')}
-                  </CollapsibleTrigger>
-                  {/* 过期行区弹簧高度展开（§ 父子从属动效）：展开时高度 0→auto + 渐显，
-                      收起反向；reduced-motion 退化为短淡入无高度动画。
-                      行级 key 与主列表共用，无法按行挂 presence，故容器级整体高度动画；
-                      initial={false}：首屏已展开状态（如会话内保留）不播入场。 */}
-                  <CollapsibleContent>
-                    <AnimatePresence initial={false}>
-                      {expiredOpen ? (
-                        <motion.div
-                          variants={reduceMotion ? heightExpandVariantsReduced : heightExpandVariants}
-                          initial="initial"
-                          animate="animate"
-                          exit="exit"
-                          transition={reduceMotion ? reducedFade : springSnappy}
-                        >
-                          {expiredPendingRows.map((row) => renderCard(row))}
-                        </motion.div>
-                      ) : null}
-                    </AnimatePresence>
-                  </CollapsibleContent>
-                </Collapsible>
-              ) : null}
               </>
             )}
           </div>
-          {/* 右栏详情：常驻面板，自身滚动（移动端跟在队列下方，同屏可达） */}
-          <div
-            data-slot="approval-detail-slot"
-            className="min-w-0 md:min-h-0 md:flex-1 md:overflow-y-auto"
-          >
-            <div data-slot="approval-detail-panel" className="flex h-full min-h-0 flex-col">
+          {/* 窄屏不限定详情高度，操作条跟在正文之后自然滚动；桌面只由正文承担滚动。 */}
+          <div data-slot="approval-detail-slot" className="min-w-0 lg:min-h-0 lg:flex-1">
+            <div
+              data-slot="approval-detail-panel"
+              className="wrap-anywhere max-lg:[&>[data-slot=approval-detail-scroll]]:overflow-visible lg:flex lg:h-full lg:min-h-0 lg:flex-col"
+            >
               {renderDetailBody()}
             </div>
           </div>
@@ -1310,9 +1263,7 @@ export default function ApprovalsPage() {
           宽度覆盖掉默认的 sm:max-w-sm(384px)：审批详情里有参数表、证据对照与时间线，
           384px 下三列对照表会被压成竖排。 */}
       <Sheet
-        // 只看 requestId：深链指向被筛掉的申请时抽屉要开，由面板给出「不在当前筛选结果中」
-        // 的空态——关上抽屉会让用户对着列表找不到那条申请，不知道发生了什么。
-        open={viewMode === 'table' && requestId !== undefined}
+        open={drawerOpen}
         onOpenChange={(open) => {
           if (!open) closeDetail()
         }}
@@ -1322,9 +1273,23 @@ export default function ApprovalsPage() {
         <SheetContent
           side="right"
           showOverlay={false}
-          className="w-full gap-0 p-0 data-[side=right]:sm:max-w-[560px]"
-          aria-label={t('delivery.approvals.detail.title')}
+          onOpenAutoFocus={(event) => {
+            // 缓存命中时首个可聚焦元素可能是引用。聚焦抽屉本身，避免自动弹出预览并吃掉第一次 Esc。
+            if (event.target instanceof HTMLElement) {
+              event.preventDefault()
+              event.target.focus({ preventScroll: true })
+            }
+          }}
+          onInteractOutside={(event) => {
+            if (referencePanelOpen() || isReferenceTarget(event.target)) event.preventDefault()
+          }}
+          onEscapeKeyDown={(event) => {
+            if (referencePanelOpen()) event.preventDefault()
+          }}
+          className="gap-0 p-0 [&_[data-slot=approval-detail-headline]]:pr-10 data-[side=right]:w-full data-[side=right]:sm:max-w-[560px]"
+          aria-describedby={undefined}
         >
+          <SheetTitle className="sr-only">{t('delivery.approvals.detail.title')}</SheetTitle>
           {/* 与工作台右栏共享同一锚点：测试与读屏按锚点找详情，换视图不该换语义 */}
           <div data-slot="approval-detail-panel" className="flex h-full min-h-0 flex-col">
             {renderDetailBody()}

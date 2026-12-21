@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { setupServer } from 'msw/node'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { SystemStatus } from '@beacon/contracts'
+import { allHandlers } from '@beacon/devmock'
 
 import AppShell from '../shell/app-shell'
 import DocumentTitle from '../shell/document-title'
@@ -176,6 +178,55 @@ describe('侧栏导航', () => {
     const nav = desktopSidebar()
     expect(nav.getByRole('link', { name: '配置中心' })).toHaveAttribute('aria-current', 'page')
     expect(nav.getByRole('link', { name: '变更单' })).not.toHaveAttribute('aria-current')
+  })
+
+  it('审批工作台自动选中首行后，审批入口仍是当前页', async ({ onTestFinished }) => {
+    const server = setupServer(...allHandlers)
+    server.listen({ onUnhandledRequest: 'error' })
+    onTestFinished(() => {
+      server.close()
+    })
+    renderAt('/approvals')
+    const nav = desktopSidebar()
+    expect(nav.getByRole('link', { name: '审批' })).toHaveAttribute('aria-current', 'page')
+
+    // 等待工作台真正进入详情子路由，避免只测到列表返回前的初始高亮。
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="approval-card"]')).toHaveAttribute('aria-current', 'true')
+    })
+    expect(nav.getByRole('link', { name: '审批' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it.each(['展开侧栏', '折叠图标轨', '移动抽屉'])('直达审批详情时%s保留高亮与交互反馈，切页后取消高亮', async (mode) => {
+    const user = userEvent.setup()
+    useShellStore.setState({ sidebarCollapsed: false, mobileNavOpen: false })
+    renderAt('/approvals/req-1')
+    if (mode === '折叠图标轨') await user.click(screen.getByRole('button', { name: '收起导航' }))
+    if (mode === '移动抽屉') await user.click(screen.getByRole('button', { name: '打开导航' }))
+    const slot = mode === '移动抽屉' ? 'mobile-sidebar' : 'desktop-sidebar'
+    const sidebar = document.querySelector<HTMLElement>(`[data-slot="${slot}"]`)
+    if (!sidebar) throw new Error(`未找到${mode}`)
+    if (mode === '移动抽屉') expect(sidebar).toHaveAttribute('data-open', 'true')
+    else expect(sidebar).toHaveAttribute('data-collapsed', String(mode === '折叠图标轨'))
+    const nav = within(sidebar)
+    const overview = nav.getByRole('link', { name: '运维总览' })
+    const approvals = nav.getByRole('link', { name: '审批' })
+    expect(approvals).toHaveAttribute('aria-current', 'page')
+    expect(approvals).toHaveClass('bg-sidebar-accent', 'hover:bg-brand-100')
+    overview.focus()
+    await user.tab()
+    expect(approvals).toHaveFocus()
+    expect(approvals).toHaveClass('focus-visible:ring-2', 'focus-visible:ring-sidebar-ring')
+
+    await user.click(overview)
+    expect(overview).toHaveAttribute('aria-current', 'page')
+    expect(approvals).not.toHaveAttribute('aria-current')
+    expect(approvals).not.toHaveClass('bg-sidebar-accent')
+  })
+
+  it.each(['/changes/history', '/system/version'])('%s 只高亮自己的入口，不误选父级', (path) => {
+    renderAt(path)
+    expect(desktopSidebar().getByRole('link', { current: 'page' })).toHaveAttribute('href', path)
   })
 })
 
