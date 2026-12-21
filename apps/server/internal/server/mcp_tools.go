@@ -17,19 +17,20 @@ import (
 
 // MCPToolRegistry 是显式领域工具的唯一登记点；不存在 HTTP、SQL、文件或内部服务通用代理。
 type MCPToolRegistry struct {
-	approvals *service.ApprovalService
-	apiKeys   *service.APIKeyService
-	v2        *service.V2ControlPlaneService
-	commands  *service.AgentCommandService
-	settings  *service.SettingsService
-	updates   *service.UpdateService
-	delivery  *service.DeliveryOrchestrator
-	orders    *service.DeliveryOrderService
-	configs   *service.ConfigService
-	files     *service.FileService
-	overrides *service.OverrideSetService
-	assets    *service.AssetPreviewService
-	messages  *service.MessagePayloadService
+	management MCPManagementServices
+	approvals  *service.ApprovalService
+	apiKeys    *service.APIKeyService
+	v2         *service.V2ControlPlaneService
+	commands   *service.AgentCommandService
+	settings   *service.SettingsService
+	updates    *service.UpdateService
+	delivery   *service.DeliveryOrchestrator
+	orders     *service.DeliveryOrderService
+	configs    *service.ConfigService
+	files      *service.FileService
+	overrides  *service.OverrideSetService
+	assets     *service.AssetPreviewService
+	messages   *service.MessagePayloadService
 	// alerts 供告警事件处理工具（单条 / 批量）直执领域动作；只读列表走 reads.alertEvents。
 	alerts *service.AlertEventService
 	reads  MCPReadServices
@@ -123,6 +124,8 @@ func (r *MCPToolRegistry) NewMCPServer(principal auth.Principal) *mcp.Server {
 	}
 	r.registerOwnApprovalRead(server, principal)
 	r.registerReadTools(server)
+	r.registerObserveManagement(server, principal)
+	r.registerSpaceManagement(server, principal)
 	if principal.HasCapability(auth.CapabilityApprovalWithdrawOwn) {
 		r.registerOwnApprovalWithdraw(server, principal)
 		r.registerConfigApproval(server, principal)
@@ -225,17 +228,19 @@ type mcpRezoneServersInput struct {
 }
 
 type mcpPlacementTransferInput struct {
-	ServerID       string `json:"serverId"`
-	TargetKind     string `json:"targetKind"`
-	TargetID       uint   `json:"targetId"`
-	Reason         string `json:"reason"`
-	IdempotencyKey string `json:"idempotencyKey"`
+	NamespaceID    *string `json:"namespaceId,omitempty"`
+	ServerID       string  `json:"serverId"`
+	TargetKind     string  `json:"targetKind"`
+	TargetID       uint    `json:"targetId"`
+	Reason         string  `json:"reason"`
+	IdempotencyKey string  `json:"idempotencyKey"`
 }
 
 type mcpDisableDrainingInput struct {
-	ServerID       string `json:"serverId"`
-	Reason         string `json:"reason"`
-	IdempotencyKey string `json:"idempotencyKey"`
+	NamespaceID    *string `json:"namespaceId,omitempty"`
+	ServerID       string  `json:"serverId"`
+	Reason         string  `json:"reason"`
+	IdempotencyKey string  `json:"idempotencyKey"`
 }
 
 type mcpDefaultEntryInput struct {
@@ -975,14 +980,22 @@ func (r *MCPToolRegistry) registerTopologyApproval(server *mcp.Server, principal
 		return &mcp.CallToolResult{}, mcpApprovalTicketView(ticket), nil
 	})
 	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.topology.server.transfer-placement", Description: "提交服务器大厅归属迁移审批申请"}, func(_ context.Context, principal auth.Principal, in mcpPlacementTransferInput) (*mcp.CallToolResult, map[string]any, error) {
-		ticket, err := r.v2.RequestTransferServerPlacement(service.ServerPlacementTransferParams{ServerID: in.ServerID, TargetKind: in.TargetKind, TargetID: in.TargetID, Reason: in.Reason, Operator: principal.AuditRef(), ClientIP: "mcp"}, principal, in.IdempotencyKey)
+		nsID, err := r.optionalSpaceTarget(in.NamespaceID)
+		if err != nil {
+			return mcpRejectedResult()
+		}
+		ticket, err := r.v2.RequestTransferServerPlacement(service.ServerPlacementTransferParams{NamespaceID: nsID, ServerID: in.ServerID, TargetKind: in.TargetKind, TargetID: in.TargetID, Reason: in.Reason, Operator: principal.AuditRef(), ClientIP: "mcp"}, principal, in.IdempotencyKey)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpApprovalTicketView(ticket), nil
 	})
 	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.topology.server.disable-draining", Description: "提交服务器取消排空审批申请"}, func(_ context.Context, principal auth.Principal, in mcpDisableDrainingInput) (*mcp.CallToolResult, map[string]any, error) {
-		ticket, err := r.v2.RequestDisableServerDraining(service.SetServerDrainingParams{ServerID: in.ServerID, Draining: false, Reason: in.Reason, Operator: principal.AuditRef(), ClientIP: "mcp"}, principal, in.IdempotencyKey)
+		nsID, err := r.optionalSpaceTarget(in.NamespaceID)
+		if err != nil {
+			return mcpRejectedResult()
+		}
+		ticket, err := r.v2.RequestDisableServerDraining(service.SetServerDrainingParams{NamespaceID: nsID, ServerID: in.ServerID, Draining: false, Reason: in.Reason, Operator: principal.AuditRef(), ClientIP: "mcp"}, principal, in.IdempotencyKey)
 		if err != nil {
 			return mcpRejectedResult()
 		}

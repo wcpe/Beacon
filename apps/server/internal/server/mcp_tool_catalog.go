@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sort"
 	"sync"
 
@@ -44,11 +45,13 @@ type mcpToolSpec struct {
 	OperationKind string
 }
 
-// mcpToolCatalog 登记全部 MCP 工具，切片顺序即 MCPToolNames 的返回顺序。
-//
-// 维护要求：新增 MCP 工具时必须在此登记，否则覆盖测试失败（fail-closed）。
-// 风险等级的定级依据见 docs/specs/mcp-tool-risk-grading.md §3.3。
-var mcpToolCatalog = []mcpToolSpec{
+// 工具目录集中合并各领域的固定声明，保持同一份索引和部署门禁。
+var mcpToolCatalog = slices.Concat(
+	mcpCoreCatalog, mcpSpaceCatalog, mcpObserveCatalog,
+)
+
+// 核心工具按发布时的相对顺序保留，以兼容已有客户端。
+var mcpCoreCatalog = []mcpToolSpec{
 	// ── 只读查询：observer 与 automation 共用 ──
 	{Name: "beacon.approvals.own.list", RiskLevel: MCPRiskLow},
 	{Name: "beacon.approvals.own.get", RiskLevel: MCPRiskLow},

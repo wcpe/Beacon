@@ -92,12 +92,11 @@ type mcpMetricsSeriesInput struct {
 }
 
 type mcpMessageHistoryInput struct {
-	mcpScopeInput
-	ServerID string `json:"serverId"`
-	FromMs   int64  `json:"fromMs"`
-	ToMs     int64  `json:"toMs"`
-	Cursor   int    `json:"cursor,omitempty"`
-	Limit    int    `json:"limit,omitempty"`
+	mcpHistoryWindow
+	MsgType        string `json:"msgType,omitempty"`
+	TargetKind     string `json:"targetKind,omitempty"`
+	CrossNamespace *bool  `json:"crossNamespace,omitempty"`
+	CorrelationID  string `json:"correlationId,omitempty"`
 }
 
 type mcpConnectionStatsInput struct {
@@ -122,20 +121,29 @@ type mcpCommandHistoryInput struct {
 type mcpSchedulingHistoryInput struct {
 	mcpScopeInput
 	mcpPageInput
-	FromMs   int64  `json:"fromMs"`
-	ToMs     int64  `json:"toMs"`
-	ServerID string `json:"serverId,omitempty"`
-	Result   string `json:"result,omitempty"`
+	FromMs          int64  `json:"fromMs"`
+	ToMs            int64  `json:"toMs"`
+	ServerID        string `json:"serverId,omitempty"`
+	Result          string `json:"result,omitempty"`
+	Zone            string `json:"zone,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	IncludeArchived bool   `json:"includeArchived,omitempty"`
+	ColdCursor      string `json:"coldCursor,omitempty"`
 }
 
 type mcpAuditListInput struct {
 	mcpScopeInput
 	mcpPageInput
-	Namespace  string `json:"namespace,omitempty"`
-	Action     string `json:"action,omitempty"`
-	TargetType string `json:"targetType,omitempty"`
-	From       string `json:"from,omitempty"`
-	To         string `json:"to,omitempty"`
+	Namespace       string `json:"namespace,omitempty"`
+	Action          string `json:"action,omitempty"`
+	Operator        string `json:"operator,omitempty"`
+	Result          string `json:"result,omitempty"`
+	TargetType      string `json:"targetType,omitempty"`
+	TargetRef       string `json:"targetRef,omitempty"`
+	From            string `json:"from,omitempty"`
+	To              string `json:"to,omitempty"`
+	IncludeArchived bool   `json:"includeArchived,omitempty"`
+	ColdCursor      string `json:"coldCursor,omitempty"`
 }
 
 type mcpAlertEventListInput struct {
@@ -151,30 +159,44 @@ type mcpAlertEventListInput struct {
 	To     string `json:"to,omitempty"`
 }
 
-// registerReadTools 登记 observer 与 automation 共用的显式只读工具。所有返回值在此投影，绝不透传敏感实体。
+// registerNamespaceRead 在数据库分页前消费观察范围，只投影目录字段，不向客户端传递接入摘要。
+func (r *MCPToolRegistry) registerNamespaceRead(server *mcp.Server) {
+	if r.reads.v2 != nil {
+		mcpAddTool(server, &mcp.Tool{Name: "beacon.metadata.namespaces.list", Description: "分页读取空间编码、展示名、归属和生效信任方向统计，支持按主键、关键字及生命周期查找"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpNamespacePageInput) (*mcp.CallToolResult, map[string]any, error) {
+			scope, ok := r.mcpObservationScope(in.mcpScopeInput)
+			if !ok || spacePageCheck(in.Page, in.PageSize) != nil || (in.EnvID != "" && (in.Unassigned || in.OccupiedByOtherThan != nil)) {
+				return mcpRejectedResult()
+			}
+			page, err := r.reads.v2.ListNamespacesWithStatsPage(service.ListNamespacesParams{
+				Scope: &scope, ID: in.ID, Keyword: in.Keyword, LifecycleStatus: in.LifecycleStatus,
+				Unassigned: in.Unassigned, OccupiedByOtherThan: in.OccupiedByOtherThan,
+				Page: in.Page, PageSize: normalizedMCPPageSize(in.PageSize),
+			})
+			if err != nil {
+				return mcpRejectedResult()
+			}
+			views := make([]map[string]any, 0, len(page.Items))
+			for _, item := range page.Items {
+				ns := item.Namespace
+				views = append(views, map[string]any{
+					"id": ns.ID, "code": ns.Code, "name": ns.Name, "displayName": ns.Name, "description": ns.Description,
+					"serverCount": item.ServerCount, "bcClusterCount": item.BCClusterCount, "activeTrustCount": item.ActiveTrustCount,
+					"incomingTrustCount": item.IncomingTrustCount, "outgoingTrustCount": item.OutgoingTrustCount,
+					"envId": item.EnvID, "envName": item.EnvName, "lifecycle": item.Lifecycle, "effectiveActive": item.EffectiveActive,
+					"createdAt": ns.CreatedAt.UTC().Format(time.RFC3339), "updatedAt": ns.UpdatedAt.UTC().Format(time.RFC3339),
+				})
+			}
+			return &mcp.CallToolResult{}, map[string]any{"items": views, "total": page.Total}, nil
+		})
+	}
+}
+
+// registerReadTools 登记两种角色共用的显式只读工具。所有返回值在此投影，绝不透传敏感实体。
 func (r *MCPToolRegistry) registerReadTools(server *mcp.Server) {
 	if r == nil {
 		return
 	}
-	if r.reads.v2 != nil {
-		mcpAddTool(server, &mcp.Tool{Name: "beacon.metadata.namespaces.list", Description: "分页读取 namespace 元数据摘要"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpPageInput) (*mcp.CallToolResult, map[string]any, error) {
-			scope, ok := r.mcpObservationScope(in.mcpScopeInput)
-			if !ok {
-				return mcpRejectedResult()
-			}
-			items, err := r.reads.v2.ListNamespacesWithStats()
-			if err != nil {
-				return mcpRejectedResult()
-			}
-			items = mcpNamespacesInScope(items, scope)
-			start, end := mcpPageBounds(in.Page, in.PageSize, len(items))
-			views := make([]map[string]any, 0, end-start)
-			for _, item := range items[start:end] {
-				views = append(views, map[string]any{"id": item.Namespace.ID, "code": item.Namespace.Code, "name": item.Namespace.Name, "description": item.Namespace.Description, "serverCount": item.ServerCount, "bcClusterCount": item.BCClusterCount, "activeTrustCount": item.ActiveTrustCount, "createdAt": item.Namespace.CreatedAt.UTC().Format(time.RFC3339), "updatedAt": item.Namespace.UpdatedAt.UTC().Format(time.RFC3339)})
-			}
-			return &mcp.CallToolResult{}, map[string]any{"items": views, "total": len(items)}, nil
-		})
-	}
+	r.registerNamespaceRead(server)
 	if r.reads.topology != nil {
 		mcpAddTool(server, &mcp.Tool{Name: "beacon.topology.snapshot.get", Description: "读取指定 namespace 的在线拓扑摘要"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpTopologyInput) (*mcp.CallToolResult, map[string]any, error) {
 			scope, ok := r.mcpObservationScope(in.mcpScopeInput)
@@ -193,7 +215,7 @@ func (r *MCPToolRegistry) registerReadTools(server *mcp.Server) {
 			if !ok {
 				return mcpRejectedResult()
 			}
-			page, err := r.reads.messages.List(service.ListMessagesParams{ServerID: in.ServerID, NamespaceIDs: scope.NamespaceIDs, Scoped: !scope.All, FromMs: in.FromMs, ToMs: in.ToMs, Cursor: in.Cursor, Limit: in.Limit})
+			page, err := r.mcpMessagePage(in, scope)
 			if err != nil {
 				return mcpRejectedResult()
 			}
@@ -219,7 +241,11 @@ func (r *MCPToolRegistry) registerReadTools(server *mcp.Server) {
 			if !ok {
 				return mcpRejectedResult()
 			}
-			items, total, err := r.reads.commands.List(repository.CommandFilter{Namespace: in.Namespace, NamespaceCodes: scope.NamespaceCodes, Scoped: !scope.All, ServerID: in.ServerID, Type: in.Type, Status: in.Status, From: mcpParseTime(in.From), To: mcpParseTime(in.To), Page: in.Page, Size: in.PageSize})
+			from, to, err := mcpObserveTimes(in.From, in.To)
+			if err != nil {
+				return mcpRejectedResult()
+			}
+			items, total, err := r.reads.commands.List(repository.CommandFilter{Namespace: in.Namespace, NamespaceCodes: scope.NamespaceCodes, Scoped: !scope.All, ServerID: in.ServerID, Type: in.Type, Status: in.Status, From: from, To: to, Page: in.Page, Size: in.PageSize})
 			if err != nil {
 				return mcpRejectedResult()
 			}
@@ -232,24 +258,20 @@ func (r *MCPToolRegistry) registerReadTools(server *mcp.Server) {
 			if !ok {
 				return mcpRejectedResult()
 			}
-			items, total, err := r.reads.scheduling.List(service.ListSchedDecisionsParams{NamespaceIDs: scope.NamespaceIDs, Scoped: !scope.All, FromMs: in.FromMs, ToMs: in.ToMs, ServerID: in.ServerID, Result: in.Result, Page: in.Page, PageSize: in.PageSize})
+			view, err := r.mcpSchedulingPage(in, scope)
 			if err != nil {
 				return mcpRejectedResult()
 			}
-			return &mcp.CallToolResult{}, mcpSchedulingHistoryView(items, total), nil
+			return &mcp.CallToolResult{}, view, nil
 		})
 	}
 	if r.reads.audits != nil {
 		mcpAddTool(server, &mcp.Tool{Name: "beacon.audit.events.list", Description: "分页读取脱敏审计事件摘要"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpAuditListInput) (*mcp.CallToolResult, map[string]any, error) {
-			scope, ok := r.mcpObservationScope(in.mcpScopeInput)
-			if !ok {
-				return mcpRejectedResult()
-			}
-			items, total, err := r.reads.audits.List(repository.AuditFilter{Namespace: in.Namespace, NamespaceCodes: scope.NamespaceCodes, Scoped: !scope.All, Action: in.Action, TargetType: in.TargetType, From: mcpParseTime(in.From), To: mcpParseTime(in.To), Page: in.Page, Size: in.PageSize})
+			view, err := r.mcpAuditPage(in)
 			if err != nil {
 				return mcpRejectedResult()
 			}
-			return &mcp.CallToolResult{}, mcpAuditHistoryView(items, total), nil
+			return &mcp.CallToolResult{}, view, nil
 		})
 	}
 	if r.reads.alertEvents != nil {
@@ -679,17 +701,13 @@ func (r *MCPToolRegistry) mcpObservationScope(in mcpScopeInput) (service.Observa
 	return scope, err == nil
 }
 
-func mcpNamespacesInScope(items []service.NamespaceStat, scope service.ObservationScope) []service.NamespaceStat {
-	if scope.All {
-		return items
-	}
-	filtered := make([]service.NamespaceStat, 0, len(items))
-	for _, item := range items {
-		if scope.Contains(item.Namespace.ID) {
-			filtered = append(filtered, item)
-		}
-	}
-	return filtered
+type mcpNamespacePageInput struct {
+	mcpPageInput
+	ID                  *uint  `json:"id,omitempty"`
+	Keyword             string `json:"keyword,omitempty"`
+	LifecycleStatus     string `json:"lifecycleStatus,omitempty"`
+	Unassigned          bool   `json:"unassigned,omitempty"`
+	OccupiedByOtherThan *uint  `json:"occupiedByOtherThan,omitempty"`
 }
 
 func (r *MCPToolRegistry) mcpNamespaceVisible(code string, scope service.ObservationScope) bool {
@@ -835,13 +853,7 @@ func mcpDerefInt(v *int) any {
 func mcpMessageHistoryView(page service.MsgPage) map[string]any {
 	items := make([]map[string]any, 0, len(page.Items))
 	for _, item := range page.Items {
-		items = append(items, map[string]any{
-			"messageId": item.MessageID, "namespaceId": item.NamespaceID, "sourceServerId": item.SourceServerID,
-			"msgType": item.MsgType, "targetKind": item.TargetKind, "targetServerId": item.TargetServerID,
-			"resolvedServerId": item.ResolvedServerID, "status": item.Status, "failReason": item.FailReason,
-			"createdAt": item.CreatedAt.UTC().Format(time.RFC3339), "durationMs": item.DurationMs,
-			"payloadSize": item.PayloadSize, "payloadStored": item.PayloadStored,
-		})
+		items = append(items, mcpObserveMessage(item))
 	}
 	return map[string]any{"items": items, "nextCursor": page.NextCursor}
 }
@@ -857,7 +869,7 @@ func mcpCommandHistoryView(items []repository.CommandMeta, total int64) map[stri
 func mcpSchedulingHistoryView(items []model.SchedDecisionV2, total int64) map[string]any {
 	views := make([]map[string]any, 0, len(items))
 	for _, item := range items {
-		views = append(views, map[string]any{"traceId": item.TraceID, "tsMs": item.TsMs, "namespaceId": item.NamespaceID, "requesterServerId": item.RequesterServerID, "zoneName": item.ZoneName, "strategy": item.Strategy, "source": item.Source, "candidateCount": item.CandidateCount, "chosenServerId": item.ChosenServerID, "chosenScore": item.ChosenScore, "failReason": item.FailReason, "durationMs": item.DurationMs})
+		views = append(views, mcpObserveDecision(item))
 	}
 	return map[string]any{"items": views, "total": total}
 }

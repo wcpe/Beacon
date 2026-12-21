@@ -20,6 +20,17 @@ import (
 // 各 service 仅作零值引用：注册期只生成闭包、不调用其方法，故零值安全。
 func newFullMCPToolRegistry() *MCPToolRegistry {
 	return &MCPToolRegistry{
+		management: MCPManagementServices{
+			Inbox:    &service.MCPObserveInbox{},
+			AgentLog: &service.AgentLogService{},
+			Env:      &service.EnvService{}, Namespace: &service.NamespaceService{}, AgentSettings: &service.AgentSettingsService{}, Instances: &service.InstanceService{},
+			Scheduling: &service.SchedulingService{}, Metrics: &service.MetricService{}, Weights: &service.HealthWeightsService{},
+			Archive: &service.ArchiveService{}, System: &service.SystemService{}, Observability: &service.ObservabilityService{},
+			Invocations: &service.MCPInvocationService{}, ConfigCenter: &service.ConfigCenterService{}, Gray: &service.ConfigGrayService{},
+			Effective: &service.EffectiveService{}, Impact: &service.ImpactService{}, FileEffective: &service.FileEffectiveService{},
+			OverrideEffective: &service.OverrideEffectiveService{}, Reversible: &service.ReversibleOperationService{}, AssetIndex: &service.AssetService{},
+			FileSync: &service.FileSyncService{}, ReverseFetch: &service.ReverseFetchTaskService{}, IgnoreRules: &service.ReverseFetchIgnoreRuleService{},
+		},
 		approvals: &service.ApprovalService{},
 		apiKeys:   &service.APIKeyService{},
 		v2:        &service.V2ControlPlaneService{},
@@ -35,6 +46,7 @@ func newFullMCPToolRegistry() *MCPToolRegistry {
 		messages:  &service.MessagePayloadService{},
 		alerts:    &service.AlertEventService{},
 		reads: MCPReadServices{
+			scope:        &service.ObservationScopeResolver{},
 			v2:           &service.V2ControlPlaneService{},
 			topology:     &service.TopologyService{},
 			health:       &service.HealthQueryService{},
@@ -268,7 +280,7 @@ func TestMCPToolCatalogRiskNotBelowDescriptor(t *testing.T) {
 		"message.payload.read": true,
 	}
 	// wantChecked 是「有 kind 的工具数 − 豁免数」的精确值。
-	const wantChecked = 49
+	const wantChecked = 50
 
 	checked := 0
 	exemptSeen := map[string]bool{}

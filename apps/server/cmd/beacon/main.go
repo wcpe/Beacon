@@ -947,6 +947,17 @@ func run() error {
 	// 状态（读内存进度）/ 触发应用（写、readonly 403 + 审计）。渠道 / 代理 / 缓存 TTL 从设置 store 读、热生效（FR-101）。
 	updateAPIService := service.NewUpdateService(updateService, settingsService)
 	mcpToolRegistry.SetUpdateService(updateAPIService)
+	mcpToolRegistry.SetManagementServices(server.MCPManagementServices{
+		Inbox:    service.NewMCPObserveInbox(inbox),
+		AgentLog: agentLogService,
+		Env:      envService, Namespace: nsService, AgentSettings: agentSettingsService, Instances: instanceService,
+		Scheduling: schedulingService, Metrics: metricService, Weights: healthWeightsService,
+		Archive: archiveService, System: systemService, Observability: observabilityService,
+		Invocations: mcpInvocationService, ConfigCenter: configCenterService, Gray: configGrayService,
+		Effective: effectiveService, Impact: impactService, FileEffective: fileEffectiveService,
+		OverrideEffective: overrideEffectiveService, Reversible: reversibleOpService, AssetIndex: assetService,
+		FileSync: fileSyncService, ReverseFetch: reverseFetchTaskService, IgnoreRules: reverseFetchIgnoreRuleService,
+	})
 	updateAPIService.SetApprovalService(approvalService)
 	settingsService.SetApprovalService(approvalService)
 	// agent 运行配置高危键（override.command-whitelist 等）的下发走审批链路（FR-277 #4）：
