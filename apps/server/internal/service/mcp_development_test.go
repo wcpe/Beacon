@@ -59,6 +59,29 @@ func TestMCPDevelopmentMigrationPreservesOldRequest(t *testing.T) {
 	}
 }
 
+func TestMCPDevelopmentNotifiesOnlyOnCompletion(t *testing.T) {
+	svc, db, p, _ := developmentApprovalFixture(t)
+	svc.SetNotificationService(setupNotificationTable(t, db))
+	op := approvalOp("dev-notification")
+	req, err := svc.Request(op, nil, p, "mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotifications(t, db, "ref_id = ?", req.RequestID); got != 0 {
+		t.Fatalf("开发免审不能产生等待人工裁决的通知，实际 %d 条", got)
+	}
+	if n, err := NewApprovalWorker(svc).RunOnce(); err != nil || n != 1 {
+		t.Fatalf("免审任务未完成：%d，%v", n, err)
+	}
+	if _, err := svc.Request(op, nil, p, "mcp"); err != nil {
+		t.Fatal(err)
+	}
+	if got := countNotifications(t, db, "ref_id = ?", req.RequestID); got != 1 {
+		t.Fatalf("同一免审操作重放后应只有一条终态通知，实际 %d 条", got)
+	}
+	loadNotification(t, db, model.NotificationTypeApprovalFinished, req.RequestID)
+}
+
 func TestMCPDevelopmentConcurrentReplay(t *testing.T) {
 	svc, db, p, calls := developmentApprovalFixture(t)
 	op := approvalOp("dev-concurrent")
