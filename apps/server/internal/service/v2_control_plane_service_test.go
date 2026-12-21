@@ -1988,3 +1988,55 @@ func TestListServersFiltersServerIDsBeforePagination(t *testing.T) {
 		t.Fatalf("未命中 serverIds 应为空集，实际 total=%d items=%+v", total, items)
 	}
 }
+
+func TestDirectoryNamespaceAndTrustPagingFiltersBeforePage(t *testing.T) {
+	db, svc := newV2ControlPlaneTestService(t)
+	ns1 := &model.Namespace{Code: "prod", Name: "生产", Lifecycle: model.NamespaceLifecycleActive}
+	ns2 := &model.Namespace{Code: "test", Name: "测试", Lifecycle: model.NamespaceLifecycleActive}
+	ns3 := &model.Namespace{Code: "staging", Name: "预发布", Lifecycle: model.NamespaceLifecycleActive}
+	if err := db.Create([]*model.Namespace{ns1, ns2, ns3}).Error; err != nil {
+		t.Fatalf("创建 namespace 失败: %v", err)
+	}
+	env := &model.Env{Code: "prod-env", Name: "生产环境"}
+	if err := db.Create(env).Error; err != nil {
+		t.Fatalf("创建 env 失败: %v", err)
+	}
+	if err := db.Create(&model.EnvNamespace{EnvID: env.ID, NamespaceID: ns1.ID}).Error; err != nil {
+		t.Fatalf("创建 env 映射失败: %v", err)
+	}
+	if err := db.Create([]*model.NamespaceTrust{
+		{FromNamespaceID: ns2.ID, ToNamespaceID: ns1.ID, Capability: model.NamespaceTrustCapabilityMessage, Status: model.NamespaceTrustStatusActive, Note: "active", GrantedBy: "admin", GrantedAt: time.Now().UTC()},
+		{FromNamespaceID: ns1.ID, ToNamespaceID: ns2.ID, Capability: model.NamespaceTrustCapabilitySchedule, Status: model.NamespaceTrustStatusRevoked, Note: "revoked", GrantedBy: "admin", GrantedAt: time.Now().UTC()},
+	}).Error; err != nil {
+		t.Fatalf("创建 namespace 信任失败: %v", err)
+	}
+
+	page, err := svc.ListNamespacesWithStatsPage(ListNamespacesParams{Keyword: "prod", Page: 1, PageSize: 10})
+	if err != nil || page.Total != 1 || len(page.Items) != 1 {
+		t.Fatalf("namespace 搜索应先筛选再分页，实际 page=%+v err=%v", page, err)
+	}
+	item := page.Items[0]
+	if item.EnvID == nil || *item.EnvID != env.ID || item.EnvName == nil || *item.EnvName != "生产环境" {
+		t.Fatalf("namespace 映射展示字段不符：%+v", item)
+	}
+	if item.IncomingTrustCount != 1 || item.OutgoingTrustCount != 0 {
+		t.Fatalf("namespace 信任出入统计应只算 active，实际入=%d 出=%d", item.IncomingTrustCount, item.OutgoingTrustCount)
+	}
+
+	unassigned, err := svc.ListNamespacesWithStatsPage(ListNamespacesParams{Unassigned: true, Page: 1, PageSize: 10})
+	if err != nil || unassigned.Total != 2 {
+		t.Fatalf("unassigned 筛选不符：page=%+v err=%v", unassigned, err)
+	}
+	other, err := svc.ListNamespacesWithStatsPage(ListNamespacesParams{OccupiedByOtherThan: &env.ID, Page: 1, PageSize: 10})
+	if err != nil || other.Total != 0 {
+		t.Fatalf("occupiedByOtherThan 应排除当前 env，实际 page=%+v err=%v", other, err)
+	}
+	if _, err := svc.ListNamespacesWithStatsPage(ListNamespacesParams{EnvID: &env.ID, Unassigned: true}); err == nil {
+		t.Fatal("envId 与 unassigned=true 同时出现必须拒绝")
+	}
+
+	trustPage, err := svc.ListNamespaceTrustsPage(NamespaceTrustListParams{NamespaceID: &ns1.ID, Status: model.NamespaceTrustStatusActive, Page: 1, PageSize: 1})
+	if err != nil || trustPage.Total != 1 || len(trustPage.Items) != 1 || trustPage.Items[0].FromNamespaceID != ns2.ID {
+		t.Fatalf("namespaceId/status 信任筛选不符：page=%+v err=%v", trustPage, err)
+	}
+}

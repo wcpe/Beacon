@@ -14,6 +14,20 @@ type NamespaceRepository struct {
 	db *gorm.DB
 }
 
+// NamespaceListFilter 描述 namespace 目录的筛选与分页条件。
+type NamespaceListFilter struct {
+	Keyword             string
+	ID                  *uint
+	Scoped              bool
+	NamespaceIDs        []uint
+	LifecycleStatus     string
+	EnvID               *uint
+	Unassigned          bool
+	OccupiedByOtherThan *uint
+	Page                int
+	PageSize            int
+}
+
 // NewNamespaceRepository 构造仓库。
 func NewNamespaceRepository(db *gorm.DB) *NamespaceRepository {
 	return &NamespaceRepository{db: db}
@@ -31,6 +45,57 @@ func (r *NamespaceRepository) List() ([]model.Namespace, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+// ListPage 在数据库内先应用目录筛选，再返回总数和稳定分页结果。
+func (r *NamespaceRepository) ListPage(filter NamespaceListFilter) ([]model.Namespace, int64, error) {
+	query := r.db.Model(&model.Namespace{})
+	if filter.ID != nil {
+		query = query.Where("id = ?", *filter.ID)
+	}
+	if filter.Scoped {
+		if len(filter.NamespaceIDs) == 0 {
+			return []model.Namespace{}, 0, nil
+		}
+		query = query.Where("id IN ?", filter.NamespaceIDs)
+	}
+	query = directoryKeyword(query, filter.Keyword)
+	switch filter.LifecycleStatus {
+	case "":
+		query = query.Where("(lifecycle <> ? OR lifecycle = '' OR lifecycle IS NULL)", model.NamespaceLifecycleTombstoned)
+	case model.NamespaceLifecycleActive:
+		query = query.Where("(lifecycle = ? OR lifecycle = '' OR lifecycle IS NULL)", model.NamespaceLifecycleActive)
+	case "all":
+		// 显式包含墓碑，兼容旧版完整目录。
+	default:
+		query = query.Where("lifecycle = ?", filter.LifecycleStatus)
+	}
+	if filter.EnvID != nil {
+		query = query.Where("EXISTS (SELECT 1 FROM env_namespace AS en WHERE en.namespace_id = namespace.id AND en.env_id = ?)", *filter.EnvID)
+	}
+	if filter.Unassigned {
+		query = query.Where("NOT EXISTS (SELECT 1 FROM env_namespace AS en WHERE en.namespace_id = namespace.id)")
+	}
+	if filter.OccupiedByOtherThan != nil {
+		query = query.Where("EXISTS (SELECT 1 FROM env_namespace AS en WHERE en.namespace_id = namespace.id AND en.env_id <> ?)", *filter.OccupiedByOtherThan)
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	query = query.Order("id ASC")
+	if filter.PageSize > 0 {
+		page := filter.Page
+		if page < 1 {
+			page = 1
+		}
+		query = query.Limit(filter.PageSize).Offset((page - 1) * filter.PageSize)
+	}
+	var items []model.Namespace
+	if err := query.Find(&items).Error; err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
 }
 
 // Count 返回环境总数（用于预置时的幂等判断）。

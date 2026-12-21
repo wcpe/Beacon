@@ -837,6 +837,7 @@ type ListServersParams struct {
 }
 
 type UpdateServerDisplayNameParams struct {
+	NamespaceID uint
 	ID          uint
 	ServerID    *string
 	DisplayName *string
@@ -850,7 +851,23 @@ func (s *V2ControlPlaneService) UpdateServerDisplayName(p UpdateServerDisplayNam
 	}
 	var server model.Server
 	if err := s.db.First(&server, p.ID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperr.ErrInstanceNotFound
+		}
+		return nil, err
+	}
+	if p.NamespaceID != 0 && server.NamespaceID != p.NamespaceID {
 		return nil, apperr.ErrInstanceNotFound
+	}
+	if !isServerActive(&server) {
+		return nil, apperr.ErrServerArchived
+	}
+	ns, err := findNamespaceByID(s.db, server.NamespaceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureNamespaceRuntimeActive(ns); err != nil {
+		return nil, err
 	}
 	if p.ServerID != nil && strings.TrimSpace(*p.ServerID) != server.ServerID {
 		return nil, apperr.ErrImmutableIdentifier
@@ -869,10 +886,10 @@ func (s *V2ControlPlaneService) UpdateServerDisplayName(p UpdateServerDisplayNam
 	}
 	detail := auditJSON(map[string]string{"serverId": server.ServerID, "oldDisplayName": oldDisplayName, "newDisplayName": server.DisplayName})
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(&server).Error; err != nil {
+		if err := tx.Model(&server).Select("display_name", "updated_at").Updates(&server).Error; err != nil {
 			return err
 		}
-		return createAudit(tx, model.AuditLog{Operator: operatorOrSystem(p.Operator), Action: model.ActionServerUpdate, TargetType: model.TargetTypeServer, TargetRef: server.ServerID, Detail: detail, Result: model.ResultOK, ClientIP: p.ClientIP})
+		return createAudit(tx, model.AuditLog{NamespaceCode: ns.Code, Operator: operatorOrSystem(p.Operator), Action: model.ActionServerUpdate, TargetType: model.TargetTypeServer, TargetRef: server.ServerID, Detail: detail, Result: model.ResultOK, ClientIP: p.ClientIP})
 	}); err != nil {
 		return nil, err
 	}
@@ -1109,6 +1126,11 @@ type ServerLifecycleImpactView struct {
 
 // GetServerLifecycleImpact 返回当前 server 的脱敏影响预览，不执行状态变更。
 func (s *V2ControlPlaneService) GetServerLifecycleImpact(id uint, action string) (ServerLifecycleImpactView, error) {
+	return s.ServerImpactInNamespace(0, id, action)
+}
+
+// ServerImpactInNamespace 在读取记录状态和汇总影响前先校验服务器行归属。
+func (s *V2ControlPlaneService) ServerImpactInNamespace(namespaceID, id uint, action string) (ServerLifecycleImpactView, error) {
 	operation, ok := lifecycleImpactOperation(action)
 	if !ok {
 		return ServerLifecycleImpactView{}, apperr.ErrInvalidParam
@@ -1119,6 +1141,9 @@ func (s *V2ControlPlaneService) GetServerLifecycleImpact(id uint, action string)
 			return ServerLifecycleImpactView{}, apperr.ErrInstanceNotFound
 		}
 		return ServerLifecycleImpactView{}, err
+	}
+	if namespaceID != 0 && namespaceID != server.NamespaceID {
+		return ServerLifecycleImpactView{}, apperr.ErrInstanceNotFound
 	}
 	lifecycle := serverLifecycleValue(&server)
 	if err := validateServerLifecycleRequest(operation, lifecycle); err != nil {
@@ -1187,12 +1212,67 @@ func (s *V2ControlPlaneService) serverOnline(namespace, serverID string) bool {
 	return false
 }
 
+// ListNamespaceTrusts 保留无参旧调用的全量语义。
 func (s *V2ControlPlaneService) ListNamespaceTrusts() ([]NamespaceTrustView, error) {
 	var items []model.NamespaceTrust
-	if err := s.db.Order("updated_at DESC").Find(&items).Error; err != nil {
+	if err := s.db.Order("updated_at DESC, id DESC").Find(&items).Error; err != nil {
 		return nil, err
 	}
 	return enrichTrusts(s.db, items)
+}
+
+// ListNamespaceTrustsPage 按任一端、方向、状态和能力筛选后分页。
+func (s *V2ControlPlaneService) ListNamespaceTrustsPage(p NamespaceTrustListParams) (NamespaceTrustListPage, error) {
+	status := strings.TrimSpace(p.Status)
+	if status == "all" {
+		status = ""
+	}
+	if status != "" && status != model.NamespaceTrustStatusActive && status != model.NamespaceTrustStatusRevoked {
+		return NamespaceTrustListPage{}, apperr.ErrInvalidParam
+	}
+	capability := strings.TrimSpace(p.Capability)
+	if capability != "" && !model.IsValidNamespaceTrustCapability(capability) {
+		return NamespaceTrustListPage{}, apperr.ErrInvalidParam
+	}
+	if err := validateDirectoryQuery(p.Page, p.PageSize, p.NamespaceID, p.FromNamespaceID, p.ToNamespaceID); err != nil {
+		return NamespaceTrustListPage{}, err
+	}
+	p.PageSize = pageSize(p.PageSize)
+	query := s.db.Model(&model.NamespaceTrust{})
+	if p.Scope != nil && !p.Scope.All {
+		if p.Scope.Empty() {
+			return NamespaceTrustListPage{Items: []NamespaceTrustView{}}, nil
+		}
+		query = query.Where("(from_namespace_id IN ? OR to_namespace_id IN ?)", p.Scope.NamespaceIDs, p.Scope.NamespaceIDs)
+	}
+	if p.NamespaceID != nil {
+		query = query.Where("(from_namespace_id = ? OR to_namespace_id = ?)", *p.NamespaceID, *p.NamespaceID)
+	}
+	if p.FromNamespaceID != nil {
+		query = query.Where("from_namespace_id = ?", *p.FromNamespaceID)
+	}
+	if p.ToNamespaceID != nil {
+		query = query.Where("to_namespace_id = ?", *p.ToNamespaceID)
+	}
+	if status != "" {
+		query = query.Where("status = ?", status)
+	}
+	if capability != "" {
+		query = query.Where("capability = ?", capability)
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return NamespaceTrustListPage{}, err
+	}
+	var items []model.NamespaceTrust
+	if err := query.Order("updated_at DESC, id DESC").Limit(p.PageSize).Offset(pageOffset(p.Page, p.PageSize)).Find(&items).Error; err != nil {
+		return NamespaceTrustListPage{}, err
+	}
+	views, err := enrichTrusts(s.db, items)
+	if err != nil {
+		return NamespaceTrustListPage{}, err
+	}
+	return NamespaceTrustListPage{Items: views, Total: total}, nil
 }
 
 func pageSize(size int) int {
@@ -1529,6 +1609,28 @@ type UpdateDisplayResourceParams struct {
 	ClientIP    string
 }
 
+// UpdateNamespaceWithStats 在同一事务内读取更新后的目录项，避免修改成功却响应失败或把已有统计清零。
+func (s *V2ControlPlaneService) UpdateNamespaceWithStats(p UpdateDisplayResourceParams) (NamespaceStat, error) {
+	var result NamespaceStat
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		bound := *s
+		bound.db = tx
+		if _, err := bound.UpdateNamespace(p); err != nil {
+			return err
+		}
+		page, err := bound.ListNamespacesWithStatsPage(ListNamespacesParams{ID: &p.ID, PageSize: 1})
+		if err != nil {
+			return err
+		}
+		if len(page.Items) != 1 {
+			return apperr.ErrNamespaceNotFound
+		}
+		result = page.Items[0]
+		return nil
+	})
+	return result, err
+}
+
 func (s *V2ControlPlaneService) UpdateNamespace(p UpdateDisplayResourceParams) (*model.Namespace, error) {
 	if p.ID == 0 {
 		return nil, apperr.ErrInvalidParam
@@ -1536,6 +1638,9 @@ func (s *V2ControlPlaneService) UpdateNamespace(p UpdateDisplayResourceParams) (
 	var ns model.Namespace
 	if err := s.db.First(&ns, p.ID).Error; err != nil {
 		return nil, apperr.ErrNamespaceNotFound
+	}
+	if err := ensureNamespaceRuntimeActive(&ns); err != nil {
+		return nil, err
 	}
 	if err := rejectCodeChange(p.Code, ns.Code); err != nil {
 		return nil, err
@@ -1551,7 +1656,8 @@ func (s *V2ControlPlaneService) UpdateNamespace(p UpdateDisplayResourceParams) (
 	}
 	detail := auditJSON(map[string]string{"code": ns.Code, "oldDisplayName": oldName, "newDisplayName": ns.Name})
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(&ns).Error; err != nil {
+		// 仅修改展示字段，不把并发变更的令牌摘要、归档状态写回旧值。
+		if err := tx.Model(&ns).Select("name", "description", "updated_at").Updates(&ns).Error; err != nil {
 			return err
 		}
 		return createAudit(tx, model.AuditLog{NamespaceCode: ns.Code, Operator: operatorOrSystem(p.Operator), Action: model.ActionNamespaceUpdate, TargetType: model.TargetTypeNamespace, TargetRef: ns.Code, Detail: detail, Result: model.ResultOK, ClientIP: p.ClientIP})
@@ -2138,15 +2244,16 @@ func findBoundIdentityByServer(tx *gorm.DB, namespaceID uint, serverID string) (
 }
 
 type SetServerDrainingParams struct {
-	ServerID string
-	Draining bool
-	Reason   string
-	Operator string
-	ClientIP string
+	NamespaceID uint
+	ServerID    string
+	Draining    bool
+	Reason      string
+	Operator    string
+	ClientIP    string
 }
 
 // SetServerDraining 切换 server 排空标记（消费方为调度 schedulable 判定），单事务 + 审计，返回富化视图。
-// 路径按业务 serverId 定位（前端契约不带 namespace，同名 serverId 取首条）。
+// 允许旧请求只带服务器名；多空间重名时必须明确指定命名空间。
 func (s *V2ControlPlaneService) SetServerDraining(p SetServerDrainingParams) (*ServerView, error) {
 	if !p.Draining {
 		return nil, apperr.ErrForbidden
@@ -2160,7 +2267,7 @@ func (s *V2ControlPlaneService) applySetServerDraining(p SetServerDrainingParams
 	}
 	var view *ServerView
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		server, err := findServerByServerID(tx, p.ServerID)
+		server, err := findManagementServer(tx, p.NamespaceID, p.ServerID)
 		if err != nil {
 			return err
 		}
@@ -2266,15 +2373,39 @@ func enrichSingleServer(db *gorm.DB, registry *runtime.Registry, server model.Se
 }
 
 func findServerByServerID(tx *gorm.DB, serverID string) (*model.Server, error) {
-	var server model.Server
-	err := tx.Where("server_id = ?", serverID).First(&server).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	return findManagementServer(tx, 0, serverID)
+}
+
+// findManagementServer 按复合业务键定位；兼容裸服务器名，但包括历史记录在内只要有歧义就拒绝。
+func findManagementServer(tx *gorm.DB, namespaceID uint, serverID string) (*model.Server, error) {
+	if serverID == "" || strings.TrimSpace(serverID) != serverID {
+		return nil, apperr.ErrInvalidParam
+	}
+	q := tx.Session(&gorm.Session{}).Where("server_id = ?", serverID)
+	if namespaceID != 0 {
+		q = q.Where("namespace_id = ?", namespaceID)
+	}
+	var matches []model.Server
+	if err := q.Limit(2).Find(&matches).Error; err != nil {
+		return nil, err
+	}
+	if len(matches) == 0 {
 		return nil, apperr.ErrInstanceNotFound
 	}
+	if len(matches) > 1 {
+		return nil, apperr.New(409, "AMBIGUOUS_SERVER_ID", "多个空间存在同名服务器，请指定 namespaceId")
+	}
+	if !isServerActive(&matches[0]) {
+		return nil, apperr.ErrServerArchived
+	}
+	ns, err := findNamespaceByID(tx, matches[0].NamespaceID)
 	if err != nil {
 		return nil, err
 	}
-	return &server, nil
+	if err := ensureNamespaceRuntimeActive(ns); err != nil {
+		return nil, err
+	}
+	return &matches[0], nil
 }
 
 func (s *V2ControlPlaneService) namespaceByToken(token string) (*model.Namespace, error) {

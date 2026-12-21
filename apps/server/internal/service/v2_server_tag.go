@@ -88,10 +88,11 @@ func serverTagViews(rows []model.ServerTag) []ServerTagView {
 
 // SetServerTagsParams 是按 key 增改标签的入参（未出现的既有 key 保留）。
 type SetServerTagsParams struct {
-	ServerID string
-	Tags     map[string]string
-	Operator string
-	ClientIP string
+	NamespaceID uint
+	ServerID    string
+	Tags        map[string]string
+	Operator    string
+	ClientIP    string
 }
 
 // SetServerTags 按 key 增改 server 标签（FR-227）：重复 key 覆盖而非新增行；合并后超单机上限则整体拒绝。
@@ -105,7 +106,7 @@ func (s *V2ControlPlaneService) SetServerTags(p SetServerTagsParams) (*ServerVie
 	}
 	var view *ServerView
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		server, err := findServerByServerID(tx, p.ServerID)
+		server, err := findManagementServer(tx, p.NamespaceID, p.ServerID)
 		if err != nil {
 			return err
 		}
@@ -142,8 +143,8 @@ func (s *V2ControlPlaneService) SetServerTags(p SetServerTagsParams) (*ServerVie
 			}).Create(&tag).Error; err != nil {
 				return err
 			}
-			detail := auditJSON(map[string]string{
-				"serverId": server.ServerID, "key": k, "oldValue": oldByKey[k], "newValue": v,
+			detail := auditJSON(map[string]any{
+				"namespaceId": server.NamespaceID, "serverRowId": server.ID, "serverId": server.ServerID, "key": k, "oldValue": oldByKey[k], "newValue": v,
 			})
 			if err := createAudit(tx, model.AuditLog{
 				Operator: operatorOrSystem(p.Operator), Action: model.ActionServerTagUpdated,
@@ -164,10 +165,11 @@ func (s *V2ControlPlaneService) SetServerTags(p SetServerTagsParams) (*ServerVie
 
 // DeleteServerTagParams 是删除单个标签的入参。
 type DeleteServerTagParams struct {
-	ServerID string
-	TagKey   string
-	Operator string
-	ClientIP string
+	NamespaceID uint
+	ServerID    string
+	TagKey      string
+	Operator    string
+	ClientIP    string
 }
 
 // DeleteServerTag 删除 server 的单个标签（FR-227）；不存在仍幂等成功（不报 404），写审计。
@@ -178,7 +180,7 @@ func (s *V2ControlPlaneService) DeleteServerTag(p DeleteServerTagParams) (*Serve
 	}
 	var view *ServerView
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		server, err := findServerByServerID(tx, p.ServerID)
+		server, err := findManagementServer(tx, p.NamespaceID, p.ServerID)
 		if err != nil {
 			return err
 		}
@@ -198,8 +200,8 @@ func (s *V2ControlPlaneService) DeleteServerTag(p DeleteServerTagParams) (*Serve
 			}
 		}
 		if found {
-			detail := auditJSON(map[string]string{
-				"serverId": server.ServerID, "key": key, "oldValue": oldValue, "newValue": "",
+			detail := auditJSON(map[string]any{
+				"namespaceId": server.NamespaceID, "serverRowId": server.ID, "serverId": server.ServerID, "key": key, "oldValue": oldValue, "newValue": "",
 			})
 			if err := createAudit(tx, model.AuditLog{
 				Operator: operatorOrSystem(p.Operator), Action: model.ActionServerTagUpdated,

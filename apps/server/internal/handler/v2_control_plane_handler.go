@@ -276,21 +276,25 @@ type v2CreateNamespaceRequest struct {
 }
 
 type v2NamespaceView struct {
-	ID               uint      `json:"id"`
-	Name             string    `json:"name"`
-	Code             string    `json:"code"`
-	DisplayName      string    `json:"displayName"`
-	Description      string    `json:"description"`
-	ServerCount      int64     `json:"serverCount"`
-	BCClusterCount   int64     `json:"bcClusterCount"`
-	ActiveTrustCount int64     `json:"activeTrustCount"`
-	Lifecycle        string    `json:"lifecycle"`
-	LifecycleStatus  string    `json:"lifecycleStatus"`
-	EffectiveActive  bool      `json:"effectiveActive"`
-	Tombstone        any       `json:"tombstone"`
-	AccessToken      string    `json:"accessToken,omitempty"`
-	CreatedAt        time.Time `json:"createdAt"`
-	UpdatedAt        time.Time `json:"updatedAt"`
+	ID                 uint      `json:"id"`
+	Name               string    `json:"name"`
+	Code               string    `json:"code"`
+	DisplayName        string    `json:"displayName"`
+	Description        string    `json:"description"`
+	ServerCount        int64     `json:"serverCount"`
+	BCClusterCount     int64     `json:"bcClusterCount"`
+	ActiveTrustCount   int64     `json:"activeTrustCount"`
+	IncomingTrustCount int64     `json:"incomingTrustCount"`
+	OutgoingTrustCount int64     `json:"outgoingTrustCount"`
+	EnvID              *uint     `json:"envId,omitempty"`
+	EnvName            *string   `json:"envName,omitempty"`
+	Lifecycle          string    `json:"lifecycle"`
+	LifecycleStatus    string    `json:"lifecycleStatus"`
+	EffectiveActive    bool      `json:"effectiveActive"`
+	Tombstone          any       `json:"tombstone"`
+	AccessToken        string    `json:"accessToken,omitempty"`
+	CreatedAt          time.Time `json:"createdAt"`
+	UpdatedAt          time.Time `json:"updatedAt"`
 }
 
 // CreateNamespace 处理 POST /admin/v2/namespaces。
@@ -336,18 +340,66 @@ func (h *V2ControlPlaneHandler) DeleteNamespace(w http.ResponseWriter, r *http.R
 	render.WriteError(w, r, apperr.ErrNamespaceDeleteMigrated)
 }
 
-// ListNamespaces 处理 GET /admin/v2/namespaces（附 server 数 / BC 集群数 / 生效信任数摘要）。
+// ListNamespaces 处理 GET /admin/v2/namespaces（附服务端聚合、筛选与分页）。
 func (h *V2ControlPlaneHandler) ListNamespaces(w http.ResponseWriter, r *http.Request) {
-	stats, err := h.svc.ListNamespacesWithStats(r.URL.Query().Get("lifecycleStatus"))
+	q := r.URL.Query()
+	if len(q) == 0 || (len(q) == 1 && q.Has("lifecycleStatus")) {
+		stats, err := h.svc.ListNamespacesWithStats(q["lifecycleStatus"]...)
+		if err != nil {
+			render.WriteError(w, r, err)
+			return
+		}
+		views := make([]v2NamespaceView, 0, len(stats))
+		for i := range stats {
+			views = append(views, v2NamespaceStatView(stats[i]))
+		}
+		render.WriteJSON(w, http.StatusOK, map[string]any{"items": views, "total": len(views)})
+		return
+	}
+	id, err := optionalPositiveUintQuery(q, "id")
 	if err != nil {
 		render.WriteError(w, r, err)
 		return
 	}
-	views := make([]v2NamespaceView, 0, len(stats))
-	for i := range stats {
-		views = append(views, v2NamespaceStatView(stats[i]))
+	envID, err := optionalPositiveUintQuery(q, "envId")
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
 	}
-	render.WriteJSON(w, http.StatusOK, map[string]any{"items": views, "total": len(views)})
+	occupiedByOtherThan, err := optionalPositiveUintQuery(q, "occupiedByOtherThan")
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	unassigned, err := optionalBoolQuery(q.Get("unassigned"))
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	page, err := nonNegativeIntQuery(q.Get("page"))
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	pageSize, err := nonNegativeIntQuery(q.Get("pageSize"))
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	result, err := h.svc.ListNamespacesWithStatsPage(service.ListNamespacesParams{
+		Keyword: q.Get("keyword"), ID: id, LifecycleStatus: q.Get("lifecycleStatus"), EnvID: envID,
+		Unassigned: unassigned != nil && *unassigned, OccupiedByOtherThan: occupiedByOtherThan,
+		Page: page, PageSize: pageSize,
+	})
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	views := make([]v2NamespaceView, 0, len(result.Items))
+	for i := range result.Items {
+		views = append(views, v2NamespaceStatView(result.Items[i]))
+	}
+	render.WriteJSON(w, http.StatusOK, map[string]any{"items": views, "total": result.Total})
 }
 
 type v2GrantTrustRequest struct {
@@ -376,14 +428,52 @@ func (h *V2ControlPlaneHandler) GrantNamespaceTrust(w http.ResponseWriter, r *ht
 	render.WriteJSON(w, http.StatusAccepted, ticket)
 }
 
-// ListNamespaceTrusts 处理 GET /admin/v2/namespace-trusts。
+// ListNamespaceTrusts 处理 GET /admin/v2/namespace-trusts，支持方向、状态、能力筛选与分页。
 func (h *V2ControlPlaneHandler) ListNamespaceTrusts(w http.ResponseWriter, r *http.Request) {
-	items, err := h.svc.ListNamespaceTrusts()
+	q := r.URL.Query()
+	if len(q) == 0 {
+		items, err := h.svc.ListNamespaceTrusts()
+		if err != nil {
+			render.WriteError(w, r, err)
+			return
+		}
+		render.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+		return
+	}
+	namespaceID, err := optionalPositiveUintQuery(q, "namespaceId")
 	if err != nil {
 		render.WriteError(w, r, err)
 		return
 	}
-	render.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	fromNamespaceID, err := optionalPositiveUintQuery(q, "fromNamespaceId")
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	toNamespaceID, err := optionalPositiveUintQuery(q, "toNamespaceId")
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	page, err := nonNegativeIntQuery(q.Get("page"))
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	pageSize, err := nonNegativeIntQuery(q.Get("pageSize"))
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	result, err := h.svc.ListNamespaceTrustsPage(service.NamespaceTrustListParams{
+		NamespaceID: namespaceID, FromNamespaceID: fromNamespaceID, ToNamespaceID: toNamespaceID,
+		Status: q.Get("status"), Capability: q.Get("capability"), Page: page, PageSize: pageSize,
+	})
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	render.WriteJSON(w, http.StatusOK, map[string]any{"items": result.Items, "total": result.Total})
 }
 
 type v2RevokeTrustRequest struct {
@@ -785,7 +875,13 @@ type v2UpdateServerRequest struct {
 }
 
 func (h *V2ControlPlaneHandler) UpdateNamespace(w http.ResponseWriter, r *http.Request) {
-	h.updateDisplay(w, r, func(p service.UpdateDisplayResourceParams) (any, error) { return h.svc.UpdateNamespace(p) })
+	h.updateDisplay(w, r, func(p service.UpdateDisplayResourceParams) (any, error) {
+		stat, err := h.svc.UpdateNamespaceWithStats(p)
+		if err != nil {
+			return nil, err
+		}
+		return v2NamespaceStatView(stat), nil
+	})
 }
 
 func (h *V2ControlPlaneHandler) UpdateBCCluster(w http.ResponseWriter, r *http.Request) {
@@ -1427,7 +1523,8 @@ func v2NamespaceStatView(stat service.NamespaceStat) v2NamespaceView {
 	return v2NamespaceView{
 		ID: ns.ID, Name: ns.Code, Code: ns.Code, DisplayName: ns.Name, Description: ns.Description,
 		ServerCount: stat.ServerCount, BCClusterCount: stat.BCClusterCount,
-		ActiveTrustCount: stat.ActiveTrustCount, Lifecycle: stat.Lifecycle, LifecycleStatus: stat.Lifecycle,
+		ActiveTrustCount: stat.ActiveTrustCount, IncomingTrustCount: stat.IncomingTrustCount, OutgoingTrustCount: stat.OutgoingTrustCount,
+		EnvID: stat.EnvID, EnvName: stat.EnvName, Lifecycle: stat.Lifecycle, LifecycleStatus: stat.Lifecycle,
 		EffectiveActive: stat.EffectiveActive, Tombstone: namespaceTombstoneView(ns), CreatedAt: ns.CreatedAt, UpdatedAt: ns.UpdatedAt,
 	}
 }
@@ -1533,6 +1630,23 @@ func optionalUintQuery(raw string) (uint, error) {
 		return 0, apperr.ErrInvalidParam
 	}
 	return uint(id), nil
+}
+
+// optionalPositiveUintQuery 解析目录筛选主键；显式空值、零值和溢出均拒绝。
+func optionalPositiveUintQuery(values url.Values, name string) (*uint, error) {
+	raw, ok := values[name]
+	if !ok {
+		return nil, nil
+	}
+	if len(raw) != 1 || raw[0] == "" {
+		return nil, apperr.ErrInvalidParam
+	}
+	id, err := strconv.ParseUint(raw[0], 10, 64)
+	if err != nil || id == 0 {
+		return nil, apperr.ErrInvalidParam
+	}
+	value := uint(id)
+	return &value, nil
 }
 
 func optionalBoolQuery(raw string) (*bool, error) {

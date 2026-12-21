@@ -21,14 +21,39 @@ func NewEnvHandler(svc *service.EnvService) *EnvHandler {
 	return &EnvHandler{svc: svc}
 }
 
-// List 处理 GET /admin/v2/envs：env 列表，含映射的 namespace 摘要。
+// List 处理 GET /admin/v2/envs：先按关键字和主键筛选，再返回稳定分页与映射摘要。
 func (h *EnvHandler) List(w http.ResponseWriter, r *http.Request) {
-	items, err := h.svc.List()
+	q := r.URL.Query()
+	if len(q) == 0 {
+		items, err := h.svc.List()
+		if err != nil {
+			render.WriteError(w, r, err)
+			return
+		}
+		render.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+		return
+	}
+	id, err := optionalPositiveUintQuery(q, "id")
 	if err != nil {
 		render.WriteError(w, r, err)
 		return
 	}
-	render.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	page, err := nonNegativeIntQuery(q.Get("page"))
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	pageSize, err := nonNegativeIntQuery(q.Get("pageSize"))
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	result, err := h.svc.ListPage(service.EnvListParams{Keyword: q.Get("keyword"), ID: id, Page: page, PageSize: pageSize})
+	if err != nil {
+		render.WriteError(w, r, err)
+		return
+	}
+	render.WriteJSON(w, http.StatusOK, map[string]any{"items": result.Items, "total": result.Total})
 }
 
 type envCreateRequest struct {
@@ -99,7 +124,8 @@ func (h *EnvHandler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 type envSetNamespacesRequest struct {
-	NamespaceIDs []uint `json:"namespaceIds"`
+	NamespaceIDs    []uint  `json:"namespaceIds"`
+	ExpectedVersion *string `json:"expectedVersion"`
 }
 
 // SetNamespaces 处理 PUT /admin/v2/envs/{id}/namespaces：整体替换 env→namespace 映射。
@@ -110,11 +136,22 @@ func (h *EnvHandler) SetNamespaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req envSetNamespacesRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.NamespaceIDs == nil {
 		render.WriteError(w, r, apperr.ErrInvalidParam)
 		return
 	}
-	view, err := h.svc.SetNamespaces(id, req.NamespaceIDs, auth.Operator(r.Context()), clientIP(r))
+	var version string
+	if req.ExpectedVersion != nil {
+		version = *req.ExpectedVersion
+		if version == "" {
+			render.WriteError(w, r, apperr.ErrInvalidParam)
+			return
+		}
+	}
+	view, err := h.svc.SetNamespacesWithParams(service.SetNamespacesParams{
+		ID: id, NamespaceIDs: req.NamespaceIDs, ExpectedVersion: version,
+		Operator: auth.Operator(r.Context()), ClientIP: clientIP(r),
+	})
 	if err != nil {
 		render.WriteError(w, r, err)
 		return

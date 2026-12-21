@@ -10,6 +10,7 @@ import (
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
+	"github.com/wcpe/Beacon/apps/server/internal/repository"
 	"github.com/wcpe/Beacon/apps/server/internal/runtime"
 )
 
@@ -499,55 +500,134 @@ func countServersForTree(servers []model.Server) (proxyByCluster, serverByZone, 
 
 // NamespaceStat 是 namespace 列表项及其统计摘要（已分配 server 数 / BC 集群数 / 生效信任数）。
 type NamespaceStat struct {
-	Namespace        model.Namespace
-	ServerCount      int64
-	BCClusterCount   int64
-	ActiveTrustCount int64
-	Lifecycle        string
-	EffectiveActive  bool
+	Namespace          model.Namespace
+	ServerCount        int64
+	BCClusterCount     int64
+	ActiveTrustCount   int64
+	IncomingTrustCount int64
+	OutgoingTrustCount int64
+	EnvID              *uint
+	EnvName            *string
+	Lifecycle          string
+	EffectiveActive    bool
 }
 
-// ListNamespacesWithStats 列出全部 namespace 并附统计摘要，计数按 namespace 分组聚合、禁逐个查库。
-// 未传筛选时不返回墓碑；传 all 才显式包含墓碑。
+// ListNamespacesParams 描述 namespace 目录的服务端筛选与分页条件。
+type ListNamespacesParams struct {
+	Scope               *ObservationScope
+	Keyword             string
+	ID                  *uint
+	LifecycleStatus     string
+	EnvID               *uint
+	Unassigned          bool
+	OccupiedByOtherThan *uint
+	Page                int
+	PageSize            int
+}
+
+// NamespaceListPage 是 namespace 目录分页结果。
+type NamespaceListPage struct {
+	Items []NamespaceStat
+	Total int64
+}
+
+// ListNamespacesWithStats 保留无参旧调用的全量语义；默认不返回墓碑，all 显式包含墓碑。
 func (s *V2ControlPlaneService) ListNamespacesWithStats(lifecycleStatus ...string) ([]NamespaceStat, error) {
 	lifecycle, err := normalizeNamespaceLifecycleFilter(lifecycleStatus)
 	if err != nil {
 		return nil, err
 	}
-	var namespaces []model.Namespace
-	query := s.db.Order("id ASC")
-	if lifecycle == "" {
-		query = query.Where("lifecycle <> ? OR lifecycle = '' OR lifecycle IS NULL", model.NamespaceLifecycleTombstoned)
-	} else if lifecycle != "all" {
-		query = query.Where("lifecycle = ?", lifecycle)
-	}
-	if err := query.Find(&namespaces).Error; err != nil {
-		return nil, err
-	}
-	serverCounts, err := s.assignedServerCountsByNamespace()
+	page, err := s.listNamespacesWithStats(ListNamespacesParams{LifecycleStatus: lifecycle}, false)
 	if err != nil {
 		return nil, err
 	}
-	clusterCounts, err := s.bcClusterCountsByNamespace()
+	return page.Items, nil
+}
+
+// ListNamespacesWithStatsPage 按筛选条件先查总数，再返回稳定分页和服务端聚合字段。
+func (s *V2ControlPlaneService) ListNamespacesWithStatsPage(p ListNamespacesParams) (NamespaceListPage, error) {
+	return s.listNamespacesWithStats(p, true)
+}
+
+func (s *V2ControlPlaneService) listNamespacesWithStats(p ListNamespacesParams, paged bool) (NamespaceListPage, error) {
+	lifecycle, err := normalizeNamespaceLifecycleFilter([]string{p.LifecycleStatus})
 	if err != nil {
-		return nil, err
+		return NamespaceListPage{}, err
 	}
-	trustCounts, err := s.activeTrustCountsByNamespace()
+	if p.EnvID != nil && p.Unassigned {
+		return NamespaceListPage{}, apperr.ErrInvalidParam
+	}
+	if p.OccupiedByOtherThan != nil && (p.EnvID != nil || p.Unassigned) {
+		return NamespaceListPage{}, apperr.ErrInvalidParam
+	}
+	if err := validateDirectoryQuery(p.Page, p.PageSize, p.ID, p.EnvID, p.OccupiedByOtherThan); err != nil {
+		return NamespaceListPage{}, err
+	}
+	filter := repository.NamespaceListFilter{
+		Keyword: p.Keyword, ID: p.ID, LifecycleStatus: lifecycle, EnvID: p.EnvID,
+		Unassigned: p.Unassigned, OccupiedByOtherThan: p.OccupiedByOtherThan, Page: p.Page,
+	}
+	if paged {
+		filter.PageSize = pageSize(p.PageSize)
+	}
+	if p.Scope != nil && !p.Scope.All {
+		filter.Scoped, filter.NamespaceIDs = true, p.Scope.NamespaceIDs
+	}
+	namespaces, total, err := repository.NewNamespaceRepository(s.db).ListPage(filter)
 	if err != nil {
-		return nil, err
+		return NamespaceListPage{}, err
+	}
+	if len(namespaces) == 0 {
+		return NamespaceListPage{Items: []NamespaceStat{}, Total: total}, nil
+	}
+	nsIDs := make([]uint, len(namespaces))
+	for i := range namespaces {
+		nsIDs[i] = namespaces[i].ID
+	}
+	serverCounts, err := s.assignedServerCountsByNamespace(nsIDs)
+	if err != nil {
+		return NamespaceListPage{}, err
+	}
+	clusterCounts, err := s.bcClusterCountsByNamespace(nsIDs)
+	if err != nil {
+		return NamespaceListPage{}, err
+	}
+	incoming, err := s.activeTrustCountsByNamespace(nsIDs, "to_namespace_id")
+	if err != nil {
+		return NamespaceListPage{}, err
+	}
+	outgoing, err := s.activeTrustCountsByNamespace(nsIDs, "from_namespace_id")
+	if err != nil {
+		return NamespaceListPage{}, err
+	}
+	type envOwner struct {
+		NamespaceID uint
+		EnvID       uint
+		EnvName     string
+	}
+	var owners []envOwner
+	if err := s.db.Table("env_namespace AS en").Select("en.namespace_id, en.env_id, e.name AS env_name").
+		Joins("LEFT JOIN env AS e ON e.id = en.env_id").Where("en.namespace_id IN ?", nsIDs).Scan(&owners).Error; err != nil {
+		return NamespaceListPage{}, err
+	}
+	envByNamespace := make(map[uint]envOwner, len(owners))
+	for _, owner := range owners {
+		envByNamespace[owner.NamespaceID] = owner
 	}
 	stats := make([]NamespaceStat, 0, len(namespaces))
 	for i := range namespaces {
-		stats = append(stats, NamespaceStat{
-			Namespace:        namespaces[i],
-			ServerCount:      serverCounts[namespaces[i].ID],
-			BCClusterCount:   clusterCounts[namespaces[i].ID],
-			ActiveTrustCount: trustCounts[namespaces[i].ID],
-			Lifecycle:        namespaceLifecycleValue(&namespaces[i]),
-			EffectiveActive:  isNamespaceActive(&namespaces[i]),
-		})
+		ns := namespaces[i]
+		stat := NamespaceStat{
+			Namespace: ns, ServerCount: serverCounts[ns.ID], BCClusterCount: clusterCounts[ns.ID],
+			IncomingTrustCount: incoming[ns.ID], OutgoingTrustCount: outgoing[ns.ID],
+			ActiveTrustCount: incoming[ns.ID] + outgoing[ns.ID], Lifecycle: namespaceLifecycleValue(&ns), EffectiveActive: isNamespaceActive(&ns),
+		}
+		if env, ok := envByNamespace[ns.ID]; ok {
+			stat.EnvID, stat.EnvName = &env.EnvID, &env.EnvName
+		}
+		stats = append(stats, stat)
 	}
-	return stats, nil
+	return NamespaceListPage{Items: stats, Total: total}, nil
 }
 
 func normalizeNamespaceLifecycleFilter(values []string) (string, error) {
@@ -572,11 +652,11 @@ type nsCountRow struct {
 }
 
 // assignedServerCountsByNamespace 按 namespace 统计已分配 server 数。
-func (s *V2ControlPlaneService) assignedServerCountsByNamespace() (map[uint]int64, error) {
+func (s *V2ControlPlaneService) assignedServerCountsByNamespace(ids []uint) (map[uint]int64, error) {
 	var rows []nsCountRow
 	if err := s.db.Model(&model.Server{}).
 		Select("namespace_id, COUNT(*) AS count").
-		Where("zone_id IS NOT NULL OR bc_cluster_id IS NOT NULL").
+		Where("namespace_id IN ? AND (zone_id IS NOT NULL OR bc_cluster_id IS NOT NULL)", ids).
 		Group("namespace_id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -584,29 +664,26 @@ func (s *V2ControlPlaneService) assignedServerCountsByNamespace() (map[uint]int6
 }
 
 // bcClusterCountsByNamespace 按 namespace 统计 BC 集群数。
-func (s *V2ControlPlaneService) bcClusterCountsByNamespace() (map[uint]int64, error) {
+func (s *V2ControlPlaneService) bcClusterCountsByNamespace(ids []uint) (map[uint]int64, error) {
 	var rows []nsCountRow
 	if err := s.db.Model(&model.BCCluster{}).
-		Select("namespace_id, COUNT(*) AS count").
+		Select("namespace_id, COUNT(*) AS count").Where("namespace_id IN ?", ids).
 		Group("namespace_id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	return countRowsToMap(rows), nil
 }
 
-// activeTrustCountsByNamespace 按 namespace 统计生效信任数（一条信任对 from / to 双方各计一次）。
-func (s *V2ControlPlaneService) activeTrustCountsByNamespace() (map[uint]int64, error) {
-	var trusts []model.NamespaceTrust
-	if err := s.db.Select("from_namespace_id", "to_namespace_id").
-		Where("status = ?", model.NamespaceTrustStatusActive).Find(&trusts).Error; err != nil {
+// activeTrustCountsByNamespace 仅按本页主键及服务端指定方向在数据库中聚合，已撤销记录不计入。
+func (s *V2ControlPlaneService) activeTrustCountsByNamespace(ids []uint, column string) (map[uint]int64, error) {
+	var rows []nsCountRow
+	if err := s.db.Model(&model.NamespaceTrust{}).
+		Select(column+" AS namespace_id, COUNT(*) AS count").
+		Where("status = ?", model.NamespaceTrustStatusActive).Where(column+" IN ?", ids).
+		Group(column).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	counts := map[uint]int64{}
-	for i := range trusts {
-		counts[trusts[i].FromNamespaceID]++
-		counts[trusts[i].ToNamespaceID]++
-	}
-	return counts, nil
+	return countRowsToMap(rows), nil
 }
 
 // NamespaceTrustView 是信任行富化视图（camelCase + 双方 namespace 名，对齐前端契约 NamespaceTrustItem）。
@@ -625,6 +702,24 @@ type NamespaceTrustView struct {
 	RevokedBy         *string    `json:"revokedBy"`
 	RevokedAt         *time.Time `json:"revokedAt"`
 	RevokeReason      *string    `json:"revokeReason"`
+}
+
+// NamespaceTrustListParams 描述 namespace-trusts 的服务端筛选与分页条件。
+type NamespaceTrustListParams struct {
+	Scope           *ObservationScope
+	NamespaceID     *uint
+	FromNamespaceID *uint
+	ToNamespaceID   *uint
+	Status          string
+	Capability      string
+	Page            int
+	PageSize        int
+}
+
+// NamespaceTrustListPage 是 namespace-trusts 分页结果。
+type NamespaceTrustListPage struct {
+	Items []NamespaceTrustView
+	Total int64
 }
 
 // enrichTrusts 把信任行批量富化为视图：一次性批量取双方 namespace code，禁循环内查库（N+1）。
