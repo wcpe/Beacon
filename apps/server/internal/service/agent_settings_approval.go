@@ -108,15 +108,25 @@ func (s *AgentSettingsService) requestDangerousBatch(p AgentSettingsWriteParams,
 	payload := buildAgentSettingsApprovalPayload(ns, serverID, scopeLabel, pending, current, p)
 
 	op := authz.Operation{
-		Kind:           authz.OperationAgentSettingsDangerous,
-		NamespaceID:    &ns.ID,
-		Resource:       model.TargetTypeAgentSetting,
-		ResourceID:     scopeLabel,
-		IdempotencyKey: agentSettingsApprovalIdempotencyKey(scopeLabel, pending, p),
-		RiskLevel:      "high",
-		Reason:         p.Reason,
+		Kind:        authz.OperationAgentSettingsDangerous,
+		NamespaceID: &ns.ID,
+		Resource:    model.TargetTypeAgentSetting,
+		ResourceID:  scopeLabel,
+		RiskLevel:   "high",
+		Reason:      p.Reason,
 	}
-	req, err := s.requestWithTerminalSupersede(op, payload, p.Principal, p.ClientIP)
+	// 管理台保存操作可在旧票终结后重提；MCP 明确指定同一意图的幂等键，终态重放也不能改派。
+	request := s.requestWithTerminalSupersede
+	if p.Principal.Kind == auth.PrincipalKindMCP {
+		if p.MCPIdempotencyKey == nil {
+			return nil, apperr.ErrInvalidParam
+		}
+		op.IdempotencyKey = *p.MCPIdempotencyKey
+		request = s.approval.Request
+	} else {
+		op.IdempotencyKey = agentSettingsApprovalIdempotencyKey(scopeLabel, pending, p)
+	}
+	req, err := request(op, payload, p.Principal, p.ClientIP)
 	if err != nil {
 		return nil, err
 	}

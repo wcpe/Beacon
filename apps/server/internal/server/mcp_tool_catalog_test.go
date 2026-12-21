@@ -255,6 +255,7 @@ func buildApprovalRegistry() *authz.ApprovalRegistry {
 	service.RegisterDeliveryApprovalAdapter(registry, &service.DeliveryOrderService{}, &service.DeliveryOrchestrator{})
 	service.RegisterAgentCommandApprovalAdapters(registry, &service.AgentCommandService{}, &service.SensitiveAccessGrantService{})
 	service.RegisterAgentLogApprovalAdapter(registry, &service.AgentLogService{}, &service.SensitiveAccessGrantService{})
+	service.RegisterAgentSettingsApprovalAdapter(registry, &service.AgentSettingsService{})
 	service.RegisterAssetPreviewApprovalAdapter(registry, &service.AssetPreviewService{}, &service.SensitiveAccessGrantService{})
 	service.RegisterSensitiveConfigApprovalAdapter(registry, &service.ConfigService{}, &service.SensitiveAccessGrantService{})
 	service.RegisterReverseFetchTaskApprovalAdapters(registry, &service.ReverseFetchTaskService{})
@@ -280,7 +281,7 @@ func TestMCPToolCatalogRiskNotBelowDescriptor(t *testing.T) {
 		"message.payload.read": true,
 	}
 	// wantChecked 是「有 kind 的工具数 − 豁免数」的精确值。
-	const wantChecked = 50
+	const wantChecked = 51
 
 	checked := 0
 	exemptSeen := map[string]bool{}
