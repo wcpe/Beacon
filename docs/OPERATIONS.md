@@ -717,6 +717,16 @@ mcp:
 | 凭据**取自别的实例** | 多套 Beacon 共存时最易发生：secret 必须来自目标实例自己的库（该症状在换 token 路径同样表现为 401） |
 | Host / 来源被门禁拦下 | 直连部署下仍需 Host 命中 `allowed-hosts`（见 §9.1）；此类 401 与凭据无关 |
 
+### 9.3 独立开发部署：MCP 免人工审批
+
+仅在与生产资源隔离的开发部署使用。开关影响**整个控制面**的已授权 MCP 调用，包含可用的关键风险操作；它不是页眉环境筛选，不能用同一实例内的「开发」分组隔离生产资源。
+
+在现有 `mcp` 段把 `development-mode` 设为 `true`，或设置启动环境变量 `BEACON_MCP_DEVELOPMENT_MODE=true`，然后重启。默认关闭，环境变量优先，显式 `false` 可覆盖文件中的 `true`。非法布尔值、同时启用 `production-mode` 与开发模式会导致启动失败。不需要打开 `allow-approval-decide` 或 `allow-machine-register`，也不会自动启用 MCP 入口或配置交付。
+
+- **确认**：核对启动提示和 `GET /admin/v2/mcp/config` 的 `enabled`、`developmentMode`。仅在两者都为 `true` 时，原需审批的新 MCP 操作免去人工步骤。查询最终执行结果仍需使用返回的请求 ID；`executing` 表示已受理，不表示已完成。
+- **回退**：确保配置文件和部署环境不再开启此开关，重启并确认 `developmentMode=false`。检查在途任务结果；未执行的开发策略任务不能在普通模式继续执行，历史和已提交回执不清除，切换模式也不会自动批准旧申请。
+
+
 ## 10. 内部信任通道（机器注册）
 
 单操作者内网部署下，外部管理平台（如 JianManager）批量创建实例后逐个走人工审批不可行（60 台 = 60 次审批）。`mcp.allow-machine-register` 提供一条**默认关闭**的内部信任通道：开启后，持 `X-Beacon-Token` 共享 token 的受信内部调用方经 `POST /beacon/v1/agent/data-plane/attach`（原名 `/beacon/v1/agent/register`，旧路径仍作兼容别名可用）提交的注册**直接创建 active 身份并绑定指定 serverId**，跳过人工审批。该通道**只覆盖注册**（创建未分配 server），区服分配、换区、默认入口仍各自走审批，不受本开关影响。

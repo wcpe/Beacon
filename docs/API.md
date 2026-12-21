@@ -116,12 +116,12 @@ agent 面：
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| GET | `/admin/v2/namespaces` | namespace 列表 |
+| GET | `/admin/v2/namespaces` | 命名空间目录，可按 `id`、`keyword`、`lifecycleStatus`、`envId`、`unassigned=true` 或 `occupiedByOtherThan=<环境 ID>` 筛选；包括所属环境与生效信任入向/出向统计 |
 | POST | `/admin/v2/namespaces` | 创建 namespace（返回一次性明文接入 token） |
 | DELETE | `/admin/v2/namespaces/{id}` | 旧删除入口已迁移，统一返回 `410 namespace_delete_migrated`，不触发任何硬删、副作用或隐式审批 |
 | PATCH | `/admin/v2/namespaces/{id}` | 更新 namespace 展示名与描述（唯一可写字段 `displayName` / `description`；`code` 为稳定标识不可改，改则 `400 IMMUTABLE_IDENTIFIER`）（FR-239） |
 | POST | `/admin/v2/namespaces/{id}/token/rotate` | 轮换接入 token（FR-238）：新明文仅本次响应返回一次；旧 token 即刻失效，该域 agent 换用前一律 401 |
-| GET | `/admin/v2/namespace-trusts` | 互通信任行列表 |
+| GET | `/admin/v2/namespace-trusts` | 单向信任目录；`namespaceId` 查任一端，`fromNamespaceId`、`toNamespaceId` 限定方向，支持 `status`、`capability` |
 | POST | `/admin/v2/namespace-trusts` | 授予单向信任（新增或复活，原因必填） |
 | POST | `/admin/v2/namespace-trusts/{id}/revoke` | 收回信任（原因必填，即时生效） |
 
@@ -170,11 +170,13 @@ env 展示维度（FR-178 · P8 · 0.28.x）：纯展示 / 过滤维度，不参
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| GET | `/admin/v2/envs` | env 列表（含映射的 namespace 摘要） |
+| GET | `/admin/v2/envs` | 支持 `id`、`keyword`，含成员的稳定编码与展示名、完整映射和 `mappingVersion` |
 | POST | `/admin/v2/envs` | 创建 env（name 全局唯一，撞名 409 `ENV_CONFLICT`） |
 | PATCH | `/admin/v2/envs/{id}` | 改 env 名 / 描述（局部更新；撞名 409，不存在 404 `ENV_NOT_FOUND`） |
 | DELETE | `/admin/v2/envs/{id}` | 删 env（映射级联删除，204；只影响过滤视图、不动权威数据） |
 | PUT | `/admin/v2/envs/{id}/namespaces` | 整体替换 env→namespace 映射（幂等；被其他 env 占用的 namespace → 409 `ENV_NAMESPACE_CONFLICT` 指明冲突方；不存在 namespace → 400 `ENV_NAMESPACE_NOT_FOUND`） |
+
+**目录查询与并发编辑（FR-297）**：环境、命名空间和信任列表保留无参旧调用；显式查询支持 `page`、`pageSize`，先按条件过滤再分页，`total` 是匹配总量。用于管理的目录筛选不修改操作者权限。`PUT` 请求携带完整 `namespaceIds`；新客户端同时提交读取到的 `expectedVersion`（即 `mappingVersion`），映射已变化时返回 409，须刷新核对差异后再提交，不能用当前页候选覆盖整份成员。
 
 ### 指标健康调度（P4 · 0.24.x，真源 [v2-metrics-health-scheduling.md](specs/v2-metrics-health-scheduling.md) §5）
 
@@ -496,17 +498,22 @@ token 端点按 RFC 6749 §5.2 回写错误码，且与 `mcp.token.denied` 审�
 - **校验失败口径一致**：前缀不合规、secret 不匹配、客户端已吊销一律回 `401` 且不区分内部原因（防枚举探测）。
 - **生产必须 HTTPS**：直连模式下 secret 本身即长期凭据（不再有 15 分钟自然过期），泄露即可长期使用，故**生产环境必须经 HTTPS 反向代理**；`mcp.allow-insecure-internal: true` 的明文直连仅限内网 / 回环部署（见 [OPERATIONS](OPERATIONS.md) §9）。
 
-当前 `automation` profile 还可发现显式审批工具：配置的删除与批量删除/启停、文件创建/导入/发布/回滚/删除/批量删除/启停、覆盖集发布/回滚/删除，以及资产预览和消息正文的审批申请。危险写入工具均只创建审批申请并返回 `{approvalRequestId,status}`；不会直接执行领域操作、构造 permit 或代理文件路径。资产预览与消息正文的消费工具仍核验原申请主体、冻结目标和一次性 grant，但响应固定只返回消费状态，绝不回吐敏感正文。`observer` 不可发现这些工具。
+当前 `automation` profile 还可发现显式审批工具：配置的删除与批量删除/启停、文件创建/导入/发布/回滚/删除/批量删除/启停、覆盖集发布/回滚/删除，以及资产预览和消息正文的审批申请。常规模式下，需审批的工具只创建审批申请并返回 `{approvalRequestId,status}`；不会直接执行领域操作、构造 permit 或代理文件路径。资产预览与消息正文的消费工具仍核验原申请主体、冻结目标和一次性 grant，但响应固定只返回消费状态，绝不回吐敏感正文。`observer` 不可发现这些工具。
 
+**管理领域工具（FR-289～294）**：在完整装配下，`tools/list` 按角色、功能开关和生产策略给出实际可见工具与类型化参数，获取完整清单必须读取所有游标页；不以首 100 条作为全集。按[覆盖清单](specs/mcp-management-coverage.md)核对管理方法、工具及明确受限原因。`beacon.invocations.own.*` 和 `beacon.approvals.own.*` 只查询当前客户端本人的记录，不能代替管理台跨客户端查询。`beacon.metadata.envs.*` 只管理展示分组，`beacon.trust.namespace.*` 才处理跨空间授权。目标按稳定主键、编码及服务器复合身份定位，不能使用显示名，也不会使用管理台页眉的隐式状态。
+
+`beacon.agent.settings.get` 给出目标确认串和配置来源；普通整批写用 `beacon.agent.settings.update`，涉及危险键时整批走 `beacon.agent.settings.update-dangerous`，不能下发接入地址、身份或凭据。`beacon.transfer.*` 处理受控的反向抓取、拓印和同步任务，与可选的配置交付工具分开；查询不透传文件内容、日志、消息正文或一次性授权。`beacon.config.files.*`、`beacon.config.versions.*` 是 V2 定稿链，与旧配置发布操作不同。回收、恢复、彻底清理、版本回退在 MCP 中使用独立的审批操作，常规模式先冻结目标和版本；开发模式仍复核同一批事实。
 **自有审批视图两档投影（FR-249）**：`beacon.approvals.own.list` / `own.get` 投影审批申请（`own.withdraw` 与 `approve` / `reject` 沿用列表档）。**列表档**为轻量：`{approvalRequestId, status, operation, resultRef, createdAt, expiresAt, failureSummary, finishedAt}`，其中失败摘要按 **200 字符**截断（列表一次可能回多行）。**详情档**（`own.get`）在列表档之上补完整失败摘要、`rejectReason`、`decisionReason`、`approvedBy`、`decidedAt`、`approvedAt`、`executedAt`、`finishedAt`——各时间字段**有值即返**（无值回空串），不组装数组，由客户端按字段名自行解读时序。失败摘要取自 `FailureSummary`（缺失时退回 `FailureReason`），已按 [ADR-0057](adr/0057-surface-desensitized-errors.md) 脱敏，原样透出。两档都**不投影**审批申请的 `impactSummary` / `safeSummary` 文本列——那会与交付票据的 `impactSummary` 对象同名两型（见交付编排 V2 的票据段）。机器主体仍只可见自己创建的申请（服务端强制注入 `RequesterType` / `RequesterID`）。
 
 **拓扑建树工具（FR-221）**：`automation` 另可发现九个低风险结构写工具——`beacon.topology.bc-clusters.create/update/delete`、`beacon.topology.regions.create/update/delete`、`beacon.topology.zones.create/update/delete`，语义与既有 `/admin/v2` HTTP 端点逐一对齐。与分配/换区等高风险动作**刻意不同**：建树按 FR-220 的「低风险按能力直执」原则**直接执行并写审计**，不产生审批票据。删除非空节点（大区下含小区、小区下含服务器、集群下含大区或已分配代理）按既有约束拒绝。`regions.create` 须 `parentId` = 所属 BC 集群 id，`zones.create` 须 `parentId` = 所属大区 id。`observer` 不可发现写工具。
 
 **审批决定工具（FR-223，归真项）**：`beacon.approvals.approve` / `beacon.approvals.reject`（拒绝须给理由）**仅当 `mcp.allow-approval-decide=true` 时**对 `automation` profile 暴露，默认关闭——关闭时审批决定权归人类，保持原分权设计；内网单操作者部署可显式开启以打通自动化闭环。批准与拒绝均写强审计，批准后由 approval worker 执行领域动作。`observer` 任何情况下不可发现审批决定工具。该开关只影响这两个工具，不影响 FR-221 建树工具等其他能力。
 
-**生产模式（FR-237）**：`mcp.production-mode=true` 时，`automation` 面隐藏 `critical` 风险等级的十个工具——`beacon.approvals.approve` / `.reject`、`beacon.credentials.api-key.create` / `.rotate`、`beacon.lifecycle.namespace.permanent-delete`、`beacon.lifecycle.server.permanent-delete`、`beacon.delivery.order.rollback`、`beacon.system.update.apply` / `.rollback`、`beacon.system.settings.update-dangerous`。被收敛工具对客户端表现为**「工具不存在」**（`tools/call` 返回 `unknown tool`，错误码 `-32602`）而非执行被拒；`low` / `high` 档不受影响，`observer` 集合不变。该开关与 `mcp.allow-approval-decide` 正交但**优先**——生产模式下即使开启审批决定开关，`approve` / `reject` 仍不可发现。工具风险分级与隐藏范围由 `mcpToolCatalog` 单一真源驱动（新增工具无需改代码即自动纳入），详见 [mcp-tool-risk-grading](specs/mcp-tool-risk-grading.md) 与 [mcp-production-mode-gate](specs/mcp-production-mode-gate.md)。
+**开发模式（FR-288）**：`developmentMode=true` 时，已授权的 MCP 新调用不需人工批准。原直执工具不变；原申请工具复用相同输入和返回字段，新受理的记录为 `status=executing`，不产生人工待办。请以 `approvalRequestId` 调用 `beacon.approvals.own.get` 查询终态与 `resultRef` 或 `failureSummary`，不要追加 `approve`，也不要把工具调用成功当作业务已经执行成功。开发免审记录在首次受理和自查时附带 `executionPolicy=mcp.development-mode`，不填造人工批准人或批准时间。仅当原调用方持有有效的开发模式敏感授权时，`own.get` 才额外返回 `sensitiveAccessGrant.grantId` 用于原有消费流程，不返回正文。相同幂等键与相同输入重放不改变记录状态；同键异参拒绝。该策略不处理存量待审单，不影响管理台、API 密钥或观察者权限，详见[开发免审规格](specs/mcp-development-mode.md)。
 
-`observer` 与 `automation` 均可发现 `beacon.metadata.namespaces.list`、`beacon.topology.snapshot.get`、`beacon.metrics.health.list`、`beacon.metrics.summary.get`、`beacon.metrics.series.query`、`beacon.history.messages.list`、`beacon.history.connections.stats`、`beacon.history.commands.list`、`beacon.history.scheduling-decisions.list`、`beacon.alerts.events.list` 与 `beacon.audit.events.list`。列表均分页或受时间窗约束；消息不返回 payload、玩家标识或 hop 原文，连接仅返回聚合，命令不返回结果正文，告警不返回 detail，审计不返回 detail 与客户端地址。
+**生产模式（FR-237）**：`mcp.production-mode=true` 时，`automation` 面隐藏 `critical` 风险等级的全部工具，包括最初的十项：`beacon.approvals.approve` / `.reject`、`beacon.credentials.api-key.create` / `.rotate`、`beacon.lifecycle.namespace.permanent-delete`、`beacon.lifecycle.server.permanent-delete`、`beacon.delivery.order.rollback`、`beacon.system.update.apply` / `.rollback`、`beacon.system.settings.update-dangerous`。被收敛工具对客户端表现为**「工具不存在」**（`tools/call` 返回 `unknown tool`，错误码 `-32602`）而非执行被拒；`low` / `high` 档不受影响，`observer` 集合不变。该开关与 `mcp.allow-approval-decide` 正交但**优先**——生产模式下即使开启审批决定开关，`approve` / `reject` 仍不可发现。工具风险分级与隐藏范围由 `mcpToolCatalog` 单一真源驱动（新增工具无需改代码即自动纳入），详见 [mcp-tool-risk-grading](specs/mcp-tool-risk-grading.md) 与 [mcp-production-mode-gate](specs/mcp-production-mode-gate.md)。
+
+`observer` 与 `automation` 均可发现 `beacon.metadata.namespaces.list`、`beacon.topology.snapshot.get`、`beacon.metrics.health.list`、`beacon.metrics.summary.get`、`beacon.metrics.series.query`、`beacon.history.messages.list`、`beacon.history.connections.stats`、`beacon.history.commands.list`、`beacon.history.scheduling-decisions.list`、`beacon.alerts.events.list` 与 `beacon.audit.events.list`。列表均分页或受时间窗约束；消息不返回 payload、玩家标识或 hop 原文，连接仅返回受控元数据或聚合，命令不返回结果正文，告警不返回 detail，审计不返回 detail 与客户端地址。
 
 **交付只读工具（FR-245）**：`observer` 与 `automation` 均可发现 `beacon.delivery.order.list`、`beacon.delivery.order.get`、`beacon.delivery.targets.list`、`beacon.delivery.impact.get`、`beacon.delivery.observe.get`、`beacon.delivery.events.list`——六个工具风险等级均为 `low`、语义与 `/admin/v2/change-orders` 系列 HTTP 读端点逐一对齐，`mcpToolCatalog` 的 `OperationKind` 留空（只读无审批语义）。返回体一律为**有界投影**、输出键名沿用既有 HTTP 视图字段名：`order.list` 须传 `namespaceId`（**字符串形式的数值 ID，必填**——列表按 namespace 定位；可选 `status` / `createdBy` / `keyword` / `page` / `pageSize`）且只回 `id` / `title` / `status` / `pauseKind` / `createdBy` / `createdAt` / `payloadState` 与 `total`；`order.get` 只回摘要字段与 `targetCounts` / `rollbackCounts` 计数，**不回** `items`（逐文件清单）与 `batches`（批次明细）；`targets.list` / `impact.get` 逐目标分页（`pageSize` 上限 100），`observe.get` / `events.list` 沿用 HTTP 端点的有界条数（不含 SSE 流式语义）。除 `order.list` 外五个工具由 `orderId` 定位；`envId` / `namespaceId` 是**调用者声明的收窄条件**（六个工具的这两个入参都是**字符串形式的数值 ID**，传整数会被协议层按 schema 拒绝），缺省即其可观测的全量范围（与告警处置同口径），服务端按单所属 namespace 判归属：**跨 namespace 的 `orderId` 被拒**，且范围外与不存在共用同一条拒绝文案（不泄露范围外单是否存在）。
 
@@ -526,15 +533,15 @@ token 端点按 RFC 6749 §5.2 回写错误码，且与 `mcp.token.denied` 审�
 
 | 方法 | 路径 | 语义 |
 |---|---|---|
-| GET | `/admin/v2/mcp-clients` | 客户端全量列表（按创建时间倒序）；返回 `clientId`、`displayName`、`secretPrefix`、`profile`、`status`、`secretVersion` 与 `createdBy` / `createdAt` / `updatedAt` / `revokedAt`（未吊销时省略）。不含 secret 哈希或明文 |
+| GET | `/admin/v2/mcp-clients` | 无参兼容原全量列表；`keyword` 按名称、ID 或凭据前缀查找，`profile`、`status` 精确筛选，`page`、`pageSize` 分页，返回 `{items, total}`；返回 `clientId`、`displayName`、`secretPrefix`、`profile`、`status`、`secretVersion` 与 `createdBy` / `createdAt` / `updatedAt` / `revokedAt`（未吊销时省略）。不含 secret 哈希或明文 |
 | GET | `/admin/v2/mcp-clients/{clientId}` | 单个客户端脱敏视图（字段同上） |
 | POST | `/admin/v2/mcp-clients` | 申请创建客户端（`displayName` / `profile` / `reason`），202 + `{approvalRequestId, clientId, clientSecret, status}`；`clientSecret` 仅本次响应出现一次 |
 | POST | `/admin/v2/mcp-clients/{clientId}/rotate` | 申请轮换 secret（`reason`），202 + 同形票据 |
 | POST | `/admin/v2/mcp-clients/{clientId}/enable` | 申请重新启用已吊销客户端（`reason`），202 + 同形票据 |
 | POST | `/admin/v2/mcp-clients/{clientId}/revoke` | 立即吊销（止损，不等待审批），200 + `{ok:true}` |
 | GET | `/admin/v2/mcp/config` | MCP 入口部署配置只读视图（见下） |
-| GET | `/admin/v2/mcp/invocations` | MCP 工具调用流水（FR-240）：`tool` / `clientId` / `result` / `riskLevel` / `reason` / `from` / `to` 六维过滤 + `limit` / `cursor` 游标分页，返回 `{items, nextCursor}`（空串 = 末页）。参数只存脱敏摘要，正文不入库 |
-| GET | `/admin/v2/mcp/invocations/{invocationId}` | 单条流水详情（UUIDv7 直定日表，未命中或非法 ID 一律 404） |
+| GET | `/admin/v2/mcp/invocations` | MCP 工具调用流水（FR-240）：`tool` / `clientId` / `result` / `riskLevel` / `reason` / `from` / `to` 过滤，`dangerOnly=true` 与其余条件求交（先筛被拒或关键风险，再游标分页） + `limit` / `cursor` 游标分页，返回 `{items, nextCursor}`（空串 = 末页）。参数只存脱敏摘要，正文不入库 |
+| GET | `/admin/v2/mcp/invocations/{invocationId}` | 单条流水详情（UUIDv7 直定日表，未命中或非法 ID 一律 404）。存在关联时按权限返回 `approvalRequestId`、`executionPolicy`、`executionStatus`、`resultRef`、`failureSummary`，不将工具成功等同于操作成功 |
 
 三个申请端点的硬约束：
 
@@ -555,8 +562,10 @@ token 端点按 RFC 6749 §5.2 回写错误码，且与 `mcp.token.denied` 审�
   "allowApprovalDecide": false,
   "allowMachineRegister": false,
   "productionMode": false,
+  "developmentMode": false,
+  "toolCounts": { "observer": 69, "automation": 155 },
   "directMode": false
 }
 ```
 
-字段集合固定为上述九项。这些配置全部是**启动项**（改后须重启控制面），因此只提供读取、不提供写入端点。响应**绝不回显任何凭据**（如 agent 共享 token）；`directMode` 表示内网明文直连（无 TLS 反代），与 `MCPProxyPolicy` 的判定一致，未启用时恒为 `false`；`productionMode` 开启时 MCP 面隐藏 `critical` 风险等级的工具（不可逆 / 影响控制面自身 / 可提权），工具对客户端表现为「不存在」而非「执行被拒」，详见 [mcp-production-mode-gate](specs/mcp-production-mode-gate.md)。
+`developmentMode` 表示实际生效的 MCP 免审策略，未启用 MCP 时为 `false`，与 `productionMode` 互斥。`toolCounts` 由当前可发现的工具目录按角色计算（示例数字不固定，入口关闭时均为零）。部署配置全部是**启动项**（改后须重启控制面），因此只提供读取、不提供写入端点。响应**绝不回显任何凭据**（如 agent 共享 token）；`directMode` 表示内网明文直连（无 TLS 反代），与 `MCPProxyPolicy` 的判定一致，未启用时恒为 `false`；`productionMode` 开启时 MCP 面隐藏 `critical` 风险等级的工具（不可逆 / 影响控制面自身 / 可提权），工具对客户端表现为「不存在」而非「执行被拒」，详见 [mcp-production-mode-gate](specs/mcp-production-mode-gate.md)。

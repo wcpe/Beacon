@@ -2,6 +2,7 @@
 
 > 状态：已交付@v1.1.0　·　关联 PRD：FR-220　·　分支：待执行时创建　·　依赖：FR-207～211、FR-213、FR-215～219
 
+> 后续变化：本篇的工具枚举与人审要求是初始交付基线。FR-223 独立控制机器审批决定；[FR-288](mcp-development-mode.md) 仅对开发部署已授权的 MCP 新操作免去人工等待，既不授予决定权也不放宽权限。当前领域、只读投影及运行时覆盖见 [FR-289～294](mcp-management-coverage.md)。
 ## 1. 背景与目标
 
 FR-219 只建立经过认证的 MCP transport 和机器主体。要让外部 Agent 真正完成 Beacon 运维，还需把现有与新增领域能力逐项暴露为可审计工具，同时确保所有危险操作只能提交审批，永远不能由机器批准或绕过人审。
@@ -65,7 +66,7 @@ FR-219 只建立经过认证的 MCP transport 和机器主体。要让外部 Age
 | `beacon.delivery.*.list/get` | 变更单列表 / 详情 / 目标 / 影响 / 观察窗 / 事件（FR-245） | 列表与逐目标分页（`pageSize` 上限 100）；详情只回摘要与计数，**不回**逐文件清单与批次明细；观察窗与事件回有界条数；`orderId` 定位的工具按单所属 namespace 判归属，跨 namespace 拒绝 |
 | `beacon.approvals.own.list/get` | 本 MCP client 自己提交的申请与结果 | 不能读取无权申请；结果继续脱敏 |
 
-当前已登记的第一批只读工具为 `beacon.metadata.namespaces.list`、`beacon.topology.snapshot.get`、`beacon.metrics.health.list`、`beacon.metrics.summary.get`、`beacon.metrics.series.query`、`beacon.history.messages.list`、`beacon.history.connections.stats`、`beacon.history.commands.list`、`beacon.history.scheduling-decisions.list`、`beacon.alerts.events.list`、`beacon.audit.events.list`，以及交付域的 `beacon.delivery.order.list`、`beacon.delivery.order.get`、`beacon.delivery.targets.list`、`beacon.delivery.impact.get`、`beacon.delivery.observe.get`、`beacon.delivery.events.list`（FR-245）。它们同时对 `observer` 与 `automation` 可发现；连接不提供单连接明细，消息不提供 payload、玩家标识或 hop 原文，命令不提供结果正文，告警不提供 detail，审计不提供 detail 与客户端地址，交付域不透传逐文件清单与批次明细。
+当前已登记的第一批只读工具为 `beacon.metadata.namespaces.list`、`beacon.topology.snapshot.get`、`beacon.metrics.health.list`、`beacon.metrics.summary.get`、`beacon.metrics.series.query`、`beacon.history.messages.list`、`beacon.history.connections.stats`、`beacon.history.commands.list`、`beacon.history.scheduling-decisions.list`、`beacon.alerts.events.list`、`beacon.audit.events.list`，以及交付域的 `beacon.delivery.order.list`、`beacon.delivery.order.get`、`beacon.delivery.targets.list`、`beacon.delivery.impact.get`、`beacon.delivery.observe.get`、`beacon.delivery.events.list`（FR-245）。它们同时对 `observer` 与 `automation` 可发现；这一批工具没有单连接元数据详情，后续查询另见 FR-292，消息不提供 payload、玩家标识或 hop 原文，命令不提供结果正文，告警不提供 detail，审计不提供 detail 与客户端地址，交付域不透传逐文件清单与批次明细。
 
 “数据库元数据”指经 query service 暴露的领域元数据，不是 SQL 或表结构浏览器。所有列表必须有服务端上限和游标/分页，禁止一次加载 1000+ 资源或大时间窗历史。
 
