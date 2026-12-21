@@ -503,21 +503,25 @@ func (s *ReverseFetchTaskService) Cancel(taskID uint, operator, clientIP string)
 		return nil, apperr.ErrReverseFetchTaskState
 	}
 	now := time.Now().UTC()
-	ok, err := s.taskRepo.MarkTerminal(task.ID, task.Status, model.ReverseFetchTaskCancelled, "已取消", true, now)
+	// 状态比较、瞬态清理与审计必须整笔提交；审计失败不能释放任务互斥资格。
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		ok, e := s.taskRepo.WithTx(tx).MarkTerminal(task.ID, task.Status, model.ReverseFetchTaskCancelled, "已取消", true, now)
+		if e != nil {
+			return e
+		}
+		if !ok {
+			return apperr.ErrReverseFetchTaskState // 并发已终结
+		}
+		return s.auditRepo.WithTx(tx).Create(&model.AuditLog{
+			NamespaceCode: task.NamespaceCode,
+			Operator:      operator, Action: model.ActionFileReverseFetchCancel,
+			TargetType: model.TargetTypeReverseFetchTask, TargetRef: fmt.Sprintf("%d", task.ID),
+			Detail: auditJSON(map[string]any{"taskId": task.ID, "from": task.Status}),
+			Result: model.ResultOK, ClientIP: clientIP,
+		})
+	})
 	if err != nil {
 		return nil, err
-	}
-	if !ok {
-		return nil, apperr.ErrReverseFetchTaskState // 并发已终结
-	}
-	if e := s.auditRepo.Create(&model.AuditLog{
-		NamespaceCode: task.NamespaceCode,
-		Operator:      operator, Action: model.ActionFileReverseFetchCancel,
-		TargetType: model.TargetTypeReverseFetchTask, TargetRef: fmt.Sprintf("%d", task.ID),
-		Detail: auditJSON(map[string]any{"taskId": task.ID, "from": task.Status}),
-		Result: model.ResultOK, ClientIP: clientIP,
-	}); e != nil {
-		slog.Warn("反向抓取取消审计写入失败（已取消）", "taskId", task.ID, "原因", e)
 	}
 	slog.Info("反向抓取受管任务已取消", "taskId", task.ID, "from", task.Status, "operator", operator)
 	task.Status = model.ReverseFetchTaskCancelled
