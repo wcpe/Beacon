@@ -8,6 +8,7 @@ export const nav = {
     delivery: '交付',
     // 任务：无分组标题的顶层项（运维总览 / 全局审批）在命令面板里的副标题
     task: '任务',
+    accessAutomation: '接入与自动化',
     system: '系统',
   },
   dashboard: '运维总览',

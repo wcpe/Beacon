@@ -30,8 +30,22 @@ describe('buildNavItems', () => {
     const items = buildNavItems()
     expect(items[0]).toMatchObject({ to: '/dashboard', subtitle: 'nav.groups.ops' })
     expect(items[1]).toMatchObject({ to: '/approvals', subtitle: 'nav.groups.task' })
-    // 审批只出现一次：已离开交付域，不能重复列出
     expect(items.filter((i) => i.to === '/approvals')).toHaveLength(1)
+  })
+
+  it('按 FR-298 归类并保持组内顺序', () => {
+    const items = buildNavItems()
+    const itemFor = (path: string) => items.find((item) => item.to === path)
+    expect(['/envs', '/namespaces'].map((path) => itemFor(path)?.subtitle)).toEqual([
+      'nav.groups.cluster', 'nav.groups.cluster',
+    ])
+    expect(['/agent-settings', '/mcp-clients', '/mcp-invocations'].map((path) => itemFor(path)?.subtitle)).toEqual([
+      'nav.groups.accessAutomation', 'nav.groups.accessAutomation', 'nav.groups.accessAutomation',
+    ])
+    expect(items.map((item) => item.to).filter((path) => path === '/settings' || path === '/system' || path === '/system/version' || path === '/api-keys')).toEqual([
+      '/settings', '/system', '/system/version', '/api-keys',
+    ])
+  })
   })
 })
 

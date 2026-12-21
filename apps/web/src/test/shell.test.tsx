@@ -17,7 +17,7 @@ import {
 } from '../shell/sidebar'
 import { CONTROL_PLANE_RESOURCES_QUERY_KEY } from '../shell/use-control-plane-resources'
 import { useShellStore } from '../store'
-import '../i18n'
+import { i18next } from '../i18n'
 
 /**
  * 测试用控制面状态桩（FR-284）。
@@ -144,19 +144,50 @@ describe('全站路由', () => {
 })
 
 describe('侧栏导航', () => {
-  it('含顶层运维总览 / 审批与四个大域分组标题', () => {
+  it('含顶层运维总览 / 审批与五个大域分组标题', () => {
     renderAt('/dashboard')
     const nav = desktopSidebar()
     expect(nav.getByRole('link', { name: '运维总览' })).toBeInTheDocument()
-    // 全局审批已升为顶层项：紧跟运维总览，不再挂在交付域下
     expect(nav.getByRole('link', { name: '审批' })).toHaveAttribute('href', '/approvals')
-    for (const group of ['集群', '可观测', '交付', '系统']) {
+    for (const group of ['集群', '可观测', '交付', '接入与自动化', '系统']) {
       expect(nav.getByText(group)).toBeInTheDocument()
     }
     // 顶层项必须先于所有分组标题出现
     const links = nav.getAllByRole('link').map((el) => el.getAttribute('href'))
     expect(links[0]).toBe('/dashboard')
     expect(links[1]).toBe('/approvals')
+  })
+
+  it('FR-298 归类五页并保持接入、集群、系统组顺序', () => {
+    renderAt('/dashboard')
+    const nav = desktopSidebar()
+    const groupLinks = (label: string) => {
+      const heading = nav.getByText(label)
+      expect(heading).toBeInTheDocument()
+      const group = heading.parentElement
+      if (group === null) {
+        throw new Error(`导航分组「${label}」缺少容器`)
+      }
+      return within(group).getAllByRole('link')
+        .map((link) => link.getAttribute('href'))
+    }
+
+    expect(groupLinks('集群')).toEqual([
+      '/servers',
+      '/identity-conflicts',
+      '/zones',
+      '/lobby-clusters',
+      '/topology',
+      '/envs',
+      '/namespaces',
+    ])
+    expect(groupLinks('接入与自动化')).toEqual(['/agent-settings', '/mcp-clients', '/mcp-invocations'])
+    expect(groupLinks('系统')).toEqual(['/settings', '/system', '/system/version', '/api-keys'])
+  })
+
+  it('中英文导航分组文案都存在', () => {
+    expect(i18next.getResource('zh-CN', 'translation', 'nav.groups.accessAutomation')).toBe('接入与自动化')
+    expect(i18next.getResource('en', 'translation', 'nav.groups.accessAutomation')).toBe('Access & automation')
   })
 
   it('交付大域挂文件资产 / 配置中心 / 变更单 / 交付历史四页', () => {
