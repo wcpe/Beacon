@@ -162,6 +162,9 @@ type SystemStatus struct {
 	// 前端据此渲染「历史查看」入口（可读不可写的只读视图），而不是把菜单整个藏起来——
 	// 完全藏起来会让运维以为历史数据也没了，而那恰恰是审计追溯最需要的东西。
 	ConfigDeliveryReadOnly bool
+	// DevelopmentMode 报告项目级开发模式启动项是否开启。
+	// 这是进程启动时的快照，运行期不热改；其他功能可据此决定是否启用开发期便利行为。
+	DevelopmentMode bool
 }
 
 // SystemService 汇集控制面自身状态：版本 / 运行时长 / DB 连通 / 在线实例数 / 采样器状态 / Go 运行时资源。
@@ -178,6 +181,8 @@ type SystemService struct {
 	configDelivery func() bool
 	// configDeliveryReadOnly 报告关闭态是否保留只读历史查询（FR-285）。启动项，进程内恒定。
 	configDeliveryReadOnly func() bool
+	// developmentMode 报告项目级开发模式是否开启。启动项，进程内恒定。
+	developmentMode func() bool
 }
 
 // NewSystemService 构造服务。startedAt 由调用方在进程启动处记录并传入（统一为 UTC）。
@@ -206,6 +211,11 @@ func (s *SystemService) SetConfigDeliveryFeature(enabled func() bool) { s.config
 // 与 SetConfigDeliveryFeature 同样在装配期调用一次；nil 视为关闭。
 func (s *SystemService) SetConfigDeliveryReadOnlyGateway(enabled func() bool) {
 	s.configDeliveryReadOnly = enabled
+}
+
+// SetDevelopmentMode 注入项目级开发模式开关的读取回调。启动项，装配期调用一次；nil 视为关闭。
+func (s *SystemService) SetDevelopmentMode(enabled func() bool) {
+	s.developmentMode = enabled
 }
 
 // NewGopsutilCPUSampler 暴露生产用 CPU 采样器构造，供进程启动处装配并预热基线。
@@ -263,6 +273,7 @@ func (s *SystemService) Status() SystemStatus {
 		// 关闭态只读网关（FR-285）：只在能力关闭时才可能为 true，
 		// 能力开启时它恒 false——前端据此区分「完整能力」与「只读历史视图」两种形态。
 		ConfigDeliveryReadOnly: !configDelivery && s.configDeliveryReadOnly != nil && s.configDeliveryReadOnly(),
+		DevelopmentMode:        s.developmentMode != nil && s.developmentMode(),
 	}
 }
 

@@ -5,6 +5,9 @@ package config
 type Config struct {
 	// API 与管理台 UI 的监听地址（二者同端口），如 ":8848"
 	HTTPAddr string `yaml:"http-addr"`
+	// DevelopmentMode 是项目级开发模式开关（启动项，默认 false）。开启后供需要开发便利的功能使用；
+	// 当前 MCP 领域据此启用免人工审批等开发策略，各领域仍须遵守既有安全边界。
+	DevelopmentMode bool `yaml:"development-mode"`
 	// agent 端**共享 token**（易与 agent 本地键 beacon.bootstrap-token 混淆，见 config.example.yml 的说明）：
 	// 它是 **v1 数据面**端点（现名 /beacon/v1/agent/data-plane/attach）的凭据，也是机器注册（FR-222）
 	// 的唯一信任源（匹配即「受信内部调用方」，开启 mcp.allow-machine-register 后可直落 active）。
@@ -107,13 +110,17 @@ type MCPConfig struct {
 	// （凭据签发轮换、机器自批审批）的那一档；low / high 不受影响。
 	// 生产部署建议开启；默认 false，行为与既有完全一致。
 	ProductionMode bool `yaml:"production-mode"`
-	// DevelopmentMode 仅允许隔离开发部署的已授权 MCP 新操作免人工审批。
-	DevelopmentMode bool `yaml:"development-mode"`
 }
 
-// DevelopmentModeEnabled 是启动装配与只读视图共用的实际生效条件。
-func (c MCPConfig) DevelopmentModeEnabled() bool {
-	return c.Enabled && c.DevelopmentMode && !c.ProductionMode
+// DevelopmentModeEnabled 是 MCP 领域实际生效的开发免审条件：全局开发模式开启、
+// MCP 入口启用且未开启生产模式。全局开关由顶层 Config.DevelopmentMode 持有。
+func (c MCPConfig) DevelopmentModeEnabled(globalDevelopmentMode bool) bool {
+	return globalDevelopmentMode && c.Enabled && !c.ProductionMode
+}
+
+// MCPDevelopmentModeEnabled 报告全局开发模式下 MCP 免审策略是否实际生效。
+func (c Config) MCPDevelopmentModeEnabled() bool {
+	return c.MCP.DevelopmentModeEnabled(c.DevelopmentMode)
 }
 
 // agent 共享 token 的已知弱默认值：机器注册通道（FR-222）开启时启动校验一律拒绝它们。

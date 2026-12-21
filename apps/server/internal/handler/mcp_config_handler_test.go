@@ -20,7 +20,7 @@ func TestMCPConfigHandlerEnabled(t *testing.T) {
 		AllowedHosts:          []string{"beacon.example.com"},
 		AllowApprovalDecide:   true,
 		AllowMachineRegister:  false,
-	}, func(profile string) []string {
+	}, false, func(profile string) []string {
 		if profile == "observer" {
 			return []string{"beacon.audit.events.list", "beacon.metrics.summary.get"}
 		}
@@ -64,7 +64,7 @@ func TestMCPConfigHandlerEnabled(t *testing.T) {
 // TestMCPConfigHandlerDisabled 验证未启用时仍返回 200 且 enabled=false（而非错误）。
 // 这是管理台展示「入口未启用」配置指引的前提。
 func TestMCPConfigHandlerDisabled(t *testing.T) {
-	h := NewMCPConfigHandler(config.MCPConfig{}, func(string) []string {
+	h := NewMCPConfigHandler(config.MCPConfig{}, false, func(string) []string {
 		t.Fatal("MCP 未启用时不应枚举目录")
 		return nil
 	})
@@ -95,14 +95,27 @@ func TestMCPConfigHandlerDisabled(t *testing.T) {
 }
 
 func TestMCPDevelopmentModeConfigView(t *testing.T) {
-	for _, enabled := range []bool{true, false} {
-		h := NewMCPConfigHandler(config.MCPConfig{Enabled: enabled, DevelopmentMode: true})
-		rec := httptest.NewRecorder()
-		h.Get(rec, httptest.NewRequest(http.MethodGet, "/admin/v2/mcp/config", nil))
-		var raw map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil || raw["developmentMode"] != enabled || raw["allowApprovalDecide"] != false {
-			t.Fatalf("应只读回显实际生效的开发模式：%s，%v", rec.Body.String(), err)
-		}
+	cases := []struct {
+		name          string
+		cfg           config.MCPConfig
+		development   bool
+		wantEffective bool
+	}{
+		{"全局开启且 MCP 启用无生产模式", config.MCPConfig{Enabled: true}, true, true},
+		{"全局开启但 MCP 未启用", config.MCPConfig{}, true, false},
+		{"全局关闭但 MCP 启用", config.MCPConfig{Enabled: true}, false, false},
+		{"全局开启但生产模式互斥时安全关闭", config.MCPConfig{Enabled: true, ProductionMode: true}, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewMCPConfigHandler(tc.cfg, tc.development)
+			rec := httptest.NewRecorder()
+			h.Get(rec, httptest.NewRequest(http.MethodGet, "/admin/v2/mcp/config", nil))
+			var raw map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil || raw["developmentMode"] != tc.wantEffective || raw["allowApprovalDecide"] != false {
+				t.Fatalf("应只读回显实际生效的开发模式：%s，%v", rec.Body.String(), err)
+			}
+		})
 	}
 }
 
@@ -133,7 +146,7 @@ func TestMCPConfigHandlerDirectMode(t *testing.T) {
 // 这是"结构上不泄露"的真正检验——新增任何字段都会让本测试失败并强制 review，
 // 而不是靠遍历关键词（那种断言只能测出自己刚写死的结构，属同义反复）。
 func TestMCPConfigHandlerResponseKeysAreExact(t *testing.T) {
-	h := NewMCPConfigHandler(config.MCPConfig{Enabled: true, PublicBaseURL: "https://beacon.example.com"})
+	h := NewMCPConfigHandler(config.MCPConfig{Enabled: true, PublicBaseURL: "https://beacon.example.com"}, false)
 
 	rec := httptest.NewRecorder()
 	h.Get(rec, httptest.NewRequest(http.MethodGet, "/admin/v2/mcp/config", nil))

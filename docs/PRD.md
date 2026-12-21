@@ -212,7 +212,7 @@ Beacon 的第一版围绕配置中心、文件树、服务发现、健康检查�
 | FR-285 | 配置能力整体禁用与数据导出（feat，需 spec，依赖 FR-284）：开关关闭时的**数据处置**——提供一次性导出接口，把 `config_file` / `config_layer_version` / `file_asset` / `change_order` 等存量数据导出为可迁移格式（JSON + 原始内容），供 JM 侧导入。导出后不自动删表（保留只读查询以便审计追溯），但所有写路径关闭。验收：导出包含完整版本链与审计引用；导出过程不修改数据；关闭状态下只读查询仍可用于历史追溯；导出格式在 JM 侧可无损导入。 | v1.7.0 分层收口 | 已完成 |
 | FR-286 | 分层边界文档化与入口收敛（docs，免 spec，依赖 FR-284）：在 `ARCHITECTURE.md` 与 `README.md` 明确 Beacon 的**唯一职责 = 集群路由控制面**（拓扑权威 / 调度决策 / 跨服消息 / 健康 / agent 身份 / 审计 / 告警），并写明「配置下发已迁出，由 JianManager 承担；Beacon 只保留可选开关且默认关闭」。同时收口前端 IA：关闭配置能力后，主导航不再出现配置/交付/资产入口。验收：文档明确两个系统的职责边界与数据流向；不熟悉项目的人读完能判断某功能该放哪；前端在默认配置下无配置相关入口。 | v1.7.0 分层收口 | 已完成 |
 | FR-287 | 观测读链路复合身份贯穿（fix，需 spec）：`serverId` 仅 namespace 内唯一，series/snapshots/messages/connections 四链路支持复合身份 `(namespaceId, serverId)` 精确选服——`serverIds` 列表元素接受复合字面量 `<namespaceId>:<serverId>`，connections/messages 新增伴随参数 `serverNamespaceId`；裸 serverId 语义不变（向后兼容）。ingest `metric_sample_v2` 唯一键升级为 `(namespace_id, server_id, bucket_start_ms)`，跨 namespace 同名服同刻样本不再互相覆盖。前端选服持久化升级复合键并修复 `namespaceId` 参数撞车（该参数回归纯观测范围语义）。验收：跨 namespace 同名服下四链路精确选中只含本 namespace 数据；裸 serverId 行为不变；同名服同刻上报都落库。规格见 [observability-composite-identity](specs/observability-composite-identity.md) | v1.7.0 分层收口 | 开发中 |
-| FR-288 | MCP 部署级开发免审：默认关闭，YAML 与环境变量覆盖且和生产模式互斥；仅合法 MCP 主体按 operation 免除人工审批，保留领域校验、幂等、审计与重启复核，复用既有执行器。规格见 [mcp-development-mode](specs/mcp-development-mode.md)，决策见 [ADR-0097](adr/0097-mcp-development-mode-and-approval-bypass.md) | GA 后迭代批 | 开发中 |
+| FR-288 | 全局开发模式与 MCP 开发免审：顶层 `development-mode` 默认关闭，支持 YAML 与环境变量覆盖且与 `mcp.production-mode` 互斥；当前 MCP 领域据此仅对合法 MCP 主体按 operation 免除人工审批，保留领域校验、幂等、审计与重启复核，复用既有执行器。规格见 [mcp-development-mode](specs/mcp-development-mode.md)，决策见 [ADR-0097](adr/0097-mcp-development-mode-and-approval-bypass.md) | GA 后迭代批 | 开发中 |
 | FR-289 | MCP 管理操作覆盖基线：按真实路由、业务操作、工具目录和注册集合建立读写覆盖清单，检测缺失、残留、无理由豁免与受限原因。规格见 [mcp-management-coverage](specs/mcp-management-coverage.md) | GA 后迭代批 | 开发中 |
 | FR-290 | MCP 空间与集群管理覆盖：补齐环境、namespace、信任、生命周期、目录同步、标签、排空、归属、大厅与共享池语义 | GA 后迭代批 | 开发中 |
 | FR-291 | MCP Agent 管理覆盖：补齐身份、接入地址、运行配置、实例、离线状态、命令进度、受限诊断与回执 | GA 后迭代批 | 开发中 |
@@ -339,7 +339,7 @@ Beacon 的第一版围绕配置中心、文件树、服务发现、健康检查�
 
 FR-288～298 的详细设计与边界分别以 [MCP 部署级开发免审](specs/mcp-development-mode.md)、[MCP 管理操作覆盖](specs/mcp-management-coverage.md) 和 [接入管理与资源组织](specs/access-and-resource-management.md) 为准；本节只登记可执行的验收门。
 
-- **FR-288**：缺省、YAML、`BEACON_MCP_DEVELOPMENT_MODE=true/false`、非法值及与 `mcp.production-mode` 同时开启均有自动测试；MCP 未启用时 `developmentMode=false`。只有已认证且有对应能力的 MCP 主体按具体 operation 免人工审批，observer 仍只读，开启开发模式不额外授予 `approve` 能力或通用入口，既有人工审批语义保留；受理、幂等重放、异载荷冲突、准备/审计失败、重启复核、开关关闭、旧申请重放与领域回执均可验证，且复用既有 ApprovalService/worker、审计和执行回执。
+- **FR-288**：缺省、YAML、`BEACON_DEVELOPMENT_MODE=true/false`、非法值及与 `mcp.production-mode` 同时开启均有自动测试；MCP 未启用时 MCP 只读配置中的 `developmentMode=false`。只有已认证且有对应能力的 MCP 主体按具体 operation 免人工审批，observer 仍只读，开启开发模式不额外授予 `approve` 能力或通用入口，既有人工审批语义保留；受理、幂等重放、异载荷冲突、准备/审计失败、重启复核、开关关闭、旧申请重放与领域回执均可验证，且复用既有 ApprovalService/worker、审计和执行回执。
 - **FR-289**：测试从实际 V1/V2 路由、业务操作、MCP 目录与真实注册集合建立覆盖基线；未登记、残留映射、无理由豁免、不存在工具或条件分流遗漏均失败，并按领域输出读写覆盖、同义、受限和不适用原因；覆盖率不以静态路由数除工具数估算。
 - **FR-290**：环境、namespace、单向信任、归档/删除影响、目录同步、标签、排空、归属、大厅和共享池逐项映射到明确工具或受控例外；跨 namespace、归档资源、非空删除和无权限路径稳定拒绝且零副作用，成功写入可查询回执和审计。
 - **FR-291**：身份、接入地址、运行配置两级读写、实例离线、命令进度、受限诊断与回执均有 observer/automation 的成功和拒绝测试；敏感正文不出 MCP，地址与身份范围按 namespace 收敛，无法开放项列出受限原因。

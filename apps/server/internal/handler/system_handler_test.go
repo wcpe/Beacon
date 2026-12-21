@@ -40,6 +40,7 @@ func TestSystemStatusHandlerConnected(t *testing.T) {
 	start := time.Now().Add(-2 * time.Minute)
 	svc := service.NewSystemService("v0.6.0", start, pingFunc(func(context.Context) error { return nil }), reg, func() bool { return true },
 		cpuStub{percent: 12.3, available: true})
+	svc.SetDevelopmentMode(func() bool { return true })
 	h := NewSystemHandler(svc)
 
 	rec := httptest.NewRecorder()
@@ -66,6 +67,9 @@ func TestSystemStatusHandlerConnected(t *testing.T) {
 	}
 	if !body.SamplerEnabled {
 		t.Fatal("采样器应标记为启用")
+	}
+	if !body.DevelopmentMode {
+		t.Fatal("注入开发模式读取回调后 developmentMode 应为 true")
 	}
 	if !body.CPUAvailable {
 		t.Fatal("注入可用采样器时 CPUAvailable 应为 true")

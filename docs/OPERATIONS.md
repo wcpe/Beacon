@@ -721,9 +721,9 @@ mcp:
 
 仅在与生产资源隔离的开发部署使用。开关影响**整个控制面**的已授权 MCP 调用，包含可用的关键风险操作；它不是页眉环境筛选，不能用同一实例内的「开发」分组隔离生产资源。
 
-在现有 `mcp` 段把 `development-mode` 设为 `true`，或设置启动环境变量 `BEACON_MCP_DEVELOPMENT_MODE=true`，然后重启。默认关闭，环境变量优先，显式 `false` 可覆盖文件中的 `true`。非法布尔值、同时启用 `production-mode` 与开发模式会导致启动失败。不需要打开 `allow-approval-decide` 或 `allow-machine-register`，也不会自动启用 MCP 入口或配置交付。
+在配置文件顶层把 `development-mode` 设为 `true`，或设置启动环境变量 `BEACON_DEVELOPMENT_MODE=true`，然后重启。默认关闭，环境变量优先，显式 `false` 可覆盖文件中的 `true`。非法布尔值、同时启用 `mcp.production-mode` 与开发模式会导致启动失败；旧 `mcp.development-mode` / `BEACON_MCP_DEVELOPMENT_MODE` 会提示迁移。不需要打开 `allow-approval-decide` 或 `allow-machine-register`，也不会自动启用 MCP 入口或配置交付。
 
-- **确认**：核对启动提示和 `GET /admin/v2/mcp/config` 的 `enabled`、`developmentMode`。仅在两者都为 `true` 时，原需审批的新 MCP 操作免去人工步骤。查询最终执行结果仍需使用返回的请求 ID；`executing` 表示已受理，不表示已完成。
+- **确认**：核对启动提示、`GET /admin/v1/system/status` 的 `developmentMode`，以及 `GET /admin/v2/mcp/config` 的 `enabled`、`developmentMode`。仅在 MCP 入口启用且两者都为 `true` 时，原需审批的新 MCP 操作免去人工步骤。查询最终执行结果仍需使用返回的请求 ID；`executing` 表示已受理，不表示已完成。
 - **回退**：确保配置文件和部署环境不再开启此开关，重启并确认 `developmentMode=false`。检查在途任务结果；未执行的开发策略任务不能在普通模式继续执行，历史和已提交回执不清除，切换模式也不会自动批准旧申请。
 
 

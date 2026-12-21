@@ -14,14 +14,15 @@ import (
 // 该端点只为管理台提供"当前 MCP 是否启用、入口地址、信任边界"的可观测面，
 // 便于运维在不登录服务器读配置文件的情况下判断外部 Agent 为何连不上。
 type MCPConfigHandler struct {
-	cfg       config.MCPConfig
-	toolNames func(string) []string
+	cfg             config.MCPConfig
+	developmentMode bool
+	toolNames       func(string) []string
 }
 
 // NewMCPConfigHandler 构造 MCP 配置只读处理器。
 // toolNames 由 server.MCPToolNames 注入，避免 handler 复制工具目录判定；省略时工具数安全回零。
-func NewMCPConfigHandler(cfg config.MCPConfig, toolNames ...func(string) []string) *MCPConfigHandler {
-	h := &MCPConfigHandler{cfg: cfg}
+func NewMCPConfigHandler(cfg config.MCPConfig, developmentMode bool, toolNames ...func(string) []string) *MCPConfigHandler {
+	h := &MCPConfigHandler{cfg: cfg, developmentMode: developmentMode}
 	if len(toolNames) > 0 {
 		h.toolNames = toolNames[0]
 	}
@@ -76,7 +77,7 @@ func (h *MCPConfigHandler) Get(w http.ResponseWriter, _ *http.Request) {
 		AllowMachineRegister:  h.cfg.AllowMachineRegister,
 		ToolCounts:            toolCounts,
 		ProductionMode:        h.cfg.ProductionMode,
-		DevelopmentMode:       h.cfg.DevelopmentModeEnabled(),
+		DevelopmentMode:       h.cfg.DevelopmentModeEnabled(h.developmentMode),
 		DirectMode:            directMode(h.cfg),
 	})
 }

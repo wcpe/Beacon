@@ -12,9 +12,9 @@ Beacon 已有统一 Principal、语义 operation、审批申请冻结和数据�
 
 ### 1. 开发模式是启动期部署策略，默认关闭
 
-- `mcp.development-mode` 是启动项，默认值为 `false`。配置文件使用 YAML；环境变量 `BEACON_MCP_DEVELOPMENT_MODE` 在存在时覆盖 YAML，且 `false` 也必须明确覆盖 `true`。
-- `mcp.production-mode` 与开发模式互斥。两者同时为真、环境变量值非法或配置无法解析时，启动失败并给出明确原因；不得猜测另一种模式。
-- MCP 未启用时开发模式不生效。模式仅由启动配置决定，不能通过 REST、MCP、前端开关或请求参数改变；只读配置查询可以返回 `developmentMode` 供运维判断。
+- `development-mode` 是项目级启动项，默认值为 `false`，供需要开发便利的功能共用；当前 MCP 领域据此启用开发免审。配置文件使用顶层 YAML 键；环境变量 `BEACON_DEVELOPMENT_MODE` 在存在时覆盖 YAML，且 `false` 也必须明确覆盖 `true`。
+- `mcp.production-mode` 与开发模式互斥。两者同时为真、环境变量值非法或配置无法解析时，启动失败并给出明确原因；不得猜测另一种模式。旧 `mcp.development-mode` / `BEACON_MCP_DEVELOPMENT_MODE` 已迁移，出现时启动报错提示改用顶层开关。
+- MCP 未启用时 MCP 开发免审不生效。模式仅由启动配置决定，不能通过 REST、MCP、前端开关或请求参数改变；系统状态与只读配置查询可以返回 `developmentMode` 供运维判断。
 - 启动日志必须明确标示开发免审已开启及其部署级影响。回退方式是关闭开关并重启；单独重启不会回退策略，不删除历史申请、执行回执或审计。
 
 ### 2. 免除的是人工审批步骤，不是授权或领域安全边界

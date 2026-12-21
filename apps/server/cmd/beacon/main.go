@@ -124,12 +124,19 @@ func mcpProductionModeEnabled(cfg config.MCPConfig) bool {
 }
 
 // configureMCPApprovalPolicy 只在启动时装配三个独立的开关，不从非生产状态推导开发模式。
-func configureMCPApprovalPolicy(cfg config.MCPConfig, registry *authz.ApprovalRegistry) {
+func configureMCPApprovalPolicy(cfg config.MCPConfig, developmentMode bool, registry *authz.ApprovalRegistry) {
 	auth.SetMCPApprovalDecide(mcpApprovalDecideEnabled(cfg))
 	auth.SetMCPProductionMode(mcpProductionModeEnabled(cfg))
-	if cfg.DevelopmentModeEnabled() {
+	if cfg.DevelopmentModeEnabled(developmentMode) {
 		registry.SetMCPDevelopmentPolicy(server.MCPDevelopmentOperationAllowed)
 		slog.Warn("MCP 开发免审已开启：本部署已授权的 MCP 新申请将自动执行，包含关键风险操作，仅限隔离开发环境")
+	}
+}
+
+// logDevelopmentMode 在全局开发模式开启时打一行启动警示（启动项，运行时不可热改）。
+func logDevelopmentMode(enabled bool) {
+	if enabled {
+		slog.Warn("全局开发模式已开启（development-mode=true）：仅限隔离开发环境，部分功能会放宽人工步骤")
 	}
 }
 
@@ -406,6 +413,7 @@ func run() error {
 	// 只在 enabled=false 时有意义；enabled=true 时全部端点本来就在，网关判定直接跳过它。
 	server.SetConfigDeliveryReadOnlyGateway(cfg.Features.ConfigDelivery.ReadOnlyGateway)
 	logConfigDeliveryFeature(cfg.Features.ConfigDelivery)
+	logDevelopmentMode(cfg.DevelopmentMode)
 
 	systemService := service.NewSystemService(version.Version, startedAt, store.NewBoundedPinger(db), registry,
 		func() bool { return settingsService.GetBool(service.SettingMetricEnabled) }, cpuSampler)
@@ -414,6 +422,8 @@ func run() error {
 	// 关闭态只读网关（FR-285，spec §9.3）：前端据此渲染「历史查看」入口，
 	// 而不是把整组菜单藏起来——历史可查是审计追溯的前提。
 	systemService.SetConfigDeliveryReadOnlyGateway(func() bool { return cfg.Features.ConfigDelivery.ReadOnlyGateway })
+	// 全局开发模式供系统状态与前端只读查询；启动期固定，运行期不热改。
+	systemService.SetDevelopmentMode(func() bool { return cfg.DevelopmentMode })
 	systemHandler := handler.NewSystemHandler(systemService)
 
 	// 流量调度（FR-10）：drain 标记落 DB + 落位建议（query-only），控制面只给决策不执行玩家连接（ADR-0017）
@@ -529,7 +539,7 @@ func run() error {
 	mcpOAuthHandler := handler.NewMCPOAuthHandler(mcpOAuthService)
 	// MCP 入口部署配置只读视图（启动项、无写入端点）：始终装配，使 MCP 未启用时
 	// 管理台也能读到 enabled=false 并展示配置指引。
-	mcpConfigHandler := handler.NewMCPConfigHandler(cfg.MCP, server.MCPToolNames)
+	mcpConfigHandler := handler.NewMCPConfigHandler(cfg.MCP, cfg.DevelopmentMode, server.MCPToolNames)
 	mcpProxyPolicy, err := server.NewMCPProxyPolicy(
 		cfg.MCP.Enabled, cfg.MCP.PublicBaseURL, cfg.MCP.TrustedProxyCIDRs,
 		server.MCPProxyOptions{
@@ -540,7 +550,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	configureMCPApprovalPolicy(cfg.MCP, approvalRegistry)
+	configureMCPApprovalPolicy(cfg.MCP, cfg.DevelopmentMode, approvalRegistry)
 	mcpToolRegistry := server.NewMCPToolRegistry(approvalService, apiKeyService, v2ControlPlaneService, settingsService)
 	mcpToolRegistry.SetConfigService(configService)
 	mcpToolRegistry.SetFileOverrideServices(fileService, overrideSetService)

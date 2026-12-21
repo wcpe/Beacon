@@ -11,6 +11,11 @@
 # API 与管理台 UI 的监听地址（二者同端口）
 http-addr: ":8848"
 
+# 项目级开发模式（启动项，默认 false，仅限隔离开发部署）。
+# 开启后供需要开发便利的功能使用；当前 MCP 领域会据此让已授权的 MCP 新申请免人工审批（含关键风险操作）。
+# 也可用环境变量 BEACON_DEVELOPMENT_MODE 覆盖（env 优先）。与 mcp.production-mode 互斥，改后须重启。
+development-mode: false
+
 # Prometheus 抓取端点（见 docs/adr/0090）：控制面把运行指标暴露成一个只读 HTTP 端点供监控系统抓取。
 # 属启动项——改后须重启（与下方 metric.* 采样段的「热改项」是两回事：metric.* 管控制面主动采样落库，
 # 本段只管把已有指标读出去）。路径固定为 GET /metrics，且**不再**挂在上面那个业务主端口上。
@@ -185,9 +190,6 @@ mcp:
   # 不可逆（永久删除）、影响控制面自身（自更新 / 系统设置）与可提权（凭据签发轮换、机器自批审批）。
   # 生产部署建议开启；关闭时行为与既有完全一致（逐工具零差异）。
   production-mode: false
-  # 开发免审（默认 false，仅限隔离开发部署）：true 时，已授权的 MCP 新申请自动交给执行器，包含关键风险操作。
-  # 与生产模式互斥；BEACON_MCP_DEVELOPMENT_MODE 可显式覆盖。未启用 MCP 时不生效，重启后应用。
-  development-mode: false
 
 # 分功能开关（FR-284，见 docs/specs/config-delivery-feature-gate/spec.md）。
 #

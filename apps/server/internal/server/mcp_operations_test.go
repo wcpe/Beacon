@@ -129,7 +129,7 @@ func TestMCPOperationsSettingsAndCredentials(t *testing.T) {
 	if masked != 2 {
 		t.Fatal("两项含地址的设置都应提供受控元数据")
 	}
-	for _, key := range []string{service.SettingHealthTTLSec, service.SettingDeliveryApproverSeparationEnabled, "mcp.development-mode", service.SettingUpdateProxyURL} {
+	for _, key := range []string{service.SettingHealthTTLSec, service.SettingDeliveryApproverSeparationEnabled, "development-mode", service.SettingUpdateProxyURL} {
 		observeRejected(t, srv, "system.settings.update", map[string]any{"key": key, "value": "false"})
 	}
 	observeOK(t, srv, "system.settings.update", map[string]any{"key": service.SettingMetricEnabled, "value": "false"})

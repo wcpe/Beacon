@@ -43,13 +43,16 @@ func Load(path string) (Config, error) {
 
 // applyEnv 用环境变量覆盖配置；变量名与 .env.example 对齐，敏感项走环境注入。
 func applyEnv(cfg *Config) error {
-	// 免审是部署级授权策略，不允许空值或拼写错误静默回退到文件里的开启状态。
-	if v, ok := os.LookupEnv("BEACON_MCP_DEVELOPMENT_MODE"); ok {
-		var err error
-		cfg.MCP.DevelopmentMode, err = strconv.ParseBool(v)
+	if _, ok := os.LookupEnv("BEACON_MCP_DEVELOPMENT_MODE"); ok {
+		return fmt.Errorf("配置校验失败: BEACON_MCP_DEVELOPMENT_MODE 已迁移为 BEACON_DEVELOPMENT_MODE")
+	}
+	// 开发模式是部署级授权策略，不允许空值或拼写错误静默回退到文件里的开启状态。
+	if v, ok := os.LookupEnv("BEACON_DEVELOPMENT_MODE"); ok {
+		parsed, err := strconv.ParseBool(v)
 		if err != nil {
-			return fmt.Errorf("配置校验失败: BEACON_MCP_DEVELOPMENT_MODE 必须是布尔值（true 或 false）")
+			return fmt.Errorf("配置校验失败: BEACON_DEVELOPMENT_MODE 必须是布尔值（true 或 false）")
 		}
+		cfg.DevelopmentMode = parsed
 	}
 	applyRuntimeEnv(cfg)
 	return nil
@@ -148,8 +151,8 @@ func applyRuntimeEnv(cfg *Config) {
 	}
 }
 
-// UnmarshalYAML 对开发模式只接受显式布尔值，防止旧版 YAML 的 yes、on 或空值被猜成部署策略。
-func (c *MCPConfig) UnmarshalYAML(node *yaml.Node) error {
+// UnmarshalYAML 只接受显式布尔值的 development-mode，防止旧版 YAML 的 yes、on 或空值被猜成部署策略。
+func (c *Config) UnmarshalYAML(node *yaml.Node) error {
 	var mode struct {
 		Development yaml.Node `yaml:"development-mode"`
 	}
@@ -157,7 +160,22 @@ func (c *MCPConfig) UnmarshalYAML(node *yaml.Node) error {
 		return err
 	}
 	if mode.Development.Kind != 0 && mode.Development.ShortTag() != "!!bool" {
-		return fmt.Errorf("mcp.development-mode 必须是布尔值（true 或 false）")
+		return fmt.Errorf("development-mode 必须是布尔值（true 或 false）")
+	}
+	type plain Config
+	return node.Decode((*plain)(c))
+}
+
+// UnmarshalYAML 拒绝已迁移的 mcp.development-mode，避免旧配置静默失效。
+func (c *MCPConfig) UnmarshalYAML(node *yaml.Node) error {
+	var legacy struct {
+		Development yaml.Node `yaml:"development-mode"`
+	}
+	if err := node.Decode(&legacy); err != nil {
+		return err
+	}
+	if legacy.Development.Kind != 0 {
+		return fmt.Errorf("mcp.development-mode 已迁移为顶层 development-mode（或设置环境变量 BEACON_DEVELOPMENT_MODE）")
 	}
 	type plain MCPConfig
 	return node.Decode((*plain)(c))
@@ -171,8 +189,8 @@ func (c *MCPConfig) UnmarshalYAML(node *yaml.Node) error {
 const authTokenTTLMaxSec = 30 * 24 * 60 * 60
 
 func (c Config) validateMCP() error {
-	if c.MCP.ProductionMode && c.MCP.DevelopmentMode {
-		return fmt.Errorf("配置校验失败: mcp.development-mode 与 mcp.production-mode 不能同时开启")
+	if c.MCP.ProductionMode && c.DevelopmentMode {
+		return fmt.Errorf("配置校验失败: development-mode 与 mcp.production-mode 不能同时开启")
 	}
 	if !c.MCP.Enabled {
 		return nil

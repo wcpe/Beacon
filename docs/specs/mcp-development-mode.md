@@ -8,7 +8,7 @@
 
 ## 2. 需求
 
-- `mcp.development-mode` 是启动项，默认 `false`；`BEACON_MCP_DEVELOPMENT_MODE` 明确覆盖配置文件，包括显式关闭。非法值、与 `mcp.production-mode` 同时为真须报错，不能猜测模式。MCP 未启用时不生效。启动日志警示；只读配置接口增加 `developmentMode`，不可经 REST、MCP 或前端演示开关修改。
+- `development-mode` 是项目级启动项，默认 `false`；`BEACON_DEVELOPMENT_MODE` 明确覆盖配置文件，包括显式关闭。非法值、与 `mcp.production-mode` 同时为真须报错，不能猜测模式。MCP 未启用时 MCP 免审不生效。启动日志警示；系统状态与只读 MCP 配置接口增加 `developmentMode`，不可经 REST、MCP 或前端演示开关修改。
 - 仅作用于本部署已认证且有权执行的 MCP 业务调用，包括原需审批的关键风险工具。观察者仍只读。其他主体、存量申请、独立机器注册与审批决定开关、功能开关均不随之变更。不能通过参数自报免审身份。
 - 免的是人工审批，非领域操作本身的明确目标、确认、原因、幂等、资源归属、冲突处理、敏感内容限制和事务审计。
 
