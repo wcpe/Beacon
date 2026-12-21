@@ -125,10 +125,12 @@ func (r *MCPToolRegistry) NewMCPServer(principal auth.Principal) *mcp.Server {
 	r.registerOwnApprovalRead(server, principal)
 	r.registerReadTools(server)
 	r.registerAgentManagement(server, principal)
+	r.registerTransferManagement(server, principal)
 	r.registerObserveManagement(server, principal)
 	r.registerOperationsManagement(server, principal)
 	r.registerConfigDomainManagement(server, principal)
 	r.registerSpaceManagement(server, principal)
+	r.registerAssetDeliveryManagement(server, principal)
 	if principal.HasCapability(auth.CapabilityApprovalWithdrawOwn) {
 		r.registerOwnApprovalWithdraw(server, principal)
 		r.registerConfigApproval(server, principal)

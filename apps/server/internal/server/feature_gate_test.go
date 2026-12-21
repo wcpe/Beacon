@@ -479,6 +479,21 @@ func TestConfigDeliveryToolPrefixesCoverOnlyConfigDomain(t *testing.T) {
 		"beacon.override-sets.create":         true,
 		"beacon.override-sets.revisions.list": true,
 		"beacon.override-sets.dry-run":        true,
+		// 资产索引、受控摘要与交付记录随配置交付开关收敛；独立的文件同步不在此列。
+		"beacon.assets.index.search":           true,
+		"beacon.assets.scan-status.list":       true,
+		"beacon.assets.index.compare":          true,
+		"beacon.assets.sensitive-rules.get":    true,
+		"beacon.assets.index.rescan":           true,
+		"beacon.assets.rescan.get":             true,
+		"beacon.assets.sensitive-rules.update": true,
+		"beacon.assets.preview.summary":        true,
+		"beacon.assets.diff.summary":           true,
+		"beacon.delivery.versions.list":        true,
+		"beacon.delivery.rollback.records":     true,
+		"beacon.delivery.file-items.list":      true,
+		"beacon.delivery.file-diff.get":        true,
+		"beacon.delivery.order.withdraw":       true,
 	}
 	for name := range allowed {
 		if _, exists := mcpToolSpecByName(name); !exists || !isConfigDeliveryMCPTool(name) {

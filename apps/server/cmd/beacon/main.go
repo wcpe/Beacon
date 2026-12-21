@@ -601,10 +601,12 @@ func run() error {
 	assetPreviewService.SetSensitiveAccessApproval(approvalService, sensitiveAccessGrants)
 	service.RegisterAssetPreviewApprovalAdapter(approvalRegistry, assetPreviewService, sensitiveAccessGrants)
 	mcpToolRegistry.SetSensitiveReadServices(assetPreviewService, nil)
+	service.RegisterMCPAssetApprovalAdapters(approvalRegistry, assetService, assetPreviewService)
 	assetHandler := handler.NewAssetHandler(assetPreviewService)
 
 	// 多级灰度文件同步中心（FR-129/FR-131）：当前切片只装配任务真源、目标规划、控制动作与管理台 SSE。
 	fileSyncService := service.NewFileSyncService(db, repository.NewFileSyncRepository(db), instanceService, auditRepo, service.NewFileSyncEventHub())
+	fileSyncService.SetCommandQueue(commandRepo, notifier)
 	fileSyncHandler := handler.NewFileSyncHandler(fileSyncService)
 	// v1 数据面四条 file-sync 端点同样要求权威身份：共享 token 下不校验即可用他人 taskId 写清单/灌 blob/改任务状态。
 	fileSyncHandler.SetReportAuthenticator(v2ControlPlaneService)
