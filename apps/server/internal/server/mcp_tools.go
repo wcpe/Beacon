@@ -10,6 +10,7 @@ import (
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/auth"
+	"github.com/wcpe/Beacon/apps/server/internal/authz"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/service"
 )
@@ -559,16 +560,16 @@ func (r *MCPToolRegistry) registerLifecycleApproval(server *mcp.Server, principa
 	if r.v2 == nil {
 		return
 	}
-	registerLifecycleTool(server, "beacon.lifecycle.namespace.archive", "提交命名空间归档审批申请", principal, r.v2.RequestArchiveNamespace, func(in mcpLifecycleInput) uint { return in.NamespaceID }, "")
-	registerLifecycleTool(server, "beacon.lifecycle.namespace.restore", "提交命名空间恢复审批申请", principal, r.v2.RequestRestoreNamespace, func(in mcpLifecycleInput) uint { return in.NamespaceID }, "")
-	registerLifecycleTool(server, "beacon.lifecycle.namespace.permanent-delete", "提交命名空间永久删除审批申请", principal, r.v2.RequestPermanentDeleteNamespace, func(in mcpLifecycleInput) uint { return in.NamespaceID }, "namespace")
-	registerLifecycleTool(server, "beacon.lifecycle.server.archive", "提交服务器归档审批申请", principal, r.v2.RequestArchiveServer, func(in mcpLifecycleInput) uint { return in.ServerRowID }, "")
-	registerLifecycleTool(server, "beacon.lifecycle.server.restore", "提交服务器恢复审批申请", principal, r.v2.RequestRestoreServer, func(in mcpLifecycleInput) uint { return in.ServerRowID }, "")
-	registerLifecycleTool(server, "beacon.lifecycle.server.permanent-delete", "提交服务器永久删除审批申请", principal, r.v2.RequestPermanentDeleteServer, func(in mcpLifecycleInput) uint { return in.ServerRowID }, "server")
+	r.registerLifecycleTool(server, "beacon.lifecycle.namespace.archive", "提交命名空间归档审批申请", principal, r.v2.RequestArchiveNamespace, func(in mcpLifecycleInput) uint { return in.NamespaceID }, "")
+	r.registerLifecycleTool(server, "beacon.lifecycle.namespace.restore", "提交命名空间恢复审批申请", principal, r.v2.RequestRestoreNamespace, func(in mcpLifecycleInput) uint { return in.NamespaceID }, "")
+	r.registerLifecycleTool(server, "beacon.lifecycle.namespace.permanent-delete", "提交命名空间永久删除审批申请", principal, r.v2.RequestPermanentDeleteNamespace, func(in mcpLifecycleInput) uint { return in.NamespaceID }, "namespace")
+	r.registerLifecycleTool(server, "beacon.lifecycle.server.archive", "提交服务器归档审批申请", principal, r.v2.RequestArchiveServer, func(in mcpLifecycleInput) uint { return in.ServerRowID }, "")
+	r.registerLifecycleTool(server, "beacon.lifecycle.server.restore", "提交服务器恢复审批申请", principal, r.v2.RequestRestoreServer, func(in mcpLifecycleInput) uint { return in.ServerRowID }, "")
+	r.registerLifecycleTool(server, "beacon.lifecycle.server.permanent-delete", "提交服务器永久删除审批申请", principal, r.v2.RequestPermanentDeleteServer, func(in mcpLifecycleInput) uint { return in.ServerRowID }, "server")
 }
 
-func registerLifecycleTool(server *mcp.Server, name, description string, principal auth.Principal, request lifecycleRequester, resourceID func(mcpLifecycleInput) uint, confirmationKind string) {
-	mcpAddTool(server, &mcp.Tool{Name: name, Description: description}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpLifecycleInput) (*mcp.CallToolResult, map[string]any, error) {
+func (r *MCPToolRegistry) registerLifecycleTool(server *mcp.Server, name, description string, principal auth.Principal, request lifecycleRequester, resourceID func(mcpLifecycleInput) uint, confirmationKind string) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: name, Description: description}, func(_ context.Context, principal auth.Principal, in mcpLifecycleInput) (*mcp.CallToolResult, map[string]any, error) {
 		confirmation := ""
 		if confirmationKind == "namespace" {
 			confirmation = in.ConfirmationCode
@@ -590,51 +591,54 @@ func (r *MCPToolRegistry) registerConfigApproval(server *mcp.Server, principal a
 	if r.configs == nil {
 		return
 	}
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.config.publish", Description: "提交配置发布审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpConfigInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.config.publish", Description: "提交配置发布审批申请"}, func(_ context.Context, principal auth.Principal, in mcpConfigInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.configs.RequestPublish(in.ID, in.Content, in.Reason, in.IdempotencyKey, principal.AuditRef(), "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, map[string]any{"approvalRequestId": ticket.ApprovalRequestID, "status": ticket.Status}, nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.config.rollback", Description: "提交配置回滚审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpConfigInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.config.rollback", Description: "提交配置回滚审批申请"}, func(_ context.Context, principal auth.Principal, in mcpConfigInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.configs.RequestRollback(in.ID, in.Version, in.Reason, in.IdempotencyKey, principal.AuditRef(), in.Comment, "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, map[string]any{"approvalRequestId": ticket.ApprovalRequestID, "status": ticket.Status}, nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.config.gray.publish", Description: "提交配置灰度发布审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpConfigInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.config.gray.publish", Description: "提交配置灰度发布审批申请"}, func(_ context.Context, principal auth.Principal, in mcpConfigInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.configs.RequestGrayPublish(in.ID, in.Content, in.Cohort, in.Reason, in.IdempotencyKey, principal.AuditRef(), in.Comment, "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, map[string]any{"approvalRequestId": ticket.ApprovalRequestID, "status": ticket.Status}, nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.config.gray.promote", Description: "提交配置灰度晋升审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpConfigInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.config.gray.promote", Description: "提交配置灰度晋升审批申请"}, func(_ context.Context, principal auth.Principal, in mcpConfigInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.configs.RequestGrayPromote(in.ID, in.Reason, in.IdempotencyKey, principal.AuditRef(), in.Comment, "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, map[string]any{"approvalRequestId": ticket.ApprovalRequestID, "status": ticket.Status}, nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.config.delete", Description: "提交配置删除审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpConfigInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.config.delete", Description: "提交配置删除审批申请"}, func(_ context.Context, principal auth.Principal, in mcpConfigInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.configs.RequestDelete(in.ID, in.Reason, in.IdempotencyKey, principal.AuditRef(), in.Comment, "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpConfigApprovalTicketView(ticket), nil
 	})
-	registerConfigBatchTool(server, "beacon.config.batch.delete", principal, r.configs.RequestBatchDelete)
-	registerConfigBatchSetEnabledTool(server, "beacon.config.batch.enable", principal, true, r.configs.RequestBatchSetEnabled)
-	registerConfigBatchSetEnabledTool(server, "beacon.config.batch.disable", principal, false, r.configs.RequestBatchSetEnabled)
+	r.registerConfigBatchTool(server, "beacon.config.batch.delete", principal, r.configs.RequestBatchDelete)
+	r.registerConfigBatchSetEnabledTool(server, "beacon.config.batch.enable", principal, true, r.configs.RequestBatchSetEnabled)
+	r.registerConfigBatchSetEnabledTool(server, "beacon.config.batch.disable", principal, false, r.configs.RequestBatchSetEnabled)
 }
 
 type configBatchRequester func([]uint, string, string, string, string, auth.Principal) (service.ConfigApprovalTicket, error)
 type configBatchSetEnabledRequester func([]uint, bool, string, string, string, string, auth.Principal) (service.ConfigApprovalTicket, error)
 
-func registerConfigBatchTool(server *mcp.Server, name string, principal auth.Principal, request configBatchRequester) {
-	mcpAddTool(server, &mcp.Tool{Name: name, Description: "提交配置批量删除审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpBatchIDsInput) (*mcp.CallToolResult, map[string]any, error) {
+func (r *MCPToolRegistry) registerConfigBatchTool(server *mcp.Server, name string, principal auth.Principal, request configBatchRequester) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: name, Description: "提交配置批量删除审批申请"}, func(_ context.Context, principal auth.Principal, in mcpBatchIDsInput) (*mcp.CallToolResult, map[string]any, error) {
+		if len(in.IDs) > service.MaxImportFiles {
+			return mcpRejectedResultWithReason(apperr.ErrInvalidParam.Message)
+		}
 		ticket, err := request(in.IDs, in.Reason, in.IdempotencyKey, principal.AuditRef(), "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
@@ -643,8 +647,11 @@ func registerConfigBatchTool(server *mcp.Server, name string, principal auth.Pri
 	})
 }
 
-func registerConfigBatchSetEnabledTool(server *mcp.Server, name string, principal auth.Principal, enabled bool, request configBatchSetEnabledRequester) {
-	mcpAddTool(server, &mcp.Tool{Name: name, Description: "提交配置批量启停审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpBatchIDsInput) (*mcp.CallToolResult, map[string]any, error) {
+func (r *MCPToolRegistry) registerConfigBatchSetEnabledTool(server *mcp.Server, name string, principal auth.Principal, enabled bool, request configBatchSetEnabledRequester) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: name, Description: "提交配置批量启停审批申请"}, func(_ context.Context, principal auth.Principal, in mcpBatchIDsInput) (*mcp.CallToolResult, map[string]any, error) {
+		if len(in.IDs) > service.MaxImportFiles {
+			return mcpRejectedResultWithReason(apperr.ErrInvalidParam.Message)
+		}
 		ticket, err := request(in.IDs, enabled, in.Reason, in.IdempotencyKey, principal.AuditRef(), "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
@@ -658,44 +665,44 @@ func (r *MCPToolRegistry) registerFileOverrideApproval(server *mcp.Server, princ
 		r.registerOverrideSetApproval(server, principal)
 		return
 	}
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.files.create", Description: "提交文件创建审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpFileCreateInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.files.create", Description: "提交文件创建审批申请"}, func(_ context.Context, principal auth.Principal, in mcpFileCreateInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.files.RequestCreate(service.CreateFileParams{Namespace: in.Namespace, Group: in.Group, Path: in.Path, ScopeLevel: in.ScopeLevel, ScopeTarget: in.ScopeTarget, Content: in.Content, Operator: principal.AuditRef(), Comment: in.Comment, WholeFileOverride: in.WholeFileOverride, SensitiveExcluded: in.SensitiveExcluded, ClientIP: "mcp"}, in.Reason, in.IdempotencyKey, principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpFileApprovalTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.files.import", Description: "提交文件批量导入审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpFileImportInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.files.import", Description: "提交文件批量导入审批申请"}, func(_ context.Context, principal auth.Principal, in mcpFileImportInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.files.RequestImport(service.ImportFilesParams{Namespace: in.Namespace, Group: in.Group, ScopeLevel: in.ScopeLevel, ScopeTarget: in.ScopeTarget, Files: in.Files, Operator: principal.AuditRef(), Comment: in.Comment, ClientIP: "mcp"}, in.Reason, in.IdempotencyKey, principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpFileApprovalTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.files.publish", Description: "提交文件发布审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpFilePublishInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.files.publish", Description: "提交文件发布审批申请"}, func(_ context.Context, principal auth.Principal, in mcpFilePublishInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.files.RequestPublish(in.ID, in.Content, in.Reason, in.IdempotencyKey, principal.AuditRef(), in.Comment, "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpFileApprovalTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.files.rollback", Description: "提交文件回滚审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpFileRollbackInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.files.rollback", Description: "提交文件回滚审批申请"}, func(_ context.Context, principal auth.Principal, in mcpFileRollbackInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.files.RequestRollback(in.ID, in.Version, in.Reason, in.IdempotencyKey, principal.AuditRef(), in.Comment, "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpFileApprovalTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.files.delete", Description: "提交文件删除审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpFileDeleteInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.files.delete", Description: "提交文件删除审批申请"}, func(_ context.Context, principal auth.Principal, in mcpFileDeleteInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.files.RequestDelete(in.ID, in.Reason, in.IdempotencyKey, principal.AuditRef(), in.Comment, "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpFileApprovalTicketView(ticket), nil
 	})
-	registerFileBatchTool(server, "beacon.files.batch.delete", principal, r.files.RequestBatchDelete)
-	registerFileBatchSetEnabledTool(server, "beacon.files.batch.enable", principal, true, r.files.RequestBatchSetEnabled)
-	registerFileBatchSetEnabledTool(server, "beacon.files.batch.disable", principal, false, r.files.RequestBatchSetEnabled)
+	r.registerFileBatchTool(server, "beacon.files.batch.delete", principal, r.files.RequestBatchDelete)
+	r.registerFileBatchSetEnabledTool(server, "beacon.files.batch.enable", principal, true, r.files.RequestBatchSetEnabled)
+	r.registerFileBatchSetEnabledTool(server, "beacon.files.batch.disable", principal, false, r.files.RequestBatchSetEnabled)
 	r.registerOverrideSetApproval(server, principal)
 }
 
@@ -703,21 +710,21 @@ func (r *MCPToolRegistry) registerOverrideSetApproval(server *mcp.Server, princi
 	if r.overrides == nil {
 		return
 	}
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.override-sets.publish", Description: "提交覆盖集发布审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpOverridePublishInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.override-sets.publish", Description: "提交覆盖集发布审批申请"}, func(_ context.Context, principal auth.Principal, in mcpOverridePublishInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.overrides.RequestPublish(in.ID, service.PublishOverrideSetParams{TargetRoot: in.TargetRoot, ReloadCommand: in.ReloadCommand, Comment: in.Comment, Operator: principal.AuditRef(), ClientIP: "mcp"}, in.Reason, in.IdempotencyKey, principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpFileApprovalTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.override-sets.rollback", Description: "提交覆盖集回滚审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpOverrideRollbackInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.override-sets.rollback", Description: "提交覆盖集回滚审批申请"}, func(_ context.Context, principal auth.Principal, in mcpOverrideRollbackInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.overrides.RequestRollback(in.ID, in.Version, in.Reason, in.IdempotencyKey, principal.AuditRef(), in.Comment, "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpFileApprovalTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.override-sets.delete", Description: "提交覆盖集删除审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpOverrideDeleteInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.override-sets.delete", Description: "提交覆盖集删除审批申请"}, func(_ context.Context, principal auth.Principal, in mcpOverrideDeleteInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.overrides.RequestDelete(in.ID, in.Reason, in.IdempotencyKey, principal.AuditRef(), in.Comment, "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
@@ -729,8 +736,11 @@ func (r *MCPToolRegistry) registerOverrideSetApproval(server *mcp.Server, princi
 type fileBatchRequester func([]uint, string, string, string, string, auth.Principal) (service.FileApprovalTicket, error)
 type fileBatchSetEnabledRequester func([]uint, bool, string, string, string, string, auth.Principal) (service.FileApprovalTicket, error)
 
-func registerFileBatchTool(server *mcp.Server, name string, principal auth.Principal, request fileBatchRequester) {
-	mcpAddTool(server, &mcp.Tool{Name: name, Description: "提交文件批量删除审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpBatchIDsInput) (*mcp.CallToolResult, map[string]any, error) {
+func (r *MCPToolRegistry) registerFileBatchTool(server *mcp.Server, name string, principal auth.Principal, request fileBatchRequester) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: name, Description: "提交文件批量删除审批申请"}, func(_ context.Context, principal auth.Principal, in mcpBatchIDsInput) (*mcp.CallToolResult, map[string]any, error) {
+		if len(in.IDs) > service.MaxImportFiles {
+			return mcpRejectedResultWithReason(apperr.ErrInvalidParam.Message)
+		}
 		ticket, err := request(in.IDs, in.Reason, in.IdempotencyKey, principal.AuditRef(), "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
@@ -739,8 +749,11 @@ func registerFileBatchTool(server *mcp.Server, name string, principal auth.Princ
 	})
 }
 
-func registerFileBatchSetEnabledTool(server *mcp.Server, name string, principal auth.Principal, enabled bool, request fileBatchSetEnabledRequester) {
-	mcpAddTool(server, &mcp.Tool{Name: name, Description: "提交文件批量启停审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpBatchIDsInput) (*mcp.CallToolResult, map[string]any, error) {
+func (r *MCPToolRegistry) registerFileBatchSetEnabledTool(server *mcp.Server, name string, principal auth.Principal, enabled bool, request fileBatchSetEnabledRequester) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: name, Description: "提交文件批量启停审批申请"}, func(_ context.Context, principal auth.Principal, in mcpBatchIDsInput) (*mcp.CallToolResult, map[string]any, error) {
+		if len(in.IDs) > service.MaxImportFiles {
+			return mcpRejectedResultWithReason(apperr.ErrInvalidParam.Message)
+		}
 		ticket, err := request(in.IDs, enabled, in.Reason, in.IdempotencyKey, principal.AuditRef(), "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
@@ -752,7 +765,7 @@ func registerFileBatchSetEnabledTool(server *mcp.Server, name string, principal 
 // registerSensitiveReadApproval 仅转发既有申请与一次性消费校验，不把敏感正文放进 MCP 响应。
 func (r *MCPToolRegistry) registerSensitiveReadApproval(server *mcp.Server, principal auth.Principal) {
 	if r.assets != nil {
-		mcpAddTool(server, &mcp.Tool{Name: "beacon.assets.preview.request", Description: "提交敏感文件预览审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpAssetPreviewRequestInput) (*mcp.CallToolResult, map[string]any, error) {
+		mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.assets.preview.request", Description: "提交敏感文件预览审批申请"}, func(_ context.Context, principal auth.Principal, in mcpAssetPreviewRequestInput) (*mcp.CallToolResult, map[string]any, error) {
 			request, err := r.assets.RequestAccess(in.ServerID, in.Path, in.Reason, in.IdempotencyKey, principal, "mcp")
 			if err != nil {
 				return mcpRejectedResult()
@@ -767,7 +780,7 @@ func (r *MCPToolRegistry) registerSensitiveReadApproval(server *mcp.Server, prin
 		})
 	}
 	if r.messages != nil {
-		mcpAddTool(server, &mcp.Tool{Name: "beacon.messages.payload.request", Description: "提交消息正文读取审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpMessagePayloadRequestInput) (*mcp.CallToolResult, map[string]any, error) {
+		mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.messages.payload.request", Description: "提交消息正文读取审批申请"}, func(_ context.Context, principal auth.Principal, in mcpMessagePayloadRequestInput) (*mcp.CallToolResult, map[string]any, error) {
 			request, err := r.messages.RequestAccess(in.MessageID, in.Reason, in.IdempotencyKey, principal, "mcp")
 			if err != nil {
 				return mcpRejectedResult()
@@ -802,8 +815,33 @@ func (r *MCPToolRegistry) registerOwnApprovalRead(server *mcp.Server, principal 
 		if err != nil {
 			return mcpRejectedResult()
 		}
-		return &mcp.CallToolResult{}, mcpApprovalViewFull(&item), nil
+		view := mcpApprovalViewFull(&item)
+		if mcpCanShowDevelopmentGrant(&item, principal) {
+			grant, grantErr := r.approvals.DetailSensitiveAccessGrant(item.RequestID, principal)
+			if grantErr != nil {
+				return mcpRejectedResult()
+			}
+			if grant != nil {
+				view["sensitiveAccessGrant"] = map[string]string{"grantId": grant.GrantID}
+			}
+		}
+		return &mcp.CallToolResult{}, view, nil
 	})
+}
+
+func mcpCanShowDevelopmentGrant(req *model.ApprovalRequest, p auth.Principal) bool {
+	if req.DeciderType != model.ApprovalDeciderMCPDevelopment || req.Status != model.ApprovalStatusSucceeded ||
+		p.Role != model.MCPClientProfileAutomation || !p.HasCapability(auth.CapabilityApprovalRequest) {
+		return false
+	}
+	switch req.OperationKind {
+	case authz.OperationMessagePayloadRead:
+		return mcpToolDiscoverable("beacon.messages.payload.consume")
+	case authz.OperationAgentCommandFSBrowse:
+		return mcpToolDiscoverable("beacon.assets.preview.consume")
+	default:
+		return false
+	}
 }
 
 func (r *MCPToolRegistry) registerOwnApprovalWithdraw(server *mcp.Server, principal auth.Principal) {
@@ -854,14 +892,14 @@ func (r *MCPToolRegistry) registerAPIKeyApproval(server *mcp.Server, principal a
 	if r.apiKeys == nil {
 		return
 	}
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.credentials.api-key.create", Description: "提交 API 密钥创建审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpAPIKeyCreateInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.credentials.api-key.create", Description: "提交 API 密钥创建审批申请"}, func(_ context.Context, principal auth.Principal, in mcpAPIKeyCreateInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.apiKeys.RequestCreate(in.Name, in.Role, nil, in.Reason, principal.AuditRef(), "mcp", in.IdempotencyKey, principal)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpApprovalTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.credentials.api-key.rotate", Description: "提交 API 密钥轮换审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpAPIKeyRotateInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.credentials.api-key.rotate", Description: "提交 API 密钥轮换审批申请"}, func(_ context.Context, principal auth.Principal, in mcpAPIKeyRotateInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.apiKeys.RequestReset(in.ID, in.Reason, principal.AuditRef(), "mcp", in.IdempotencyKey, principal)
 		if err != nil {
 			return mcpRejectedResult()
@@ -874,17 +912,17 @@ func (r *MCPToolRegistry) registerIdentityApproval(server *mcp.Server, principal
 	if r.v2 == nil {
 		return
 	}
-	registerIdentityTransitionTool(server, "beacon.identity.agent.unbind", principal, r.v2.RequestUnbindAgentIdentity)
-	registerIdentityTransitionTool(server, "beacon.identity.agent.enable", principal, r.v2.RequestEnableAgentIdentity)
-	registerIdentityTransitionTool(server, "beacon.identity.agent.allow-reapply", principal, r.v2.RequestAllowAgentIdentityReapply)
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.identity.agent.approve", Description: "提交身份确认审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpIdentityApproveInput) (*mcp.CallToolResult, map[string]any, error) {
+	r.registerIdentityTransitionTool(server, "beacon.identity.agent.unbind", principal, r.v2.RequestUnbindAgentIdentity)
+	r.registerIdentityTransitionTool(server, "beacon.identity.agent.enable", principal, r.v2.RequestEnableAgentIdentity)
+	r.registerIdentityTransitionTool(server, "beacon.identity.agent.allow-reapply", principal, r.v2.RequestAllowAgentIdentityReapply)
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.identity.agent.approve", Description: "提交身份确认审批申请"}, func(_ context.Context, principal auth.Principal, in mcpIdentityApproveInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.v2.RequestApproveAgentIdentity(in.IdentityID, service.ApproveAgentIdentityParams{ServerID: in.ServerID, Reason: in.Reason, Operator: principal.AuditRef(), ClientIP: "mcp"}, principal, in.IdempotencyKey)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpApprovalTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.identity.agent.resolve-conflict", Description: "提交身份冲突处置审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpIdentityConflictInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.identity.agent.resolve-conflict", Description: "提交身份冲突处置审批申请"}, func(_ context.Context, principal auth.Principal, in mcpIdentityConflictInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.v2.RequestResolveAgentIdentityConflict(in.IdentityID, service.ResolveConflictParams{KeepBootID: in.KeepBootID, Reason: in.Reason, Operator: principal.AuditRef(), ClientIP: "mcp"}, principal, in.IdempotencyKey)
 		if err != nil {
 			return mcpRejectedResult()
@@ -895,8 +933,8 @@ func (r *MCPToolRegistry) registerIdentityApproval(server *mcp.Server, principal
 
 type identityApprovalRequester func(string, service.IdentityTransitionParams, auth.Principal, string) (service.ApprovalTicketView, error)
 
-func registerIdentityTransitionTool(server *mcp.Server, name string, principal auth.Principal, request identityApprovalRequester) {
-	mcpAddTool(server, &mcp.Tool{Name: name, Description: "提交身份生命周期审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpIdentityTransitionInput) (*mcp.CallToolResult, map[string]any, error) {
+func (r *MCPToolRegistry) registerIdentityTransitionTool(server *mcp.Server, name string, principal auth.Principal, request identityApprovalRequester) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: name, Description: "提交身份生命周期审批申请"}, func(_ context.Context, principal auth.Principal, in mcpIdentityTransitionInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := request(in.IdentityID, service.IdentityTransitionParams{Reason: in.Reason, Operator: principal.AuditRef(), ClientIP: "mcp"}, principal, in.IdempotencyKey)
 		if err != nil {
 			return mcpRejectedResult()
@@ -909,7 +947,7 @@ func (r *MCPToolRegistry) registerNamespaceTrustApproval(server *mcp.Server, pri
 	if r.v2 == nil {
 		return
 	}
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.trust.namespace.grant", Description: "提交 namespace 信任授予审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpNamespaceTrustInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.trust.namespace.grant", Description: "提交 namespace 信任授予审批申请"}, func(_ context.Context, principal auth.Principal, in mcpNamespaceTrustInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.v2.RequestGrantNamespaceTrust(service.GrantNamespaceTrustParams{FromNamespaceID: in.FromNamespaceID, ToNamespaceID: in.ToNamespaceID, Capability: in.Capability, Note: in.Note, Reason: in.Reason, Operator: principal.AuditRef(), ClientIP: "mcp"}, principal, in.IdempotencyKey)
 		if err != nil {
 			return mcpRejectedResult()
@@ -922,35 +960,35 @@ func (r *MCPToolRegistry) registerTopologyApproval(server *mcp.Server, principal
 	if r.v2 == nil {
 		return
 	}
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.topology.servers.assign", Description: "提交服务器分配审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpAssignServersInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.topology.servers.assign", Description: "提交服务器分配审批申请"}, func(_ context.Context, principal auth.Principal, in mcpAssignServersInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.v2.RequestAssignServers(service.AssignServersParams{ServerIDs: in.ServerRowIDs, TargetKind: in.TargetKind, TargetID: in.TargetID, IsDefaultEntry: in.IsDefaultEntry, Reason: in.Reason, Operator: principal.AuditRef(), ClientIP: "mcp"}, principal, in.IdempotencyKey)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpApprovalTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.topology.servers.rezone", Description: "提交服务器换区审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpRezoneServersInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.topology.servers.rezone", Description: "提交服务器换区审批申请"}, func(_ context.Context, principal auth.Principal, in mcpRezoneServersInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.v2.RequestRezoneServers(service.RezoneServersParams{ServerIDs: in.ServerRowIDs, TargetKind: in.TargetKind, TargetID: in.TargetID, Reason: in.Reason, Operator: principal.AuditRef(), ClientIP: "mcp"}, principal, in.IdempotencyKey)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpApprovalTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.topology.server.transfer-placement", Description: "提交服务器大厅归属迁移审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpPlacementTransferInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.topology.server.transfer-placement", Description: "提交服务器大厅归属迁移审批申请"}, func(_ context.Context, principal auth.Principal, in mcpPlacementTransferInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.v2.RequestTransferServerPlacement(service.ServerPlacementTransferParams{ServerID: in.ServerID, TargetKind: in.TargetKind, TargetID: in.TargetID, Reason: in.Reason, Operator: principal.AuditRef(), ClientIP: "mcp"}, principal, in.IdempotencyKey)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpApprovalTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.topology.server.disable-draining", Description: "提交服务器取消排空审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpDisableDrainingInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.topology.server.disable-draining", Description: "提交服务器取消排空审批申请"}, func(_ context.Context, principal auth.Principal, in mcpDisableDrainingInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.v2.RequestDisableServerDraining(service.SetServerDrainingParams{ServerID: in.ServerID, Draining: false, Reason: in.Reason, Operator: principal.AuditRef(), ClientIP: "mcp"}, principal, in.IdempotencyKey)
 		if err != nil {
 			return mcpRejectedResult()
 		}
 		return &mcp.CallToolResult{}, mcpApprovalTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.topology.server.set-default-entry", Description: "提交服务器默认入口变更审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpDefaultEntryInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.topology.server.set-default-entry", Description: "提交服务器默认入口变更审批申请"}, func(_ context.Context, principal auth.Principal, in mcpDefaultEntryInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.v2.RequestSetServerDefaultEntryByServerID(in.ServerID, in.Value, in.Reason, principal.AuditRef(), "mcp", in.IdempotencyKey, principal)
 		if err != nil {
 			return mcpRejectedResult()
@@ -963,7 +1001,7 @@ func (r *MCPToolRegistry) registerAgentCommandApproval(server *mcp.Server, princ
 	if r.commands == nil {
 		return
 	}
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.agent.server.resync", Description: "提交在线实例强制重同步审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpAgentResyncInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.agent.server.resync", Description: "提交在线实例强制重同步审批申请"}, func(_ context.Context, principal auth.Principal, in mcpAgentResyncInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.commands.RequestResyncApproval(in.NamespaceCode, in.ServerID, in.Reason, in.IdempotencyKey, principal.AuditRef(), "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
@@ -974,14 +1012,14 @@ func (r *MCPToolRegistry) registerAgentCommandApproval(server *mcp.Server, princ
 
 func (r *MCPToolRegistry) registerSystemApproval(server *mcp.Server, principal auth.Principal) {
 	if r.updates != nil {
-		mcpAddTool(server, &mcp.Tool{Name: "beacon.system.update.apply", Description: "提交控制面更新审批申请"}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSystemRequestInput) (*mcp.CallToolResult, map[string]any, error) {
+		mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.system.update.apply", Description: "提交控制面更新审批申请"}, func(ctx context.Context, principal auth.Principal, in mcpSystemRequestInput) (*mcp.CallToolResult, map[string]any, error) {
 			ticket, err := r.updates.RequestApply(ctx, in.Reason, in.IdempotencyKey, principal.AuditRef(), "mcp", principal)
 			if err != nil {
 				return mcpRejectedResult()
 			}
 			return &mcp.CallToolResult{}, mcpApprovalTicketView(ticket), nil
 		})
-		mcpAddTool(server, &mcp.Tool{Name: "beacon.system.update.rollback", Description: "提交控制面回滚审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpSystemRequestInput) (*mcp.CallToolResult, map[string]any, error) {
+		mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.system.update.rollback", Description: "提交控制面回滚审批申请"}, func(_ context.Context, principal auth.Principal, in mcpSystemRequestInput) (*mcp.CallToolResult, map[string]any, error) {
 			ticket, err := r.updates.RequestRollback(in.Reason, in.IdempotencyKey, principal.AuditRef(), "mcp", principal)
 			if err != nil {
 				return mcpRejectedResult()
@@ -992,7 +1030,7 @@ func (r *MCPToolRegistry) registerSystemApproval(server *mcp.Server, principal a
 	if r.settings == nil {
 		return
 	}
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.system.settings.update-dangerous", Description: "提交高影响设置变更审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpDangerousSettingInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.system.settings.update-dangerous", Description: "提交高影响设置变更审批申请"}, func(_ context.Context, principal auth.Principal, in mcpDangerousSettingInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.settings.RequestUpdate(in.Key, in.Value, in.Reason, in.IdempotencyKey, principal.AuditRef(), "mcp", principal)
 		if err != nil {
 			return mcpRejectedResult()
@@ -1012,14 +1050,14 @@ func (r *MCPToolRegistry) registerDeliveryApproval(server *mcp.Server, principal
 		return
 	}
 	if r.orders != nil {
-		mcpAddTool(server, &mcp.Tool{Name: "beacon.delivery.order.submit", Description: "提交变更单统一审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpDeliverySubmitInput) (*mcp.CallToolResult, map[string]any, error) {
+		mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.delivery.order.submit", Description: "提交变更单统一审批申请"}, func(_ context.Context, principal auth.Principal, in mcpDeliverySubmitInput) (*mcp.CallToolResult, map[string]any, error) {
 			ticket, err := r.orders.RequestSubmit(in.OrderID, in.Reason, principal, in.IdempotencyKey, principal.AuditRef(), mcpClientIP)
 			if err != nil {
 				return mcpRejectedResultWithReason(mcpDeliveryErrReason(err))
 			}
 			return &mcp.CallToolResult{}, mcpDeliveryTicketView(ticket), nil
 		})
-		mcpAddTool(server, &mcp.Tool{Name: "beacon.delivery.order.delete", Description: "提交变更单草稿删除审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpDeliveryDeleteInput) (*mcp.CallToolResult, map[string]any, error) {
+		mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.delivery.order.delete", Description: "提交变更单草稿删除审批申请"}, func(_ context.Context, principal auth.Principal, in mcpDeliveryDeleteInput) (*mcp.CallToolResult, map[string]any, error) {
 			ticket, err := r.orders.RequestDelete(in.OrderID, in.Reason, principal, in.IdempotencyKey, principal.AuditRef(), mcpClientIP)
 			if err != nil {
 				return mcpRejectedResultWithReason(mcpDeliveryErrReason(err))
@@ -1030,7 +1068,7 @@ func (r *MCPToolRegistry) registerDeliveryApproval(server *mcp.Server, principal
 	if r.delivery == nil {
 		return
 	}
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.delivery.order.resume", Description: "提交交付变更单继续审批申请（mode 仅 retry_failed / skip_failed）"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpDeliveryResumeInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.delivery.order.resume", Description: "提交交付变更单继续审批申请（mode 仅 retry_failed / skip_failed）"}, func(_ context.Context, principal auth.Principal, in mcpDeliveryResumeInput) (*mcp.CallToolResult, map[string]any, error) {
 		if _, ok := mcpDeliveryResumeMode(in.Mode); !ok {
 			return mcpRejectedResultWithReason(mcpDeliveryResumeModeRejectedReason)
 		}
@@ -1040,7 +1078,7 @@ func (r *MCPToolRegistry) registerDeliveryApproval(server *mcp.Server, principal
 		}
 		return &mcp.CallToolResult{}, mcpDeliveryTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.delivery.order.rollback", Description: "提交交付变更单回滚审批申请（原因必填；传 serverIds 为只回滚这几台文件的目标级子集回滚，配置版本不回退）"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpDeliveryRollbackInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.delivery.order.rollback", Description: "提交交付变更单回滚审批申请（原因必填；传 serverIds 为只回滚这几台文件的目标级子集回滚，配置版本不回退）"}, func(_ context.Context, principal auth.Principal, in mcpDeliveryRollbackInput) (*mcp.CallToolResult, map[string]any, error) {
 		// 子集回滚与整单回滚同 operation、同票据契约，故共用本工具只按 serverIds 是否为空分流（FR-270）。
 		request := func() (service.DeliveryApprovalTicketView, error) {
 			return r.delivery.RequestRollback(in.OrderID, in.Reason, principal, in.IdempotencyKey, principal.AuditRef(), mcpClientIP)
@@ -1057,14 +1095,14 @@ func (r *MCPToolRegistry) registerDeliveryApproval(server *mcp.Server, principal
 		}
 		return &mcp.CallToolResult{}, mcpDeliveryTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.delivery.batch.confirm", Description: "提交交付批次确认审批申请"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpDeliveryBatchInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.delivery.batch.confirm", Description: "提交交付批次确认审批申请"}, func(_ context.Context, principal auth.Principal, in mcpDeliveryBatchInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.delivery.RequestConfirmBatch(in.OrderID, in.BatchNo, principal, in.IdempotencyKey, principal.AuditRef(), mcpClientIP)
 		if err != nil {
 			return mcpRejectedResultWithReason(mcpDeliveryErrReason(err))
 		}
 		return &mcp.CallToolResult{}, mcpDeliveryTicketView(ticket), nil
 	})
-	mcpAddTool(server, &mcp.Tool{Name: "beacon.delivery.rollback.finish", Description: "提交交付回滚结束审批申请（无原因入参，申请原因由服务端固定）"}, func(_ context.Context, _ *mcp.CallToolRequest, in mcpDeliveryRollbackFinishInput) (*mcp.CallToolResult, map[string]any, error) {
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.delivery.rollback.finish", Description: "提交交付回滚结束审批申请（无原因入参，申请原因由服务端固定）"}, func(_ context.Context, principal auth.Principal, in mcpDeliveryRollbackFinishInput) (*mcp.CallToolResult, map[string]any, error) {
 		ticket, err := r.delivery.RequestFinishRollback(in.OrderID, principal, in.IdempotencyKey, principal.AuditRef(), mcpClientIP)
 		if err != nil {
 			return mcpRejectedResultWithReason(mcpDeliveryErrReason(err))
@@ -1345,7 +1383,7 @@ func normalizedMCPPageSize(size int) int {
 // mcpApprovalViewLightweight 是审批申请的轻量投影（own.list / own.withdraw / approve / reject 共用）：
 // 只回定位与状态必需字段，失败摘要按单行上限截断——列表一次可能回多行，完整摘要留给 own.get。
 func mcpApprovalViewLightweight(req *model.ApprovalRequest) map[string]any {
-	return map[string]any{
+	view := map[string]any{
 		"approvalRequestId": req.RequestID,
 		"status":            req.Status,
 		"operation":         req.OperationKey,
@@ -1355,6 +1393,19 @@ func mcpApprovalViewLightweight(req *model.ApprovalRequest) map[string]any {
 		"failureSummary":    mcpClampRunes(mcpApprovalFailureSummary(req), mcpApprovalFailureSummaryMaxRunes),
 		"finishedAt":        approvalTime(req.FinishedAt),
 	}
+	// 反向抓取回执包含仅供原调用者使用的一次性授权；自查列表和详情只暴露命令引用。
+	if strings.HasPrefix(req.ResultRef, "agent-sensitive-operation/") {
+		view["resultRef"] = service.MCPInvocationResultReference(req.ResultRef)
+	}
+	if req.DeciderType == model.ApprovalDeciderMCPDevelopment {
+		view["executionPolicy"] = model.ApprovalPolicyMCPDevelopment
+		// 文件预览回执兼有命令号与授权引用；授权仅在详情里按实时的可消费状态投影。
+		if req.OperationKind == authz.OperationAgentCommandFSBrowse {
+			command, _, _ := strings.Cut(req.ResultRef, ":grant:")
+			view["resultRef"] = command
+		}
+	}
+	return view
 }
 
 // mcpApprovalViewFull 是审批申请的全量投影（仅 own.get）：在轻量档之上补审批理由、审批主体与执行时间线。

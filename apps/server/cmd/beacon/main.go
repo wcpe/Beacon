@@ -123,6 +123,16 @@ func mcpProductionModeEnabled(cfg config.MCPConfig) bool {
 	return cfg.Enabled && cfg.ProductionMode
 }
 
+// configureMCPApprovalPolicy 只在启动时装配三个独立的开关，不从非生产状态推导开发模式。
+func configureMCPApprovalPolicy(cfg config.MCPConfig, registry *authz.ApprovalRegistry) {
+	auth.SetMCPApprovalDecide(mcpApprovalDecideEnabled(cfg))
+	auth.SetMCPProductionMode(mcpProductionModeEnabled(cfg))
+	if cfg.DevelopmentModeEnabled() {
+		registry.SetMCPDevelopmentPolicy(server.MCPDevelopmentOperationAllowed)
+		slog.Warn("MCP 开发免审已开启：本部署已授权的 MCP 新申请将自动执行，包含关键风险操作，仅限隔离开发环境")
+	}
+}
+
 // logConfigDeliveryFeature 在能力关闭时打一行启动提示（FR-284 / FR-285）。
 //
 // 抽成独立函数而不是写在 run 里：run 的分支数已到 gocyclo 上限，
@@ -517,7 +527,7 @@ func run() error {
 	mcpOAuthHandler := handler.NewMCPOAuthHandler(mcpOAuthService)
 	// MCP 入口部署配置只读视图（启动项、无写入端点）：始终装配，使 MCP 未启用时
 	// 管理台也能读到 enabled=false 并展示配置指引。
-	mcpConfigHandler := handler.NewMCPConfigHandler(cfg.MCP)
+	mcpConfigHandler := handler.NewMCPConfigHandler(cfg.MCP, server.MCPToolNames)
 	mcpProxyPolicy, err := server.NewMCPProxyPolicy(
 		cfg.MCP.Enabled, cfg.MCP.PublicBaseURL, cfg.MCP.TrustedProxyCIDRs,
 		server.MCPProxyOptions{
@@ -528,10 +538,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// automation 客户端的审批决定能力默认关闭；仅显式配置时开启（内网单操作者闭环）。
-	auth.SetMCPApprovalDecide(mcpApprovalDecideEnabled(cfg.MCP))
-	// MCP 生产模式（FR-237）：开启后隐藏 critical 风险等级的工具，默认关闭。
-	auth.SetMCPProductionMode(mcpProductionModeEnabled(cfg.MCP))
+	configureMCPApprovalPolicy(cfg.MCP, approvalRegistry)
 	mcpToolRegistry := server.NewMCPToolRegistry(approvalService, apiKeyService, v2ControlPlaneService, settingsService)
 	mcpToolRegistry.SetConfigService(configService)
 	mcpToolRegistry.SetFileOverrideServices(fileService, overrideSetService)
@@ -833,6 +840,7 @@ func run() error {
 	mcpInvocationRepo := repository.NewMCPInvocationRepository(db)
 	service.RegisterFlusher(asyncDailyWriter, service.RouteKindMCPInvocation, mcpInvocationRepo.FlushDaily)
 	mcpInvocationService := service.NewMCPInvocationService(asyncDailyWriter, mcpInvocationRepo)
+	mcpInvocationService.SetApprovalReader(repository.NewApprovalRequestRepository(db))
 	mcpInvocationHandler := handler.NewMCPInvocationHandler(mcpInvocationService)
 
 	// 连接明细 / 消息元数据 / payload 查看管理面查询装配（FR-145/149/150，见 §5.2）：复用 P5a 的
