@@ -533,6 +533,11 @@ func (s *ReverseFetchTaskService) Get(taskID uint) (*model.ReverseFetchTask, err
 	return s.requireTask(taskID)
 }
 
+// ListFailed 按终结时间查询失败任务摘要，返回限条前总数。
+func (s *ReverseFetchTaskService) ListFailed(from, to time.Time, limit int) ([]model.ReverseFetchTask, int64, error) {
+	return s.taskRepo.ListFailed(from, to, limit)
+}
+
 // List 列出任务（ns / serverId / status 过滤，最新在前）。
 func (s *ReverseFetchTaskService) List(ns, serverID, status string) ([]model.ReverseFetchTask, error) {
 	return s.taskRepo.List(ns, serverID, status)

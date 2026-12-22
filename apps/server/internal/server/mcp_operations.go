@@ -176,13 +176,24 @@ func (r *MCPToolRegistry) mcpSystemStatus(_ context.Context, _ auth.Principal, _
 	}, nil
 }
 
+// 两个观测入口共用同一口径：等待次数与时长在进程内按连接池累计，不代表当前积压。
+func mcpDBPoolView(pool service.DBPoolStats, sampledAt time.Time) map[string]any {
+	var avgWaitMs float64
+	if pool.WaitCount > 0 {
+		avgWaitMs = float64(pool.WaitDurationMs) / float64(pool.WaitCount)
+	}
+	return map[string]any{
+		"maxOpenConnections": pool.MaxOpenConnections, "openConnections": pool.OpenConnections,
+		"inUse": pool.InUse, "idle": pool.Idle, "waitCount": pool.WaitCount, "waitDurationMs": pool.WaitDurationMs,
+		"waitScope": "process_lifetime", "avgWaitMs": avgWaitMs, "sampledAt": sampledAt.UTC().Format(time.RFC3339Nano),
+	}
+}
+
 func (r *MCPToolRegistry) mcpSystemObservability(_ context.Context, _ auth.Principal, _ struct{}) (map[string]any, error) {
+	sampledAt := time.Now().UTC()
 	v := r.management.Observability.Snapshot()
 	return map[string]any{
-		"dbPool": map[string]any{
-			"maxOpenConnections": v.DBPool.MaxOpenConnections, "openConnections": v.DBPool.OpenConnections,
-			"inUse": v.DBPool.InUse, "idle": v.DBPool.Idle, "waitCount": v.DBPool.WaitCount, "waitDurationMs": v.DBPool.WaitDurationMs,
-		},
+		"dbPool": mcpDBPoolView(v.DBPool, sampledAt),
 		"longpoll": map[string]any{
 			"config": v.Longpoll.Config, "file": v.Longpoll.File, "topology": v.Longpoll.Topology,
 			"command": v.Longpoll.Command, "total": v.Longpoll.Total,

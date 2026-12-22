@@ -27,6 +27,8 @@ type NotificationListFilter struct {
 	Type string
 	// Level 非空时按通知级别精确过滤（info / warning / critical）。
 	Level string
+	// 创建时间闭区间，零值表示该侧不设限。
+	From, To time.Time
 	// Scoped 为 true 时仅保留关联审批申请落在 namespaceIds 范围内的通知。
 	// 通知表没有 namespace 列，范围化通过审批申请的 namespace 归属收敛；无归属或范围外一律排除。
 	Scoped       bool
@@ -91,6 +93,12 @@ func applyNotificationFilter(q *gorm.DB, f NotificationListFilter) *gorm.DB {
 	}
 	if f.Level != "" {
 		q = q.Where("level = ?", f.Level)
+	}
+	if !f.From.IsZero() {
+		q = q.Where("created_at >= ?", f.From)
+	}
+	if !f.To.IsZero() {
+		q = q.Where("created_at <= ?", f.To)
 	}
 	if f.Scoped {
 		if len(f.NamespaceIDs) == 0 {

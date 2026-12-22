@@ -19,6 +19,7 @@ import (
 func newDiagnosticsMCPFixture(t *testing.T) *alertMCPFixture {
 	t.Helper()
 	f, _ := newMCPOperationsFixture(t)
+	t.Cleanup(func() { store.Close(f.db) })
 	if err := f.db.AutoMigrate(&model.Notification{}); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,8 @@ func TestMCPDiagnosticsLogsErrorsTasksRuntimeRequireReasonAndAudit(t *testing.T)
 		slog.SetDefault(oldLogger)
 		applog.SetLevel("INFO")
 	})
-	slog.Warn("诊断验收专用告警 diagnostic-unique", "password", "raw-secret")
+	keyword := "diagnostic-unique-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	slog.Warn("诊断验收专用告警 "+keyword, "password", "raw-secret")
 	server := f.server(t)
 
 	for _, name := range []string{
@@ -121,10 +123,10 @@ func TestMCPDiagnosticsLogsErrorsTasksRuntimeRequireReasonAndAudit(t *testing.T)
 	}
 
 	logs := mcpStructuredMap(t, mustCallMCPTool(t, server, "beacon.system.logs.recent", map[string]any{
-		"reason": "排查近期告警日志", "keyword": "diagnostic-unique", "level": "WARN", "limit": 10,
+		"reason": "排查近期告警日志", "keyword": keyword, "level": "WARN", "limit": 10,
 	}))
 	logItems := mcpItems(t, logs)
-	if len(logItems) != 1 || !strings.Contains(logItems[0]["message"].(string), "diagnostic-unique") {
+	if len(logItems) != 1 || !strings.Contains(logItems[0]["message"].(string), keyword) {
 		t.Fatalf("受控日志摘要应命中本次 WARN 事件：%v", logs)
 	}
 	attrs, _ := logItems[0]["attrs"].(string)

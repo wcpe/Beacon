@@ -19,7 +19,8 @@ type RecentEntry struct {
 }
 
 const (
-	recentLogCapacity = 200
+	// RecentLogCapacity 是当前进程内保留的告警与错误日志摘要总条数上限。
+	RecentLogCapacity = 200
 	recentMessageMax  = 512
 	recentAttrsMax    = 1024
 )
@@ -33,7 +34,7 @@ type recentLogStore struct {
 
 func newRecentLogStore(capacity int) *recentLogStore {
 	if capacity <= 0 {
-		capacity = recentLogCapacity
+		capacity = RecentLogCapacity
 	}
 	return &recentLogStore{entries: make([]RecentEntry, 0, capacity), capacity: capacity}
 }
@@ -70,7 +71,7 @@ func (s *recentLogStore) recent(limit int) []RecentEntry {
 	return out
 }
 
-var recentLogs = newRecentLogStore(recentLogCapacity)
+var recentLogs = newRecentLogStore(RecentLogCapacity)
 
 // Recent 返回最近的控制面 WARN/ERROR 日志摘要（最新在前，已脱敏并截断）。
 func Recent(limit int) []RecentEntry {
@@ -116,10 +117,10 @@ func (h *captureHandler) WithGroup(name string) slog.Handler {
 	return &captureHandler{next: h.next.WithGroup(name), store: h.store}
 }
 
-func clampRunes(value string, max int) string {
+func clampRunes(value string, maxRunes int) string {
 	runes := []rune(value)
-	if len(runes) <= max {
+	if len(runes) <= maxRunes {
 		return value
 	}
-	return string(runes[:max]) + "…"
+	return string(runes[:maxRunes]) + "…"
 }

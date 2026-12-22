@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -15,6 +16,8 @@ type ArchiveJobFilter struct {
 	Trigger  string
 	Page     int
 	PageSize int
+	// 诊断查询按收尾时间闭区间过滤，旧记录缺少收尾时间时回退到创建时间。
+	FinishedFrom, FinishedTo time.Time
 }
 
 // ArchiveJobRepository 提供归档任务表（archive_job / archive_job_item，落热库）的数据访问（FR-151）。
@@ -143,7 +146,7 @@ func (r *ArchiveJobRepository) RecentJobs(limit int) ([]model.ArchiveJob, error)
 	return jobs, nil
 }
 
-// List 按过滤 + 分页查任务（created_at 降序），返回本页与总数。
+// List 返回过滤后的当页与总数；默认按创建时间倒序，指定收尾窗口时按收尾时间倒序。
 func (r *ArchiveJobRepository) List(f ArchiveJobFilter) ([]model.ArchiveJob, int64, error) {
 	q := r.db.Model(&model.ArchiveJob{})
 	if f.Status != "" {
@@ -154,6 +157,13 @@ func (r *ArchiveJobRepository) List(f ArchiveJobFilter) ([]model.ArchiveJob, int
 	}
 	if f.Trigger != "" {
 		q = q.Where("trigger = ?", f.Trigger)
+	}
+	const finished = "COALESCE(finished_at, created_at)"
+	if !f.FinishedFrom.IsZero() {
+		q = q.Where(finished+" >= ?", f.FinishedFrom)
+	}
+	if !f.FinishedTo.IsZero() {
+		q = q.Where(finished+" <= ?", f.FinishedTo)
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
@@ -167,8 +177,12 @@ func (r *ArchiveJobRepository) List(f ArchiveJobFilter) ([]model.ArchiveJob, int
 	if size < 1 {
 		size = 20
 	}
+	order := "created_at DESC"
+	if !f.FinishedFrom.IsZero() || !f.FinishedTo.IsZero() {
+		order = finished + " DESC, id DESC"
+	}
 	var jobs []model.ArchiveJob
-	if err := q.Order("created_at DESC").
+	if err := q.Order(order).
 		Offset((page - 1) * size).Limit(size).Find(&jobs).Error; err != nil {
 		return nil, 0, err
 	}
