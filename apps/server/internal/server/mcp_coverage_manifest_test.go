@@ -79,7 +79,7 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "covered", Domain: "Agent设置", Reason: "读取命名空间默认和单服覆盖两级作用域的确认串、逐键来源和危险标记；仅回显受控数值和布尔值。", Tools: []string{"beacon.agent.settings.get"}, Keys: []string{
 		"GET /admin/v2/agent-settings",
 	}},
-	{Status: "covered", Domain: "MCP自查", Reason: "只查自身调用：认证主体固定 clientId，跨日分页前应用时间、工具、结果、风险、原因和危险过滤；省略参数、错误和来源地址。", Tools: []string{"beacon.invocations.own.list"}, Keys: []string{
+	{Status: "covered", Domain: "MCP自查", Reason: "本人只查自身调用，运维排障可按理由查看全局流水；不返回参数正文或来源地址，查看全局记录需写审计。", Tools: []string{"beacon.invocations.own.list", "beacon.invocations.list"}, Keys: []string{
 		"GET /admin/v2/mcp/invocations",
 	}},
 	{Status: "covered", Domain: "交付", Reason: "以原事件流的持久日志游标回放最近或新增事件，仅返回级别、目标、批次与时间；无无限连接或日志正文。", Tools: []string{"beacon.transfer.file-sync.events"}, Keys: []string{
@@ -412,7 +412,7 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "covered", Domain: "系统", Reason: "读取进程内更新阶段、进度及可回退状态，不返回地址、凭据或原始错误。", Tools: []string{"beacon.system.update.status"}, Keys: []string{
 		"GET /admin/v1/system/update",
 	}},
-	{Status: "covered", Domain: "系统", Reason: "读取连接池、长轮询、注册表、命令队列和丢弃计数的控制面快照。", Tools: []string{"beacon.system.observability.get"}, Keys: []string{
+	{Status: "covered", Domain: "系统", Reason: "读取连接池、长轮询、注册表、命令队列和丢弃计数的控制面快照；同源派生受控日志、近期错误、任务失败与运行时诊断摘要（均需理由与审计）。", Tools: []string{"beacon.system.observability.get", "beacon.system.logs.recent", "beacon.system.errors.recent", "beacon.system.tasks.failures", "beacon.system.runtime.diagnostic"}, Keys: []string{
 		"GET /admin/v1/system/observability",
 	}},
 	{Status: "covered", Domain: "系统", Reason: "返回版本、资源、运行时间、数据库连通性及能力开关，不回传连接地址或数据库异常原文。", Tools: []string{"beacon.system.status.get"}, Keys: []string{
@@ -730,7 +730,7 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "restricted", Domain: "Agent命令", Reason: "旧拓印差异入口固定拒绝直读，不能新开无授权通道；原主体凭有效申请消费摘要。", Tools: nil, Keys: []string{
 		"GET /admin/v1/imprints/{commandId}/diff",
 	}},
-	{Status: "restricted", Domain: "MCP自查", Reason: "仅允许本人按调用号查看安全摘要及审批终态引用。其他客户、原始正文、地址和全局调查证据不对 MCP 开放。", Tools: []string{"beacon.invocations.own.get"}, Keys: []string{
+	{Status: "covered", Domain: "MCP自查", Reason: "本人自查或运维排障查看调用详情；查看全局记录需填写理由并写审计，不返回参数正文与来源地址。", Tools: []string{"beacon.invocations.own.get", "beacon.invocations.get"}, Keys: []string{
 		"GET /admin/v2/mcp/invocations/{invocationId}",
 	}},
 	{Status: "restricted", Domain: "MCP自查", Reason: "完整部署详情只对管理面可见，MCP 不提供读取自身部署策略的工具。", Tools: nil, Keys: []string{
@@ -753,27 +753,23 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 		"POST /admin/v2/mcp-clients/{clientId}/revoke",
 		"POST /admin/v2/mcp-clients/{clientId}/rotate",
 	}},
-	{Status: "restricted", Domain: "历史", Reason: "管理台原始消息正文不可经 MCP 返回；仅提供元数据事实及已存在的受控申请、一次性授权消费，不能等价为正文导出。", Tools: []string{"beacon.history.messages.get", "beacon.messages.payload.request", "beacon.messages.payload.consume"}, Keys: []string{
+	{Status: "covered", Domain: "历史", Reason: "受控消息正文查看：MCP 工具要求填写查看理由、按观察范围校验并写专项审计，返回正文、哈希与大小；不再提供无理由直读。", Tools: []string{"beacon.history.messages.get", "beacon.messages.payload.request", "beacon.messages.payload.consume", "beacon.messages.payload.view"}, Keys: []string{
 		"POST /admin/v2/messages/{messageId}/payload",
 	}},
 	{Status: "restricted", Domain: "审批", Reason: "凭据明文边界：一次性 secret 兑换不向 MCP 工具返回明文，仍由人类审批与受控领取流程负责。", Tools: nil, Keys: []string{
 		"POST /admin/v2/approval-requests/{requestId}/credential-secret/redeem",
 		"POST /admin/v2/approvals/{id}/credential-secret/redeem",
 	}},
-	{Status: "restricted", Domain: "审批", Reason: "审批清单兼容入口，跨主体查看不属于自动化客户端权限。", Tools: []string{"beacon.approvals.own.list"}, Keys: []string{
+	{Status: "covered", Domain: "审批", Reason: "MCP 运维排障只读查看全局审批清单，脱敏投影且必须填写查看理由并写审计。", Tools: []string{"beacon.approvals.own.list", "beacon.approvals.list"}, Keys: []string{
 		"GET /admin/v2/approvals",
+		"GET /admin/v2/approval-requests",
 	}},
-	{Status: "restricted", Domain: "审批", Reason: "审批详情兼容入口，按请求编号核实原发起主体后仅返回脱敏视图。", Tools: []string{"beacon.approvals.own.get"}, Keys: []string{
+	{Status: "covered", Domain: "审批", Reason: "MCP 运维排障只读查看全局审批详情，脱敏投影且必须填写查看理由并写审计。", Tools: []string{"beacon.approvals.own.get", "beacon.approvals.get"}, Keys: []string{
 		"GET /admin/v2/approvals/{id}",
+		"GET /admin/v2/approval-requests/{requestId}",
 	}},
 	{Status: "restricted", Domain: "审批", Reason: "显式工具边界：通用审批入口不能代替领域工具，MCP 必须冻结领域 schema 后逐项申请。", Tools: nil, Keys: []string{
 		"POST /admin/v2/approval-requests",
-	}},
-	{Status: "restricted", Domain: "审批", Reason: "机器只查询本客户端发起的申请及其受控结果，不能获取其他主体的申请详情。", Tools: []string{"beacon.approvals.own.get"}, Keys: []string{
-		"GET /admin/v2/approval-requests/{requestId}",
-	}},
-	{Status: "restricted", Domain: "审批", Reason: "机器只查询本客户端发起的申请，跨主体审批收件箱仅限人工管理。", Tools: []string{"beacon.approvals.own.list"}, Keys: []string{
-		"GET /admin/v2/approval-requests",
 	}},
 	{Status: "restricted", Domain: "审计", Reason: "原始 JSON/CSV 包含审计详情和来源地址，不可透传；可用按条件分页的脱敏摘要及冷热游标分批读取。", Tools: []string{"beacon.audit.events.list"}, Keys: []string{
 		"GET /admin/v1/audits/export",
@@ -809,9 +805,11 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "restricted", Domain: "配置/文件/资产", Reason: "受管资产先验清单、归属和运行资格，沿用敏感规则、原因、实时读取和专项审计；MCP 只投影大小、类型和截断标记，不暴露正文。", Tools: []string{"beacon.assets.preview.summary"}, Keys: []string{
 		"POST /admin/v2/assets/preview",
 	}},
-	{Status: "restricted", Domain: "通知", Reason: "控制台通知是跨主体的操作员收件箱；不向机器提供全局消息、未读数或实时订阅。", Keys: []string{
+	{Status: "covered", Domain: "通知", Reason: "MCP 只读查看范围化、脱敏的通知摘要与未读数，需填写查看理由并写审计；不提供已读状态写入。", Tools: []string{"beacon.notifications.list", "beacon.notifications.unread-count"}, Keys: []string{
 		"GET /admin/v2/notifications",
 		"GET /admin/v2/notifications/unread-count",
+	}},
+	{Status: "restricted", Domain: "通知", Reason: "实时事件订阅需长连接推送，不映射为请求型 MCP 工具；MCP 使用只读列表或未读数轮询。", Keys: []string{
 		"GET /admin/v2/notifications/events",
 	}},
 	{Status: "restricted", Domain: "通知", Reason: "已读状态属于操作员，机器调用不能替操作员清除提醒。", Keys: []string{
@@ -871,6 +869,8 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 		"beacon.agent.settings.get",
 	}},
 	{Domain: "MCP自查", Mode: "读", Names: []string{
+		"beacon.invocations.get",
+		"beacon.invocations.list",
 		"beacon.invocations.own.get",
 		"beacon.invocations.own.list",
 	}},
@@ -947,6 +947,8 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 		"beacon.approvals.reject",
 	}},
 	{Domain: "审批", Mode: "读", Names: []string{
+		"beacon.approvals.get",
+		"beacon.approvals.list",
 		"beacon.approvals.own.get",
 		"beacon.approvals.own.list",
 	}},
@@ -1003,6 +1005,7 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 	}},
 	{Domain: "敏感内容", Mode: "读", Names: []string{
 		"beacon.assets.diff.summary",
+		"beacon.messages.payload.view",
 	}},
 	{Domain: "文件", Mode: "写", Names: []string{
 		"beacon.files.batch.delete",
@@ -1046,12 +1049,20 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 		"beacon.system.update.rollback",
 	}},
 	{Domain: "系统", Mode: "读", Names: []string{
+		"beacon.system.errors.recent",
+		"beacon.system.logs.recent",
 		"beacon.system.observability.get",
+		"beacon.system.runtime.diagnostic",
 		"beacon.system.settings.list",
 		"beacon.system.status.get",
+		"beacon.system.tasks.failures",
 		"beacon.system.update.check",
 		"beacon.system.update.proxy-test",
 		"beacon.system.update.status",
+	}},
+	{Domain: "通知", Mode: "读", Names: []string{
+		"beacon.notifications.list",
+		"beacon.notifications.unread-count",
 	}},
 	{Domain: "覆盖集", Mode: "写", Names: []string{
 		"beacon.override-sets.delete",

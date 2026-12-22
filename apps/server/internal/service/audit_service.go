@@ -71,6 +71,14 @@ func NewAuditService(repo *repository.AuditLogRepository) *AuditService {
 	return &AuditService{repo: repo}
 }
 
+// Create 追加一条审计记录（仅供服务层生成受控查看等审计事实使用）。
+func (s *AuditService) Create(entry *model.AuditLog) error {
+	if s == nil || s.repo == nil || entry == nil {
+		return apperr.ErrInternal
+	}
+	return s.repo.Create(entry)
+}
+
 // List 分页查询审计；规整 page/size 后委托仓库。
 func (s *AuditService) List(f repository.AuditFilter) ([]model.AuditLog, int64, error) {
 	if f.Page < 1 {

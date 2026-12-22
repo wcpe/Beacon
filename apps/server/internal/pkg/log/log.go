@@ -17,7 +17,7 @@ var levelVar = new(slog.LevelVar)
 func Setup(level string) {
 	levelVar.Set(parseLevel(level))
 	handler := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: levelVar})
-	slog.SetDefault(slog.New(handler))
+	slog.SetDefault(slog.New(&captureHandler{next: handler, store: recentLogs}))
 }
 
 // SetLevel 原子改变全局日志级别（运维热改 log.level 时调用，FR-61）。

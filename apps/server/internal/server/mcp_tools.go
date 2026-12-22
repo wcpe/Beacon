@@ -33,7 +33,9 @@ type MCPToolRegistry struct {
 	messages   *service.MessagePayloadService
 	// alerts 供告警事件处理工具（单条 / 批量）直执领域动作；只读列表走 reads.alertEvents。
 	alerts *service.AlertEventService
-	reads  MCPReadServices
+	// notifications 供通知中心只读摘要/未读数查询（需理由与审计）。
+	notifications *service.NotificationService
+	reads         MCPReadServices
 	// invocations 是工具调用流水写入方（FR-240，spec §3.1）；为 nil 时 middleware 不挂载，
 	// 既有单测与未装配路径零依赖、零行为变化。
 	invocations MCPInvocationRecorder
@@ -78,6 +80,11 @@ func (r *MCPToolRegistry) SetSensitiveReadServices(assets *service.AssetPreviewS
 
 // SetAlertEventService 接入告警事件处理工具（单条 / 批量直执 + 同事务写审计）。
 func (r *MCPToolRegistry) SetAlertEventService(alerts *service.AlertEventService) { r.alerts = alerts }
+
+// SetNotificationService 接入通知中心只读查询服务（MCP 仅提供范围化脱敏摘要与未读数）。
+func (r *MCPToolRegistry) SetNotificationService(notifications *service.NotificationService) {
+	r.notifications = notifications
+}
 
 // SetReadServices 接入 MCP 可公开的脱敏只读查询服务；不接 repository 或运行时内部对象。
 func (r *MCPToolRegistry) SetReadServices(reads MCPReadServices) { r.reads = reads }
@@ -127,6 +134,7 @@ func (r *MCPToolRegistry) NewMCPServer(principal auth.Principal) *mcp.Server {
 	r.registerAgentManagement(server, principal)
 	r.registerTransferManagement(server, principal)
 	r.registerObserveManagement(server, principal)
+	r.registerDiagnosticsAndNotifications(server, principal)
 	r.registerOperationsManagement(server, principal)
 	r.registerConfigDomainManagement(server, principal)
 	r.registerSpaceManagement(server, principal)

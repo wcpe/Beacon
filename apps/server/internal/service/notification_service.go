@@ -138,6 +138,11 @@ func (s *NotificationService) UnreadCount() (int64, error) {
 	return s.repo.UnreadCount()
 }
 
+// UnreadCountFiltered 返回符合范围/类型/级别筛选的未读条数。
+func (s *NotificationService) UnreadCountFiltered(filter repository.NotificationListFilter) (int64, error) {
+	return s.repo.UnreadCountFiltered(filter)
+}
+
 // MarkRead 单条已读（幂等：已读重读不报错、不重复推进时间；不存在报 NOT_FOUND）。
 // 低敏感操作不单独审计；提交成功后向 hub 发布变更（未读数变化）。
 func (s *NotificationService) MarkRead(id uint) (*model.Notification, error) {

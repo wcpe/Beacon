@@ -276,6 +276,28 @@ func (s *ApprovalService) ListPage(filter ApprovalListFilter, principal auth.Pri
 	})
 }
 
+// ListPageForOperator 供受控 MCP 排障视图读取全局审批队列（不按机器主体收窄）。
+// 调用方必须在 MCP 工具入口完成角色、必填理由与审计留痕，本方法只负责冻结条件分页查询。
+func (s *ApprovalService) ListPageForOperator(filter ApprovalListFilter) ([]model.ApprovalRequest, int64, error) {
+	return s.repo.ListPage(repository.ApprovalRequestListFilter{
+		Status: filter.Status, OperationKey: filter.OperationKey, RiskLevel: filter.RiskLevel,
+		RequesterType: filter.RequesterType, RequesterID: filter.RequesterID,
+		NamespaceID: filter.NamespaceID, GlobalOnly: filter.GlobalOnly, Keyword: filter.Keyword,
+		CreatedFrom: filter.CreatedFrom, CreatedTo: filter.CreatedTo,
+		ExpiresFrom: filter.ExpiresFrom, ExpiresTo: filter.ExpiresTo,
+		Page: filter.Page, PageSize: filter.PageSize,
+	})
+}
+
+// DetailForOperator 供受控 MCP 排障视图按公开 ID 或内部 ID 读取审批详情，不限制发起主体。
+func (s *ApprovalService) DetailForOperator(ref string) (model.ApprovalRequest, error) {
+	req, err := s.findByRef(ref)
+	if err != nil {
+		return model.ApprovalRequest{}, err
+	}
+	return *req, nil
+}
+
 // Detail 查询审批请求详情。
 func (s *ApprovalService) Detail(ref string, principal auth.Principal) (model.ApprovalRequest, error) {
 	principal = authNormalize(principal)

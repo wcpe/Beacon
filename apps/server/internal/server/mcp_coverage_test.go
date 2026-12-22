@@ -332,8 +332,8 @@ func TestMCPManagementCoverageTools(t *testing.T) {
 			t.Fatalf("profile=%s 存在未登记工具注册尝试：%v", profile, got)
 		}
 	}
-	if got := len(mcpToolCatalog); got != 248 {
-		t.Fatalf("登记工具数 %d 与逐项核实的工具数 248 不一致，请先核对业务映射", got)
+	if got := len(mcpToolCatalog); got != 259 {
+		t.Fatalf("登记工具数 %d 与逐项核实的工具数 259 不一致，请先核对业务映射", got)
 	}
 	t.Logf("FR-289 工具基线：%d 项；observer/automation 真实注册均与目录一致", len(mcpToolCatalog))
 }

@@ -72,6 +72,20 @@ var mcpCoreCatalog = []mcpToolSpec{
 	// 且**不透传 detail**（该列含状态前后与地址上下文），故定 low。
 	{Name: "beacon.alerts.events.list", RiskLevel: MCPRiskLow},
 
+	// 通知中心只读与排障诊断视图（自动化排障专用）：均要求填写查看理由并写审计；
+	// 只读、范围化/脱敏/截断，不开放原始日志或 pprof。
+	{Name: "beacon.notifications.list", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.notifications.unread-count", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.system.logs.recent", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.system.errors.recent", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.system.tasks.failures", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.system.runtime.diagnostic", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.invocations.list", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.invocations.get", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.approvals.list", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.approvals.get", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.messages.payload.view", RiskLevel: MCPRiskHigh, AutomationOnly: true},
+
 	// 交付编排只读（FR-245）：列表 / 详情 / 目标 / 影响 / 观察窗 / 事件六个工具无副作用、
 	// 返回均为有界投影（列表强制分页、详情只回摘要与计数、事件回有界条数）。
 	// **不带 AutomationOnly**：observer 与 automation 共用（对齐其余只读段）；
