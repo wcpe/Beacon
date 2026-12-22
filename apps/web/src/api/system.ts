@@ -111,8 +111,10 @@ export function fetchSettings(): Promise<{ items: SettingItem[] }> {
   return request('GET', '/admin/v1/settings')
 }
 
-export function updateSetting(key: string, value: string): Promise<{ ok: boolean }> {
-  return request('PUT', `/admin/v1/settings/${key}`, { value })
+export function updateSetting(key: string, value: string, approval?: { reason: string; idempotencyKey: string }): Promise<{ ok: boolean } | ApprovalTicket> {
+  const path = `/admin/v1/settings/${encodeURIComponent(key)}`
+  if (!approval) return request('PUT', path, { value })
+  return request('PUT', path, { value, reason: approval.reason }, { headers: { 'Idempotency-Key': approval.idempotencyKey } })
 }
 
 export function fetchHealthWeights(): Promise<HealthWeightsResponse> {

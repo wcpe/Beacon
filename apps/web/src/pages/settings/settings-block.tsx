@@ -1,7 +1,9 @@
-// 运行参数块：Legacy 热改项按前缀分组，逐行读取 / 编辑 / 保存（保存成功热更生效）。
+// 运行参数块：按前缀分组，普通项直接保存，高影响项提交审批并展示票据。
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
+import { randomId } from '../../lib/random-id'
 
 import { Gauge } from 'lucide-react'
 
@@ -31,7 +33,7 @@ import { ApiClientError, fetchSettings, updateSetting } from '../../api/system'
 const GROUPS: { key: string; prefixes: string[] }[] = [
   { key: 'sampling', prefixes: ['metric.'] },
   { key: 'health', prefixes: ['health.'] },
-  { key: 'longpoll', prefixes: ['longpoll.', 'alert.'] },
+  { key: 'longpoll', prefixes: ['longpoll.', 'alert.', 'connection.'] },
   { key: 'update', prefixes: ['update.', 'reverse-fetch.'] },
   { key: 'archive', prefixes: ['archive.'] },
   { key: 'other', prefixes: ['log.'] },
@@ -51,7 +53,8 @@ export default function SettingsBlock() {
   const queryClient = useQueryClient()
   const [editKey, setEditKey] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-  const [rowError, setRowError] = useState<string | null>(null)
+  const [reason, setReason] = useState('')
+  const [requestKey, setRequestKey] = useState('')
 
   const query = useQuery({
     queryKey: ['settings', 'list'],
@@ -59,15 +62,19 @@ export default function SettingsBlock() {
   })
 
   const mutation = useMutation({
-    mutationFn: ({ key, value }: { key: string; value: string }) => updateSetting(key, value),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['settings'] })
+    mutationFn: (item: SettingItem) => updateSetting(item.key, draft, item.dangerous
+      ? { reason: reason.trim(), idempotencyKey: requestKey }
+      : undefined),
+    onSuccess: async (result) => {
+      if ('approvalRequestId' in result) {
+        await queryClient.invalidateQueries({ queryKey: ['approvals'] })
+      } else {
+        await queryClient.invalidateQueries({ queryKey: ['settings'] })
+      }
       setEditKey(null)
     },
-    onError: (error) => {
-      setRowError(messageOf(error))
-    },
   })
+  const ticket = mutation.data && 'approvalRequestId' in mutation.data ? mutation.data : null
 
   // 按分组归拢
   const grouped = useMemo(() => {
@@ -82,9 +89,20 @@ export default function SettingsBlock() {
   }, [query.data])
 
   const startEdit = (item: SettingItem) => {
-    setRowError(null)
+    mutation.reset()
     setEditKey(item.key)
     setDraft(item.value)
+    setReason('')
+    setRequestKey(randomId())
+  }
+
+  // 失败后原样重试沿用幂等键；修改任一申请字段则视为新申请。
+  const revise = (setter: (value: string) => void, value: string) => {
+    if (mutation.isError) {
+      mutation.reset()
+      setRequestKey(randomId())
+    }
+    setter(value)
   }
 
   const renderValueCell = (item: SettingItem) => {
@@ -93,7 +111,7 @@ export default function SettingsBlock() {
     }
     if (item.valueType === 'bool') {
       return (
-        <Select value={draft} onValueChange={setDraft}>
+        <Select disabled={mutation.isPending} value={draft} onValueChange={(value) => { revise(setDraft, value) }}>
           <SelectTrigger className="w-28" aria-label={item.key}>
             <SelectValue />
           </SelectTrigger>
@@ -108,8 +126,9 @@ export default function SettingsBlock() {
       <Input
         aria-label={item.key}
         value={draft}
+        disabled={mutation.isPending}
         onChange={(e) => {
-          setDraft(e.target.value)
+          revise(setDraft, e.target.value)
         }}
         className="w-40"
       />
@@ -153,8 +172,26 @@ export default function SettingsBlock() {
                         <TableCell>
                           <div className="flex flex-col gap-1">
                             {renderValueCell(item)}
-                            {editKey === item.key && rowError !== null && (
-                              <span className="text-xs text-destructive">{rowError}</span>
+                            {editKey === item.key && item.dangerous && (
+                              <Input
+                                aria-label={t('system.resources.reason')}
+                                placeholder={t('system.resources.reason')}
+                                value={reason}
+                                disabled={mutation.isPending}
+                                onChange={(e) => { revise(setReason, e.target.value) }}
+                                className="w-40"
+                              />
+                            )}
+                            {editKey === item.key && mutation.isError && (
+                              <span role="alert" className="text-xs text-destructive">{messageOf(mutation.error)}</span>
+                            )}
+                            {ticket && mutation.variables?.key === item.key && (
+                              <div role="status" className="grid gap-1 text-xs">
+                                <span>{t(ticket.status === 'pending' ? 'system.resources.approvalCreated' : 'system.resources.approvalCheck')}</span>
+                                <Link className="text-brand hover:underline" to={`/approvals/${encodeURIComponent(ticket.approvalRequestId)}`}>
+                                  {t('system.resources.approvalLink')}
+                                </Link>
+                              </div>
                             )}
                           </div>
                         </TableCell>
@@ -172,6 +209,7 @@ export default function SettingsBlock() {
                               <Button
                                 size="sm"
                                 variant="ghost"
+                                disabled={mutation.isPending}
                                 onClick={() => {
                                   setEditKey(null)
                                 }}
@@ -180,20 +218,19 @@ export default function SettingsBlock() {
                               </Button>
                               <Button
                                 size="sm"
-                                disabled={mutation.isPending}
-                                onClick={() => {
-                                  mutation.mutate({ key: item.key, value: draft })
-                                }}
+                                disabled={mutation.isPending || (item.dangerous && reason.trim() === '')}
+                                onClick={() => { mutation.mutate(item) }}
                               >
-                                {mutation.isPending
-                                  ? t('system.settings.table.saving')
-                                  : t('system.settings.table.save')}
+                                {item.dangerous
+                                  ? t(mutation.isPending ? 'system.resources.submitting' : 'system.resources.submit')
+                                  : t(mutation.isPending ? 'system.settings.table.saving' : 'system.settings.table.save')}
                               </Button>
                             </div>
                           ) : (
                             <Button
                               size="sm"
                               variant="ghost"
+                              disabled={mutation.isPending}
                               onClick={() => {
                                 startEdit(item)
                               }}

@@ -41,12 +41,12 @@ export const system = {
       startup: 'Requires restart',
     },
     saved: 'Saved; hot-reload applied',
-    // Setting key descriptions (mirror backend settings_metadata.go)
+    // 配置项英文说明，与后端设置元数据保持一致。
     descs: {
       'health.degraded-after-sec':
         'Seconds without heartbeat before degraded (online→degraded); must be < ttl-sec',
       'health.ttl-sec': 'Seconds without heartbeat before lost (degraded→lost)',
-      'health.offline-grace-sec': 'Seconds after lost before offline',
+      'health.offline-grace-sec': 'Seconds from the last heartbeat until offline, not from the start of the lost state',
       'health.scan-interval-sec': 'Background health scan interval (seconds)',
       'metric.enabled':
         'Enable load metric sampler; when false, no sampling/cleanup (live aggregations still work)',
@@ -55,6 +55,9 @@ export const system = {
       'longpoll.max-hold-ms': 'Server long-poll hold cap (ms)',
       'alert.webhook-url': 'Alert webhook POST URL; empty disables webhook',
       'alert.webhook-timeout-ms': 'Webhook request timeout (ms)',
+      'alert.orphan-timeout-hours': 'Hours since the last alert before closing unresolved alerts for instances absent from both the registry and the active server directory',
+      'alert.health-repeat-interval-sec': 'Minimum time between alerts for the same outage (0–86400 seconds). Set to 0 to notify on every transition to lost or offline. No scheduled reminders.',
+      'connection.clock-skew-warn-sec': 'Clock skew warning threshold for connection reports (1–86399 seconds). The difference between send and receive times includes network delay.',
       'log.level': 'Log level: ERROR / WARN / INFO / DEBUG',
       'debug.lock-db-guard-enabled':
         'Runtime guard for DB access while holding a lock: logs an ERROR (never panics) on violation, for deadlock triage and regression checks; off by default',
@@ -72,6 +75,7 @@ export const system = {
       'delivery.upload-concurrency': 'Global concurrent delivery uploads',
       'delivery.download-concurrency': 'Global concurrent delivery downloads',
       'delivery.cleanup-interval-minutes': 'Blob cleanup interval (minutes)',
+      'delivery.min-agent-version': 'Minimum agent version for delivery commands. Older agents and agents without a version are rejected. Leave blank to skip the check.',
       'archive.retention-days.metric-sample': 'Hot retention days for metric_sample',
       'archive.retention-days.health-snapshot': 'Hot retention days for health_snapshot',
       'archive.retention-days.sched-decision': 'Hot retention days for sched_decision',

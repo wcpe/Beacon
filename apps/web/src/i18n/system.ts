@@ -44,7 +44,7 @@ export const system = {
     descs: {
       'health.degraded-after-sec': '超过多少秒未收到心跳即判亚健康（online→degraded），须小于 ttl-sec',
       'health.ttl-sec': '超过多少秒未收到心跳即判失联（degraded→lost）',
-      'health.offline-grace-sec': 'lost 后多久转 offline（秒）',
+      'health.offline-grace-sec': '从最后一次心跳起算，超过多少秒判定离线（不是从失联时起算）',
       'health.scan-interval-sec': '后台健康扫描周期（秒）',
       'metric.enabled': '是否启用负载指标采样器；false 时不采样、不清理（实时聚合端点仍可用）',
       'metric.sample-interval-sec': '采样间隔（秒）：每隔多少秒对在线实例采一次样落库',
@@ -52,6 +52,9 @@ export const system = {
       'longpoll.max-hold-ms': '服务端长轮询挂起上限（毫秒）；实际取 min(客户端 timeoutMs, 此值)',
       'alert.webhook-url': '告警 POST 目标 URL；留空则不启用 webhook 通道（仅站内信）',
       'alert.webhook-timeout-ms': '单次 webhook 请求超时（毫秒）',
+      'alert.orphan-timeout-hours': '实例已从注册表和活动目录消失时，距最近触发多少小时后自动关闭其未处理告警',
+      'alert.health-repeat-interval-sec': '同一次失联的提醒间隔（0～86400 秒）。0 表示每次进入失联或离线都提醒，不定时重发。',
+      'connection.clock-skew-warn-sec': '连接上报的钟差告警阈值（1～86399 秒）。发送与接收的时间差包含传输延迟。',
       'log.level': '日志级别：ERROR / WARN / INFO / DEBUG',
       'debug.lock-db-guard-enabled':
         '「持锁期间 DB 访问」运行时守卫：开启时命中即记 ERROR 日志（不 panic），用于排查死锁与回归验证；默认关',
@@ -71,6 +74,7 @@ export const system = {
       'delivery.upload-concurrency': '交付流式上传全局并发上限（同时进行的 PUT 流数），超限新上传返回 429',
       'delivery.download-concurrency': '交付流式下载全局并发上限（同时进行的 GET 流数），超限新下载返回 429',
       'delivery.cleanup-interval-minutes': '交付中转 blob 后台清理周期（分钟）',
+      'delivery.min-agent-version': '交付命令要求的最低 Agent 版本。低于此版本或未上报版本时拒绝下发；留空不校验。',
       'archive.retention-days.metric-sample': '指标批（metric_sample）热库保留天数；到期后归档并从热库删除',
       'archive.retention-days.health-snapshot': '健康快照（health_snapshot）热库保留天数；到期后归档并从热库删除',
       'archive.retention-days.sched-decision': '调度决策（sched_decision）热库保留天数；到期后归档并从热库删除',

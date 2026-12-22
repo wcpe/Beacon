@@ -685,11 +685,13 @@ async function batchReject(info: MockRequestInfo): Promise<Response> {
 // 资源域的申请与审批中心使用同一票据；仅当审批执行完成才实际更新模拟数据。
 const resourceEffects = new WeakMap<ApprovalRequest, () => void>()
 
-export function createResourceApproval(operationKey: string, namespaceId: number, reason: string, summary: string, apply: () => void): Response {
+export function createResourceApproval(operationKey: string, target: number | { resourceType: string; resourceId: string }, reason: string, summary: string, apply: () => void): Response {
   const state = getApprovalState()
   const ordinal = 10_000 + state.rows.length
   const requestId = `apr_resource_${String(ordinal)}`
-  const row = makeApproval({ ordinal, requestId, operationKey, resourceType: 'namespace', resourceId: String(namespaceId),
+  const namespaceId = typeof target === 'number' ? target : null
+  const resource = typeof target === 'number' ? { resourceType: 'namespace', resourceId: String(target) } : target
+  const row = makeApproval({ ordinal, requestId, operationKey, ...resource,
     requestReason: reason, riskLevel: 'high', status: 'pending', requesterType: 'human', requesterId: 'admin', namespaceId,
     safeSummary: summary, ageMs: 0 })
   state.rows.unshift(row)

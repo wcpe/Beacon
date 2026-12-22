@@ -101,4 +101,6 @@ export interface SettingItem {
   default: string
   desc: string
   isStartup: boolean
+  /** 是否须填写原因并提交统一审批，由服务端设置白名单决定。 */
+  dangerous: boolean
 }

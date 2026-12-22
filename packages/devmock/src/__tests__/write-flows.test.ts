@@ -219,26 +219,56 @@ describe('场景切换与重置', () => {
 })
 
 describe('Legacy 运维设置契约', () => {
-  it('返回服务端白名单对应的 40 项设置并包含新增 8 项', async () => {
+  it('返回与服务端一致的 44 项热设置及其审批标记', async () => {
     const { status, json } = await callJson('GET', '/admin/v1/settings')
-    const items = (json as { items: { key: string }[] }).items
-    const keys = new Set(items.map((item) => item.key))
-    const newlySyncedKeys = [
-      'undo.window-hours',
-      'identity.conflict-window-sec',
-      'delivery.approver-separation-enabled',
-      'delivery.blob-retention-days',
-      'delivery.blob-capacity-bytes',
-      'delivery.upload-concurrency',
-      'delivery.download-concurrency',
-      'delivery.cleanup-interval-minutes',
+    const items = (json as { items: { key: string; dangerous: boolean }[] }).items
+    const directKeys = [
+      'metric.enabled', 'log.level', 'debug.lock-db-guard-enabled', 'reverse-fetch.max-file-bytes',
+      'undo.window-hours', 'identity.conflict-window-sec', 'delivery.approver-separation-enabled',
+      'delivery.blob-retention-days', 'delivery.blob-capacity-bytes', 'delivery.upload-concurrency',
+      'delivery.download-concurrency', 'delivery.cleanup-interval-minutes', 'delivery.min-agent-version',
+      'archive.batch-rows', 'archive.batch-interval-ms', 'archive.verify-sample-size', 'archive.cold-query-max-days',
     ]
-
+    const approvalKeys = [
+      'health.degraded-after-sec', 'health.ttl-sec', 'health.offline-grace-sec', 'health.scan-interval-sec',
+      'metric.sample-interval-sec', 'metric.retention-hours', 'longpoll.max-hold-ms',
+      'alert.webhook-url', 'alert.webhook-timeout-ms', 'alert.orphan-timeout-hours',
+      'alert.health-repeat-interval-sec', 'connection.clock-skew-warn-sec',
+      'update.proxy-url', 'update.channel', 'update.auto-check-enabled', 'update.check-interval-hours',
+      'archive.auto-enabled', 'archive.schedule-hour-utc', 'archive.retention-days.metric-sample',
+      'archive.retention-days.health-snapshot', 'archive.retention-days.sched-decision', 'archive.retention-days.conn-detail',
+      'archive.retention-days.msg-trace', 'archive.retention-days.msg-payload', 'archive.retention-days.audit',
+      'archive.retention-days.mcp-invocation', 'archive.retention-days.alert-event',
+    ]
     expect(status).toBe(200)
-    expect(items).toHaveLength(40)
-    for (const key of newlySyncedKeys) {
-      expect(keys.has(key), `缺少设置项 ${key}`).toBe(true)
+    expect(items).toHaveLength(44)
+    const flags = new Map(items.map((item) => [item.key, item.dangerous]))
+    for (const key of directKeys) expect(flags.get(key), key).toBe(false)
+    for (const key of approvalKeys) expect(flags.get(key), key).toBe(true)
+    for (const key of ['alert.health-repeat-interval-sec', 'connection.clock-skew-warn-sec']) {
+      expect(items.find((item) => item.key === key)).toMatchObject({
+        value: '300', default: '300', valueType: 'int', dangerous: true,
+      })
     }
+    expect(items.find((item) => item.key === 'debug.lock-db-guard-enabled')).toMatchObject({ valueType: 'bool', default: 'false' })
+    expect(items.find((item) => item.key === 'delivery.min-agent-version')).toMatchObject({ valueType: 'string', default: '' })
+    expect(items.some((item) => item.key.startsWith('database.'))).toBe(false)
+  })
+
+  it.each([
+    ['alert.health-repeat-interval-sec', '0'],
+    ['connection.clock-skew-warn-sec', '1'],
+  ])('高影响阈值 %s 要求原因、幂等键和整数值，合法申请只返回审批票据', async (key, value) => {
+    const path = `/admin/v1/settings/${key}`
+    const headers = { 'Idempotency-Key': SUBMIT_KEY }
+    const body = { value, reason: '调整阈值' }
+    expect((await callJson('PUT', path, body)).status).toBe(400)
+    expect((await callJson('PUT', path, { value, reason: ' ' }, headers)).status).toBe(400)
+    expect((await callJson('PUT', path, { ...body, value: '1.5' }, headers)).status).toBe(400)
+    const ticket = await callJson('PUT', path, body, headers)
+    expect(ticket.status).toBe(202)
+    expect(ticket.json).toMatchObject({ status: 'pending', operationKey: 'settings.update.dangerous' })
+    expect((ticket.json as { approvalRequestId: string }).approvalRequestId).toMatch(/\S/)
   })
 })
 
