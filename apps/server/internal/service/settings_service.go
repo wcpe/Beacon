@@ -301,6 +301,7 @@ type SettingView struct {
 	Default   string `json:"default"`
 	Desc      string `json:"desc"`
 	IsStartup bool   `json:"isStartup"` // 恒 false：白名单内皆热改项；启动 / 安全项绝不进 store / API
+	Dangerous bool   `json:"dangerous"` // 与写入入口共用审批规则，页面据此要求填写申请原因。
 }
 
 // List 返回全部热改项当前值 + 类型 + 默认 + 说明（按 key 字典序，供前端稳定渲染）。
@@ -320,7 +321,7 @@ func (s *SettingsService) List() []SettingView {
 		}
 		views = append(views, SettingView{
 			Key: key, Value: value, ValueType: meta.valueType,
-			Default: meta.defaultFromConfig(config.Default()), Desc: meta.desc, IsStartup: false,
+			Default: meta.defaultFromConfig(config.Default()), Desc: meta.desc, IsStartup: false, Dangerous: SettingDangerous(key),
 		})
 	}
 	return views

@@ -1,8 +1,11 @@
 package service
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/config"
@@ -13,7 +16,7 @@ import (
 // TestUpdateRejectsNonWhitelistKey 白名单外 key 写被拒（启动 / 安全项绝不进 store，FR-61）。
 func TestUpdateRejectsNonWhitelistKey(t *testing.T) {
 	svc, _ := newTestSettingsService(t)
-	for _, key := range []string{"http-addr", "auth.password", "agent-token", "database.dsn", "不存在的key"} {
+	for _, key := range []string{"http-addr", "auth.password", "agent-token", "database.dsn", "database.max-open-conns", "database.max-idle-conns", "不存在的key"} {
 		if err := svc.Update(key, "x", "admin", "127.0.0.1"); err != apperr.ErrSettingKeyNotAllowed {
 			t.Fatalf("非白名单 key %q 应被拒 ErrSettingKeyNotAllowed，实际 %v", key, err)
 		}
@@ -131,6 +134,56 @@ func TestSeedFromConfigOnlyFillsMissing(t *testing.T) {
 	}
 }
 
+// 首启按文件填入阈值（含合法的零值），之后仅审批成功才能更新，重启不得被文件覆盖。
+func TestOpsThresholdSettings(t *testing.T) {
+	cfg := config.Default()
+	if err := yaml.Unmarshal([]byte("alert:\n  health-repeat-interval-sec: 0\nconnection:\n  clock-skew-warn-sec: 1\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		key       string
+		seed, max int
+		invalid   []string
+	}{
+		{"alert.health-repeat-interval-sec", 0, 86400, []string{"-1", "86401", "0.5"}},
+		{"connection.clock-skew-warn-sec", 1, 86399, []string{"0", "86400", "x"}},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			svc, db := newTestSettingsService(t)
+			if svc.GetInt(tc.key) != 300 || !SettingDangerous(tc.key) {
+				t.Fatal("阈值默认应为 300 秒且需要审批")
+			}
+			if err := svc.SeedFromConfig(cfg); err != nil || svc.GetInt(tc.key) != tc.seed {
+				t.Fatalf("未使用文件提供的首启种子 %d：%v", tc.seed, err)
+			}
+			if err := svc.Update(tc.key, "60", "admin", ""); err != apperr.ErrForbidden {
+				t.Fatalf("高影响设置应拒绝直接写，实际 %v", err)
+			}
+			for _, value := range tc.invalid {
+				if err := applySettingUpdateForTest(svc, tc.key, value, "admin", ""); err != apperr.ErrSettingValueInvalid || svc.GetInt(tc.key) != tc.seed {
+					t.Fatalf("越界或非整数值 %q 不应修改设置，实际 %v", value, err)
+				}
+			}
+			for _, value := range []int{tc.seed, tc.max} {
+				if err := applySettingUpdateForTest(svc, tc.key, strconv.Itoa(value), "admin", ""); err != nil || svc.GetInt(tc.key) != value {
+					t.Fatalf("审批执行后应立即读到边界值 %d：%v", value, err)
+				}
+			}
+			var count int64
+			if err := db.Model(&model.AuditLog{}).Where("action = ? AND target_ref = ?", model.ActionSettingsUpdate, tc.key).Count(&count).Error; err != nil || count != 2 {
+				t.Fatalf("仅两次合法更新应写审计，实际 %d：%v", count, err)
+			}
+			restarted, err := NewSettingsService(db, svc.repo, svc.auditRepo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := restarted.SeedFromConfig(cfg); err != nil || restarted.GetInt(tc.key) != tc.max {
+				t.Fatalf("重启后应保留审批生效值：%v", err)
+			}
+		})
+	}
+}
+
 // TestSeedFromConfigNormalizesLegacyUpdateChannel 首次种子即将旧更新渠道归一为 stable，并同步缓存、API 视图与持久化值。
 func TestSeedFromConfigNormalizesLegacyUpdateChannel(t *testing.T) {
 	svc, db := newTestSettingsService(t)
@@ -171,7 +224,7 @@ func TestListCoversAllHotKeys(t *testing.T) {
 	if len(views) != len(settingsWhitelist) {
 		t.Fatalf("List 应覆盖全部 %d 个热改项，实际 %d", len(settingsWhitelist), len(views))
 	}
-	// 40 项 = ADR-0038 的 12 项 + FR-98 新增 update.proxy-url + FR-101 新增 update 渠道/自动检查/检查周期 3 项
+	// 44 项 = ADR-0038 的 12 项 + FR-98 新增 update.proxy-url + FR-101 新增 update 渠道/自动检查/检查周期 3 项
 	// + FR-116 新增 undo.window-hours（配置操作可撤回时间窗）+ FR-151 新增 13 个 archive.* 策略键（见 ADR-0066）
 	// + FR-177 新增 identity.conflict-window-sec（并发身份冲突检测窗口）
 	// + FR-162 新增 delivery.approver-separation-enabled（变更单审批职责分离开关）。
@@ -181,8 +234,9 @@ func TestListCoversAllHotKeys(t *testing.T) {
 	// + 新增 archive.retention-days.alert-event（告警事件表纳入归档域，仅归档 resolved 行）。
 	// + FR-264 新增 delivery.min-agent-version（交付能力最低 agent 版本守卫下限）。
 	// + P0 死锁防回归新增 debug.lock-db-guard-enabled（锁内 DB 访问运行时守卫开关）。
-	if len(views) != 42 {
-		t.Fatalf("热改白名单应为 42 项，实际 %d", len(views))
+	// + FR-302 新增失联重复提醒间隔与连接钟差告警阈值。
+	if len(views) != 44 {
+		t.Fatalf("热改白名单应为 44 项，实际 %d", len(views))
 	}
 	for _, v := range views {
 		if v.IsStartup {

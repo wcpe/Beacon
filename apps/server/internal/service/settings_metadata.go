@@ -23,8 +23,10 @@ const (
 	SettingAlertWebhookTimeoutMs   = "alert.webhook-timeout-ms"
 	// 失联孤儿告警自动关闭阈值（小时）：实例既不在运行时注册表、也不在 server 表活动目录，
 	// 且其未处理告警最近触发已超此时长，才被后台清理器自动消解（真机降噪，见 docs/specs/alert-dedup-and-auto-resolve.md）。
-	SettingAlertOrphanTimeoutHours = "alert.orphan-timeout-hours"
-	SettingLogLevel                = "log.level"
+	SettingAlertOrphanTimeoutHours      = "alert.orphan-timeout-hours"
+	SettingAlertHealthRepeatIntervalSec = "alert.health-repeat-interval-sec"
+	SettingConnectionClockSkewWarnSec   = "connection.clock-skew-warn-sec"
+	SettingLogLevel                     = "log.level"
 	// SettingLockDBGuardEnabled 「持锁期间 DB 访问」运行时守卫开关（P0 死锁防回归，2026-10-10）：
 	// 开启时每次 DB 访问都判定「发起者是否正持有受观测锁」，命中即记 ERROR 日志（不 panic）。
 	// 默认关：它是**诊断开关**，不是常规防护——常规防护由 store 层的连接等待预算承担
@@ -175,7 +177,7 @@ var settingsWhitelist = map[string]settingMeta{
 		defaultFromConfig: func(c config.Config) string { return strconv.Itoa(c.Health.TTLSec) },
 	},
 	SettingHealthOfflineGraceSec: {
-		valueType: model.SettingValueTypeInt, desc: "lost 后多久转 offline（秒）",
+		valueType: model.SettingValueTypeInt, desc: "从最后一次心跳起算，超过多少秒判定离线（不是从失联时起算）",
 		min: 1, max: 604800,
 		defaultFromConfig: func(c config.Config) string { return strconv.Itoa(c.Health.OfflineGraceSec) },
 	},
@@ -217,6 +219,16 @@ var settingsWhitelist = map[string]settingMeta{
 		valueType: model.SettingValueTypeInt, desc: "失联孤儿告警自动关闭阈值（小时）：实例不在运行时注册表、也不在 server 表活动目录，且未处理告警最近触发已超此时长才自动消解",
 		min: 1, max: 8760, // 1 小时 ~ 1 年
 		defaultFromConfig: func(c config.Config) string { return strconv.Itoa(c.Alert.OrphanTimeoutHours) },
+	},
+	SettingAlertHealthRepeatIntervalSec: {
+		valueType: model.SettingValueTypeInt, desc: "同一次失联的提醒间隔（0～86400 秒）。0 表示每次进入失联或离线都提醒，不定时重发。",
+		min: 0, max: config.MaxHealthRepeatIntervalSec,
+		defaultFromConfig: func(c config.Config) string { return strconv.Itoa(c.Alert.HealthRepeatIntervalSec) },
+	},
+	SettingConnectionClockSkewWarnSec: {
+		valueType: model.SettingValueTypeInt, desc: "连接上报的钟差告警阈值（1～86399 秒）。发送与接收的时间差包含传输延迟。",
+		min: 1, max: config.MaxClockSkewWarnSec,
+		defaultFromConfig: func(c config.Config) string { return strconv.Itoa(c.Connection.ClockSkewWarnSec) },
 	},
 	SettingLogLevel: {
 		valueType: model.SettingValueTypeString, desc: "日志级别：ERROR / WARN / INFO / DEBUG",
@@ -396,8 +408,8 @@ var dangerousSettingKeys = map[string]struct{}{
 	SettingAlertWebhookURL: {}, SettingAlertWebhookTimeoutMs: {}, SettingUpdateProxyURL: {}, SettingUpdateChannel: {},
 	// 失联孤儿告警自动关闭阈值：调小会让「外部删除的实例告警」更快被自动消解（影响运维可见范围），
 	// 故与保留期类阈值同口径纳入高影响设置、改动走审批 + 审计。
-	SettingAlertOrphanTimeoutHours: {},
-	SettingUpdateAutoCheckEnabled:  {}, SettingUpdateCheckIntervalHours: {},
+	SettingAlertOrphanTimeoutHours: {}, SettingAlertHealthRepeatIntervalSec: {}, SettingConnectionClockSkewWarnSec: {},
+	SettingUpdateAutoCheckEnabled: {}, SettingUpdateCheckIntervalHours: {},
 	SettingArchiveRetentionMetricSample: {}, SettingArchiveRetentionHealthSnapshot: {}, SettingArchiveRetentionSchedDecision: {},
 	SettingArchiveRetentionConnDetail: {}, SettingArchiveRetentionMsgTrace: {}, SettingArchiveRetentionMsgPayload: {},
 	SettingArchiveRetentionAudit: {}, SettingArchiveRetentionMCPInvocation: {}, SettingArchiveRetentionAlertEvent: {},

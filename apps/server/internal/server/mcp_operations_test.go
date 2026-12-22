@@ -139,6 +139,37 @@ func TestMCPOperationsSettingsAndCredentials(t *testing.T) {
 	observeRejected(t, srv, "system.settings.list", map[string]any{"page": -1})
 }
 
+// 验证新增提醒阈值走现有高影响设置链路，提审本身不改变消费者读到的值。
+func TestMCPOperationsWarningSettings(t *testing.T) {
+	f, _ := newDevelopmentMCPFixture(t)
+	settings := f.registry.settings
+	if err := settings.SeedFromConfig(config.Default()); err != nil {
+		t.Fatal(err)
+	}
+	srv := f.server(t)
+	rows := mcpItems(t, observeOK(t, srv, "system.settings.list", map[string]any{"pageSize": 100}))
+	worker := service.NewApprovalWorker(f.registry.approvals)
+	for _, key := range []string{"alert.health-repeat-interval-sec", "connection.clock-skew-warn-sec"} {
+		index := slices.IndexFunc(rows, func(row map[string]any) bool { return row["key"] == key })
+		if index < 0 || rows[index]["dangerous"] != true || rows[index]["directAllowed"] != false {
+			t.Fatalf("%s 应在高影响设置中展示且禁止直写", key)
+		}
+		observeRejected(t, srv, "system.settings.update", map[string]any{"key": key, "value": "90"})
+		view := observeOK(t, srv, "system.settings.update-dangerous", map[string]any{
+			"key": key, "value": "90", "reason": "调整告警阈值", "idempotencyKey": "warn-" + key,
+		})
+		if view["status"] != model.ApprovalStatusExecuting || settings.GetInt(key) != 300 {
+			t.Fatalf("%s 在执行前应沿用默认值", key)
+		}
+		if n, err := worker.RunOnce(); err != nil || n != 1 || settings.GetInt(key) != 90 {
+			t.Fatalf("%s 提交后设置缓存未更新：%d，%v", key, n, err)
+		}
+	}
+	if got := len(f.auditClientIPs(t, model.ActionSettingsUpdate)); got != 2 {
+		t.Fatalf("两项设置变更应恰好记录两条审计，实际 %d", got)
+	}
+}
+
 func TestMCPOperationsSystemAndUpdates(t *testing.T) {
 	f, core := newMCPOperationsFixture(t)
 	srv := f.server(t)

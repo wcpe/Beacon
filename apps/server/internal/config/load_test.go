@@ -2,6 +2,8 @@ package config
 
 import (
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -44,6 +46,107 @@ func TestEnvOverride(t *testing.T) {
 	}
 	if cfg.Log.Level != "DEBUG" {
 		t.Errorf("环境变量未覆盖日志级别，实际 %q", cfg.Log.Level)
+	}
+}
+
+func TestDatabasePoolEnv(t *testing.T) {
+	setAuthEnv(t)
+	const open, idle = "BEACON_DB_MAX_OPEN_CONNS", "BEACON_DB_MAX_IDLE_CONNS"
+	for _, key := range []string{open, idle} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.yml")
+	if err := os.WriteFile(path, []byte("database:\n  max-open-conns: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(path string, wantOpen, wantIdle int) {
+		t.Helper()
+		cfg, err := Load(path)
+		if err != nil || cfg.Database.MaxOpenConns != wantOpen || cfg.Database.MaxIdleConns != wantIdle {
+			t.Fatalf("期望连接池 %d/%d，实际 %d/%d，错误 %v", wantOpen, wantIdle, cfg.Database.MaxOpenConns, cfg.Database.MaxIdleConns, err)
+		}
+	}
+	check("", 4, 2)
+	check(path, 1, 2) // 旧文件只指定单连接，沿用连接池在运行期限制空闲数的行为。
+	t.Setenv(open, "8")
+	check(path, 8, 2)
+	t.Setenv(idle, "0")
+	check(path, 8, 0)
+	t.Setenv(idle, "8")
+	check(path, 8, 8)
+}
+
+func TestDatabasePoolEnvRejectsInvalid(t *testing.T) {
+	setAuthEnv(t)
+	const open, idle = "BEACON_DB_MAX_OPEN_CONNS", "BEACON_DB_MAX_IDLE_CONNS"
+	const secret = "sensitive-dsn"
+	t.Setenv("BEACON_DB_DSN", secret)
+	t.Setenv(open, "4")
+	t.Setenv(idle, "2")
+	for _, tc := range []struct{ key, value string }{
+		{open, ""}, {open, "0"}, {open, "-1"}, {open, "1.5"}, {open, secret},
+		{idle, ""}, {idle, "-1"}, {idle, "5"}, {idle, "999999999999999999999"}, {idle, secret},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			if _, err := Load(""); err == nil || !strings.Contains(err.Error(), tc.key) || strings.Contains(err.Error(), secret) {
+				t.Fatal("应拒绝非法覆盖，错误须标出环境变量名且不含原始值或连接串")
+			}
+		})
+	}
+}
+
+func TestIsSingleConnectionSQLiteFile(t *testing.T) {
+	for _, tc := range []struct {
+		driver, dsn string
+		open        int
+		warn        bool
+	}{
+		{"sqlite", "beacon.db", 1, true},
+		{"sqlite", "file:/data/main.db?cache=shared", 1, true},
+		{"sqlite", "file:memory.db?mode=rwc", 1, true},
+		{"sqlite", "beacon.db", 4, false},
+		{"sqlite", "", 1, false},
+		{"sqlite", ":memory:", 1, false},
+		{"sqlite", "file::memory:?cache=shared", 1, false},
+		{"sqlite", "file:tests?cache=shared&mode=memory", 1, false},
+		{"mysql", "db", 1, false},
+	} {
+		db := DatabaseConfig{Driver: tc.driver, DSN: tc.dsn, MaxOpenConns: tc.open}
+		if db.IsSingleConnectionSQLiteFile() != tc.warn {
+			t.Errorf("驱动 %s、上限 %d、测试库 %q 的单连接提示应为 %t", tc.driver, tc.open, tc.dsn, tc.warn)
+		}
+	}
+}
+
+func TestOpsThresholdsYAML(t *testing.T) {
+	setAuthEnv(t)
+	path := filepath.Join(t.TempDir(), "config.yml")
+	for _, tc := range []struct {
+		section, key, value string
+		valid               bool
+	}{
+		{"alert", "health-repeat-interval-sec", "0", true},
+		{"alert", "health-repeat-interval-sec", "86400", true},
+		{"alert", "health-repeat-interval-sec", "-1", false},
+		{"alert", "health-repeat-interval-sec", "86401", false},
+		{"alert", "health-repeat-interval-sec", "0.5", false},
+		{"connection", "clock-skew-warn-sec", "1", true},
+		{"connection", "clock-skew-warn-sec", "86399", true},
+		{"connection", "clock-skew-warn-sec", "0", false},
+		{"connection", "clock-skew-warn-sec", "86400", false},
+		{"connection", "clock-skew-warn-sec", "null", false},
+	} {
+		if err := os.WriteFile(path, []byte(tc.section+":\n  "+tc.key+": "+tc.value+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(path)
+		if (err == nil) != tc.valid || (err != nil && !strings.Contains(err.Error(), tc.section+"."+tc.key)) {
+			t.Errorf("%s.%s=%s 合法性应为 %t，实际错误 %v", tc.section, tc.key, tc.value, tc.valid, err)
+		}
 	}
 }
 

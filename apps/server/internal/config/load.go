@@ -55,7 +55,37 @@ func applyEnv(cfg *Config) error {
 		cfg.DevelopmentMode = parsed
 	}
 	applyRuntimeEnv(cfg)
+	return applyPoolEnv(&cfg.Database)
+}
+
+// applyPoolEnv 只校验显式覆盖；旧文件仅调低打开数时，仍由连接池自动限制实际空闲数。
+func applyPoolEnv(db *DatabaseConfig) error {
+	if raw, ok := os.LookupEnv("BEACON_DB_MAX_OPEN_CONNS"); ok {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			return fmt.Errorf("配置校验失败: BEACON_DB_MAX_OPEN_CONNS 必须是正整数")
+		}
+		db.MaxOpenConns = n
+	}
+	if raw, ok := os.LookupEnv("BEACON_DB_MAX_IDLE_CONNS"); ok {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || (db.MaxOpenConns > 0 && n > db.MaxOpenConns) {
+			return fmt.Errorf("配置校验失败: BEACON_DB_MAX_IDLE_CONNS 必须是非负整数且不得超过最大打开连接数")
+		}
+		db.MaxIdleConns = n
+	}
 	return nil
+}
+
+// IsSingleConnectionSQLiteFile 仅标记单连接的文件库，避免对内存库给出增加连接数的误导建议。
+func (db DatabaseConfig) IsSingleConnectionSQLiteFile() bool {
+	if db.Driver != "sqlite" || db.MaxOpenConns != 1 {
+		return false
+	}
+	path, query, _ := strings.Cut(strings.TrimSpace(db.DSN), "?")
+	path = strings.TrimPrefix(path, "file:")
+	params, _ := url.ParseQuery(query)
+	return path != "" && path != ":memory:" && params.Get("mode") != "memory"
 }
 
 // applyRuntimeEnv 覆盖其余运行配置，保留既有各字段的解析语义。
@@ -151,16 +181,28 @@ func applyRuntimeEnv(cfg *Config) {
 	}
 }
 
-// UnmarshalYAML 只接受显式布尔值的 development-mode，防止旧版 YAML 的 yes、on 或空值被猜成部署策略。
+// UnmarshalYAML 严格核对开发模式和告警阈值的类型，避免隐式布尔、空值或小数截断改变策略。
 func (c *Config) UnmarshalYAML(node *yaml.Node) error {
-	var mode struct {
+	var raw struct {
 		Development yaml.Node `yaml:"development-mode"`
+		Alert       struct {
+			Repeat yaml.Node `yaml:"health-repeat-interval-sec"`
+		} `yaml:"alert"`
+		Connection struct {
+			Skew yaml.Node `yaml:"clock-skew-warn-sec"`
+		} `yaml:"connection"`
 	}
-	if err := node.Decode(&mode); err != nil {
+	if err := node.Decode(&raw); err != nil {
 		return err
 	}
-	if mode.Development.Kind != 0 && mode.Development.ShortTag() != "!!bool" {
+	if raw.Development.Kind != 0 && raw.Development.ShortTag() != "!!bool" {
 		return fmt.Errorf("development-mode 必须是布尔值（true 或 false）")
+	}
+	if v := raw.Alert.Repeat; v.Kind != 0 && v.ShortTag() != "!!int" {
+		return fmt.Errorf("alert.health-repeat-interval-sec 必须是整数")
+	}
+	if v := raw.Connection.Skew; v.Kind != 0 && v.ShortTag() != "!!int" {
+		return fmt.Errorf("connection.clock-skew-warn-sec 必须是整数")
 	}
 	type plain Config
 	return node.Decode((*plain)(c))
@@ -320,6 +362,12 @@ func (c Config) validate() error {
 	// 失联孤儿告警自动关闭阈值须为正：0 / 负值会让「已超阈值」判据恒真，外部删除的实例告警当轮即被自动关闭（FR-232 降噪）
 	if c.Alert.OrphanTimeoutHours <= 0 {
 		return fmt.Errorf("配置校验失败: alert.orphan-timeout-hours 须为正（单位：小时），实际 %d", c.Alert.OrphanTimeoutHours)
+	}
+	if c.Alert.HealthRepeatIntervalSec < 0 || c.Alert.HealthRepeatIntervalSec > MaxHealthRepeatIntervalSec {
+		return fmt.Errorf("配置校验失败: alert.health-repeat-interval-sec 须在 0 到 %d 秒之间", MaxHealthRepeatIntervalSec)
+	}
+	if c.Connection.ClockSkewWarnSec < 1 || c.Connection.ClockSkewWarnSec > MaxClockSkewWarnSec {
+		return fmt.Errorf("配置校验失败: connection.clock-skew-warn-sec 须在 1 到 %d 秒之间", MaxClockSkewWarnSec)
 	}
 	if err := c.validateMCP(); err != nil {
 		return err

@@ -62,7 +62,7 @@ database:
   # GORM DSN。sqlite 用文件路径（如 beacon.db，相对当前目录）；
   # mysql 用 user:pwd@tcp(host:3306)/db?charset=utf8mb4&parseTime=true&loc=UTC（必须带 parseTime=true&loc=UTC）
   dsn: "beacon.db"
-  # 连接池最大打开连接数。sqlite 建议 4（见下方说明）；mysql 建议 ~20
+  # 连接池最大打开连接数，默认 4。启动时可用 BEACON_DB_MAX_OPEN_CONNS 覆盖为正整数；mysql 建议约 20。
   # sqlite 说明：不要回退到 1。单连接意味着「持连接的写事务」与「持内锁等连接的操作」之间
   # 一旦形成反序请求，就没有第三条连接可打破环，进程会永久互等、只能重启恢复
   # （生产事故 2026-10-10 02:41:05 即此形态）。给到 4 是**纵深防御**：
@@ -70,7 +70,7 @@ database:
   # 注意：sqlite 多连接必须配合 store 层自动注入的 `_txlock=immediate`（把「先读后写」的写锁
   # 竞争前移到 BEGIN 处等待）。若 DSN 里自行指定了 _txlock=deferred，反而会退化成频繁 SQLITE_BUSY。
   max-open-conns: 4
-  # 连接池最大空闲连接数（sqlite 建议 2；mysql 建议 ~10）
+  # 连接池最大空闲连接数，默认 2。启动时可用 BEACON_DB_MAX_IDLE_CONNS 覆盖为 0 到最大打开数；0 不保留空闲连接。
   max-idle-conns: 2
   # 单个连接最大存活秒数
   conn-max-lifetime-sec: 1800
@@ -107,18 +107,24 @@ health:
   degraded-after-sec: 15
   # 超过多少秒未收到心跳即判失联（degraded→lost）。热改项首启种子
   ttl-sec: 30
-  # lost 后多久转 offline（秒）。热改项首启种子
+  # 从最后一次心跳起算，超过此秒数判定离线，不是失联后额外等待的时间。默认 120，须大于 ttl-sec。热改项首启种子
   offline-grace-sec: 120
   # 后台健康扫描周期（秒）。热改项首启种子
   scan-interval-sec: 5
 
-# 健康告警：实例进入 lost/offline 时主动告警（degraded 属提示级、不单独告警，见 FR-28 真机降噪），
-# 通道可扩展（站内信 + webhook，见 docs/adr/0019）
-# 注：webhook.url / webhook.timeout-ms / orphan-timeout-hours 为热改项（首启种子，FR-61），改后走设置页 /
-# 设置 API 即热生效、免重启；inbox-capacity 是启动项（环形缓存容量，进程内固定）、改后须重启。
+# 代理连接事件上报：此处仅提供首启种子，后续在运维设置中修改。
+connection:
+  # 发送与接收时间差超过阈值时提示钟差（含传输延迟），单位为秒，取值 1～86399，默认 300。
+  clock-skew-warn-sec: 300
+
+# 健康告警：实例进入失联或离线时触发（亚健康不单独告警）。
+# 除 inbox-capacity 外均为热改项首启种子，后续在运维设置中修改。
 alert:
   # 站内信保留的最近告警条数（进程内环形缓存，控制面重启清零）。启动项：改后须重启
   inbox-capacity: 200
+  # 同一次失联的即时提醒间隔（秒），取值 0～86400，默认 300。0 表示每次进入失联或离线都提醒。
+  # 仅合并站内信和 webhook，不影响告警事件记录；不会按间隔定时重发。
+  health-repeat-interval-sec: 300
   # webhook 告警通道
   webhook:
     # 告警 POST 目标 URL；留空则不启用 webhook 通道（仅站内信）。热改项首启种子
