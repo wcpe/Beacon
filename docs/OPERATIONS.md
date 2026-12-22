@@ -143,7 +143,10 @@ make release-verify-ga \
 - 健康探针：`GET /admin/v1/namespaces`（只读、无副作用）。
 - 日志：beacon 容器内中文分级日志（ERROR/WARN/INFO/DEBUG）。
 - 重点关注：实例失联告警、重复 serverId 告警、配置漂移告警。
-- 健康分级与告警：实例按心跳陈旧度推进 `online → degraded → lost → offline`（阈值见 `config.yml` 的 `health.degraded-after-sec`/`ttl-sec`/`offline-grace-sec`，须满足 degraded < ttl < offline，错序启动即报错）。**只有失联级（`lost` / `offline`）主动告警**：`degraded` 是「心跳变陈旧但未达 TTL」的提示级态，一次网络抖动就会让一批实例同时进入而刷屏，故不单独告警（真机降噪），真要失联会随后转 `lost` 照常告警；恢复 `online` 也不告警。告警通道：**站内信**（`GET /admin/v1/alerts` 读最近 N 条，N=`alert.inbox-capacity`，进程内、控制面重启清零）+ **webhook**（配置 `alert.webhook.url` 后向其 POST 告警 JSON，留空则仅站内信）。
+- 健康分级：`health.degraded-after-sec` / `health.ttl-sec` / `health.offline-grace-sec` 都从**最后一次心跳**起算。默认超过 15 秒提示、30 秒失联、120 秒离线，按扫描周期检查，恢复以实际心跳或重新注册为准。排查频繁掉线先对照对应实例的停服、启动和 Agent 注册时间，不要只调大 TTL。
+- 失联提醒：`lost` 和 `offline` 都更新告警事件。`alert.health-repeat-interval-sec` 只合并同一次失联在站内信和 webhook 的重复提醒；默认 300 秒，首次直接离线或恢复后再次失联都立即报。设为 0 恢复逐次变更提醒，不会定时重发。排查时以告警事件的最新状态和发生次数为准。
+- 连接时间：`connection.clock-skew-warn-sec` 默认 300 秒。告警比较代理批次发送时刻与控制面接收时刻，包含传输延迟，不是会话时长，也不能单凭它断定主机时钟不准。升级控制面后再更新代理 Agent，老代理不提供批时刻。
+- 两项新阈值在「运维设置 → 运行参数」调整。提交理由后到审批页核对执行结果；受理不代表生效。只在首次缺少该键时使用配置文件种子，之后以设置库为准，回退也走同一审批流程。
 - 告警自动消解：实例**恢复 `online`**、被**归档 / 永久删除**，以及实例被**外部删除**（压测实例用完即删等，控制面收不到删除信号）三类情况都会把未处理告警置为 `resolved` 并记 `handled_by=system`，管理台据此区分系统自动消解与人工处理，无需人工清待办。外部删除这一类由后台清理器兜底，**四项判据同时成立**才关闭：有未处理告警、不在运行时注册表、**不在 `server` 表活动目录（`lifecycle = active`）**、且最近触发已超 `alert.orphan-timeout-hours`（默认 24h，可在设置页热改）。**在册实例即使离线很久也不会被自动关闭**（运维必须看到）；排查「告警凭空变成已处理」时先看 `handle_note`（自动消解文案）与控制面日志「失联孤儿告警已自动消解」。
 ### 3.1 SSE 推送流经反向代理 / Docker
 
@@ -484,6 +487,7 @@ go test -tags "e2e loadtest" -timeout=26h -v -run '^TestMidnightRolloverRealCloc
 - 配置不热更：看 agent 长轮询是否在连、控制面是否唤醒了受影响集合、有效配置 md5 是否真变。
 - **控制面短暂不可用时不要重启子服**：agent 会按本地快照 fail-static 继续，控制面恢复后自动重连。
 - **改过 `database.max-open-conns` 后须重启**（属启动项）：sqlite 部署的样例默认已为 4，**不要回退到 1**——单连接下上述锁序互等一旦出现就没有第三条连接可破环。若 sqlite 连的是外部 DSN，注意 `store` 层会为连接追加 `_txlock=immediate`（把 SQLITE_BUSY 从「写失败」转为「短暂的锁等待」）；**自行在 DSN 里写死 `_txlock=deferred` 会退回频繁写失败**，排障时可用 `/admin/v1/system/observability` 的 `dbPool.waitCount` 观察连接排队情况。
+- 连接池启动覆盖：`BEACON_DB_MAX_OPEN_CONNS`（正整数）与 `BEACON_DB_MAX_IDLE_CONNS`（非负整数）优先于 YAML；例如旧文件显式为 1/1，可在维护窗口设置为 4/2 并重启，回退时移除覆盖并重启。文件型 SQLite 仅一个连接时启动会提示，不自动改值。比较同一进程两次采样的 `ΔwaitDurationMs / ΔwaitCount`，没有新增等待时不计算；累计等待次数不是当前排队数。
 
 ## 7. 端到端验收（agent 真机接入联调）
 用仓库内 **agent 侧**的验收模块在真机 Bukkit/Bungee 上自检「首次接入 + 发布热更 + 审计可查」。Gradle 统一使用 `mc-testkit 0.5.0` 自动下载并编排 Paper 1.20.4 与原生 BungeeCord，无需手工准备 MC 服（也不再需要 jpenilla run-task 或 Waterfall 代验）。
@@ -668,6 +672,8 @@ go test -tags=e2e -timeout=30m ./... -run '^TestDeliveryHotReloadE2E$' -v -count
 启用前必须把 `mcp.public-base-url` 设为唯一 HTTPS 公网基址，并把实际 TLS 反向代理的来源网段写入 `mcp.trusted-proxy-cidrs`。代理转发 MCP、token 与 `.well-known` 时保留 Host，并固定传递 `X-Forwarded-Proto: https`、`X-Forwarded-Host`；后端不以直连或客户端自带转发头推断公网 URL。未在真实反代上分别验证 observer 与 automation 的换 token、初始化、工具发现、轮换和吊销即时失效前，不得宣称公网 MCP 已验收。
 
 **日常运维入口**：管理台「系统 → MCP 客户端」（`/mcp-clients`）用于查看客户端清单、创建 / 轮换 / 启用 / 吊销，并只读查看入口的部署配置（启用状态、公网基址、可信网段与两个开关）——排查「外部 Agent 连不上」时可先看该页确认 `enabled` 与基址是否符合预期。该页只读展示这些**启动项**：修改仍需编辑配置文件并重启控制面。创建与轮换的明文 secret 只在提交申请的那次响应出现一次，遗失需重新申请轮换。
+
+**排障窗口**：自动化客户端可向 `beacon.system.logs.recent`、`beacon.system.errors.recent`、`beacon.system.tasks.failures` 传入查看理由 `reason` 和 `lookbackMinutes`。默认近 60 分钟；传 0 查看保留的历史，仍受条数及进程日志缓冲限制。先看未处理告警，再区分调用执行失败和预期拒绝；正常会话到期仍返回 401，逐条校验详情可在 DEBUG 查看。
 
 ### 9.1 内网明文直连部署（allow-insecure-internal）
 

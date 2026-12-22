@@ -121,6 +121,7 @@ packages/
 - **日期后缀分表**：大流量时序数据一律 `<基名>_YYYYMMDD` 日表、首写当日按需建表（禁分区表语法）——指标域 `metric_sample` / `health_snapshot` / `sched_decision`（[v2-metrics-health-scheduling.md](specs/v2-metrics-health-scheduling.md) §3），连接消息域 `conn_detail` / `msg_trace` / `msg_payload`（[v2-connection-message-storage.md](specs/v2-connection-message-storage.md) §3.1，payload 与元数据分表、可按不同保留期归档）、MCP 域 `mcp_invocation`（[mcp-invocation-audit.md](specs/mcp-invocation-audit.md) §3.2）。跨表查询映射为日表集合逐表游标合并，强制时间窗 / 精确 ID 防全量扫描；配置版本等低频小表不分表、不归档。`metric_sample_v2` 唯一键为 `(namespace_id, server_id, bucket_start_ms)`（FR-287）：serverId 仅 namespace 内唯一，旧键缺 namespace 会让跨 namespace 同名服同刻样本互相覆盖；升级靠日表新建即生效、零迁移。读链路（series/snapshots/messages/connections）支持复合身份字面量 `<namespaceId>:<serverId>` 精确选服，裸 serverId 维持跨 namespace 合流旧语义。
 - **真源切分**（沿用）：注册 / 在线 / 健康实时态的真源 = Go 进程内存（健康周期快照另入库仅供回放）；身份、区服权威、指标批、调度决策、连接消息、配置、变更单、审计等事实真源 = MySQL。两者不互为权威、不互相阻塞。
 - **写入纪律**：agent 批量上报走「请求线程只校验入有界内存队列即回 202、后台 worker 批量入库」，队列满 429 退避；禁请求主线程长耗时（PRD NFR）。
+- **告警与诊断（FR-299～302）**：健康扫描只推进异常状态，恢复由注册或心跳触发。事件持久化保留每次失联状态转换，重复提醒仅在即时通道合并。连接批的代理发送时刻只用于诊断，分片仍按连接建立日。两项热阈值走[运维设置](specs/ops-settings-store.md)，连接池大小只在启动时读取。MCP 诊断窗口在各数据源统计和分页前生效，运行时累计量与窗口量分开。
 
 ## 5. 通信架构
 
