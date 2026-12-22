@@ -76,14 +76,35 @@ func (s *Store) ApplyOpen(namespaceID uint, playerUUID, playerName, connID, serv
 	s.mu.Unlock()
 }
 
-// ApplyClose 玩家连接断开：仅当当前条目正是该连接（connID 相符）时摘除，防旧连接 close 误删新条目。
-// 摘除 UUID 条目时**同步**摘除其名键（否则按名寻址会命中已离线玩家）。
-func (s *Store) ApplyClose(playerUUID, connID string) {
-	if playerUUID == "" {
-		return
-	}
+// connectionLocked 仅按空间、玩家唯一标识和连接标识精确匹配，不按玩家名回退。调用方须持锁。
+func (s *Store) connectionLocked(namespaceID uint, playerUUID, connID string) (entry, bool) {
+	cur, ok := s.byPlayer[playerUUID]
+	return cur, ok && cur.NamespaceID == namespaceID && cur.ConnID == connID
+}
+
+// MatchesConnection 判断旧分片的续报是否来自名册中的当前连接。
+func (s *Store) MatchesConnection(namespaceID uint, playerUUID, connID string) bool {
+	s.mu.RLock()
+	_, ok := s.connectionLocked(namespaceID, playerUUID, connID)
+	s.mu.RUnlock()
+	return ok
+}
+
+// RefreshConnection 只刷新仍在册连接的位置，防止校验到入队之间的重连或退出被迟到续报覆盖。
+func (s *Store) RefreshConnection(namespaceID uint, playerUUID, connID, serverID string) {
 	s.mu.Lock()
-	if cur, ok := s.byPlayer[playerUUID]; ok && cur.ConnID == connID {
+	if cur, ok := s.connectionLocked(namespaceID, playerUUID, connID); ok {
+		cur.ServerID = serverID
+		s.byPlayer[playerUUID] = cur
+	}
+	s.mu.Unlock()
+}
+
+// ApplyClose 玩家连接断开：仅当同空间下的当前条目正是该连接时摘除，防旧连接误删新条目。
+// 摘除 UUID 条目时**同步**摘除其名键（否则按名寻址会命中已离线玩家）。
+func (s *Store) ApplyClose(namespaceID uint, playerUUID, connID string) {
+	s.mu.Lock()
+	if cur, ok := s.connectionLocked(namespaceID, playerUUID, connID); ok {
 		delete(s.byPlayer, playerUUID)
 		if key := normName(cur.PlayerName); key != "" {
 			// 仅当该名键仍指向本 UUID 时才删（防玩家改名后旧连接的 close 误删新名键）

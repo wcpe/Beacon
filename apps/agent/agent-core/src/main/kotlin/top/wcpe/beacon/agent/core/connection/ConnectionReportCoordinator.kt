@@ -25,6 +25,7 @@ class ConnectionReportCoordinator(
     private val identity: AgentIdentity,
     private val buffer: ConnectionEventBuffer,
     private val bootId: String,
+    private val now: () -> Long = { System.currentTimeMillis() },
 ) {
     private val active = AtomicBoolean(false)
     private val reportGen = AtomicReference(0)
@@ -86,7 +87,8 @@ class ConnectionReportCoordinator(
         try {
             val snapshot = buffer.peek()
             if (snapshot.events.isEmpty()) return
-            when (val outcome = apiClient.reportConnectionsBatch(identity, bootId, snapshot.droppedSinceLast, snapshot.events)) {
+            val outcome = apiClient.reportConnectionsBatch(identity, bootId, snapshot.droppedSinceLast, snapshot.events, now())
+            when (outcome) {
                 is ConnectionsReportOutcome.Accepted -> {
                     buffer.ack(snapshot.lastSeq, snapshot.droppedSinceLast)
                     onSuccess(snapshot.droppedSinceLast)

@@ -12,7 +12,7 @@ func TestRosterOpenResolveClose(t *testing.T) {
 		t.Fatalf("Resolve 应命中 game-3@ns1，实际 %+v ok=%v", loc, ok)
 	}
 
-	s.ApplyClose("uuid-alice", "conn-1")
+	s.ApplyClose(1, "uuid-alice", "conn-1")
 	if _, ok := s.Resolve("uuid-alice"); ok {
 		t.Fatalf("close 后应摘除，Resolve 不应命中")
 	}
@@ -23,11 +23,38 @@ func TestRosterStaleCloseIgnored(t *testing.T) {
 	s := NewStore()
 	s.ApplyOpen(1, "uuid-alice", "Alice", "conn-1", "game-3")
 	s.ApplyOpen(1, "uuid-alice", "Alice", "conn-2", "game-7") // 重连到新连接 / 新服
-	s.ApplyClose("uuid-alice", "conn-1")                      // 旧连接的迟到 close
+	s.ApplyClose(1, "uuid-alice", "conn-1")                   // 旧连接的迟到 close
 
 	loc, ok := s.Resolve("uuid-alice")
 	if !ok || loc.ServerID != "game-7" {
 		t.Fatalf("旧连接 close 不应删除新条目，应仍解析到 game-7，实际 %+v ok=%v", loc, ok)
+	}
+}
+
+// TestRosterContinuation 旧连接的续报只可在同空间、同玩家、同连接时更新位置或摘除。
+func TestRosterContinuation(t *testing.T) {
+	s := NewStore()
+	s.ApplyOpen(1, "uuid-a", "Alice", "c1", "game-1")
+	if !s.MatchesConnection(1, "uuid-a", "c1") || s.MatchesConnection(2, "uuid-a", "c1") ||
+		s.MatchesConnection(1, "Alice", "c1") || s.MatchesConnection(1, "uuid-a", "c2") {
+		t.Fatal("续报须精确匹配名册，不可使用按名寻址")
+	}
+	s.RefreshConnection(1, "uuid-a", "c1", "game-2")
+	s.ApplyClose(2, "uuid-a", "c1")
+	if loc, ok := s.ResolvePlayer("Alice"); !ok || loc.ServerID != "game-2" {
+		t.Fatalf("位置刷新应保留名字，跨空间退出无效：%+v", loc)
+	}
+	// 模拟校验和入队期间发生重连：写名册必须重新核对，不能用旧位置覆盖新连接。
+	s.ApplyOpen(1, "uuid-a", "Alice", "c2", "game-3")
+	s.RefreshConnection(1, "uuid-a", "c1", "game-4")
+	s.RefreshConnection(2, "uuid-a", "c2", "game-5")
+	if loc, ok := s.Resolve("uuid-a"); !ok || loc.ServerID != "game-3" {
+		t.Fatalf("迟到续报不可覆盖新连接：%+v", loc)
+	}
+	s.ApplyClose(1, "uuid-a", "c2")
+	s.RefreshConnection(1, "uuid-a", "c2", "game-6")
+	if s.Count() != 0 {
+		t.Fatal("迟到续报不可复活已关闭连接")
 	}
 }
 
@@ -95,7 +122,7 @@ func TestRosterResolveByNameCaseInsensitive(t *testing.T) {
 func TestRosterNameRemovedOnClose(t *testing.T) {
 	s := NewStore()
 	s.ApplyOpen(1, "uuid-steve", "Steve", "c1", "game-9")
-	s.ApplyClose("uuid-steve", "c1")
+	s.ApplyClose(1, "uuid-steve", "c1")
 
 	if _, ok := s.ResolvePlayer("Steve"); ok {
 		t.Fatalf("close 后按名不应再命中")
@@ -175,11 +202,11 @@ func TestRosterSnapshotTracksRenameAndClose(t *testing.T) {
 		t.Fatalf("旧名 Steve 不应残留（否则会按旧名误判在线），实际 %v", got)
 	}
 
-	s.ApplyClose("uuid-steve", "c1") // 旧连接的迟到 close 不得摘除新条目
+	s.ApplyClose(1, "uuid-steve", "c1") // 旧连接的迟到 close 不得摘除新条目
 	if got := s.SnapshotByNamespace(1); len(got) != 1 || got["Steven"] != "game-7" {
 		t.Fatalf("迟到 close 后快照应不变，实际 %v", got)
 	}
-	s.ApplyClose("uuid-steve", "c2")
+	s.ApplyClose(1, "uuid-steve", "c2")
 	if got := s.SnapshotByNamespace(1); len(got) != 0 {
 		t.Fatalf("close 后快照应清空，实际 %v", got)
 	}
@@ -192,7 +219,7 @@ func TestRosterSnapshotIsDetachedCopy(t *testing.T) {
 
 	snap := s.SnapshotByNamespace(1)
 	snap["Ghost"] = "game-9" // 篡改快照不得回写名册
-	s.ApplyClose("uuid-alice", "c1")
+	s.ApplyClose(1, "uuid-alice", "c1")
 
 	if got := s.SnapshotByNamespace(1); len(got) != 0 {
 		t.Fatalf("名册应已清空（快照篡改不得回写），实际 %v", got)
@@ -213,5 +240,5 @@ func TestRosterEmptyNameSkipped(t *testing.T) {
 	if loc, ok := s.ResolvePlayer("uuid-noname"); !ok || loc.ServerID != "game-3" {
 		t.Fatalf("空名不应影响 UUID 解析，实际 %+v ok=%v", loc, ok)
 	}
-	s.ApplyClose("uuid-noname", "c1") // 空名下 close 不应 panic
+	s.ApplyClose(1, "uuid-noname", "c1") // 空名下 close 不应 panic
 }

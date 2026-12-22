@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/wcpe/Beacon/apps/server/internal/agentauth"
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
@@ -20,9 +22,9 @@ const RouteKindConnEvent = "conn_event"
 const (
 	// maxConnEventsPerBatch 单批上报事件数上限（spec §4.1/§5.1）。
 	maxConnEventsPerBatch = 500
-	// connClockSkewReject agent 上报时钟与控制面偏移超此值即丢弃该事件（防错误分片，spec §3.1）。
-	connClockSkewReject = 24 * time.Hour
-	// connClockSkewWarn 偏移超此值记 WARN（倒逼校时，spec §3.1）。
+	// connShardWindow 首次出现的连接只允许前后各一天内的分片，旧连接仅允许精确匹配的续报。
+	connShardWindow = 24 * time.Hour
+	// connClockSkewWarn 未注入热设置时，批次收发差的默认提示阈值。
 	connClockSkewWarn = 5 * time.Minute
 	// connReconcileRetentionDays 孤儿对账 / 名册重建回溯的日表天数窗口。
 	connReconcileRetentionDays = 8
@@ -71,6 +73,7 @@ type ConnBatchParams struct {
 	Identity     agentauth.Identity
 	BootID       string
 	DroppedCount int
+	AgentTimeMs  int64 // 本次尝试发送的时间；旧代理缺省为零，不据会话年龄推测。
 	Events       []ConnEventInput
 }
 
@@ -102,6 +105,7 @@ type ConnIngestService struct {
 	roster     *roster.Store
 	reconciler connOrphanReconciler
 	now        func() time.Time
+	timing     func() (time.Duration, int)
 
 	reconcileCh chan reconcileReq
 
@@ -121,7 +125,12 @@ func NewConnIngestService(enqueue connEventEnqueuer, rosterStore *roster.Store, 
 	}
 }
 
-// Ingest 处理一次连接批量上报：结构校验 → 逐事件时钟偏移护栏 → 批内去重 → 非阻塞入队 → 更名册 → boot 对账。
+// SetTimingProvider 启动时注入热设置读取函数，每批读取一次提示阈值及连接明细热保留天数。
+func (s *ConnIngestService) SetTimingProvider(provider func() (time.Duration, int)) {
+	s.timing = provider
+}
+
+// Ingest 处理一次连接批量上报：批次时间提示 → 结构与分片校验 → 批内去重 → 非阻塞入队 → 更名册 → 启动对账。
 //
 // proxy 专用（非 proxy 身份拒 400）；事件数超上限 / 结构非法拒 400；入队满回 429（不改名册，agent 退避重报）。
 func (s *ConnIngestService) Ingest(p ConnBatchParams) (ConnBatchResult, error) {
@@ -137,23 +146,39 @@ func (s *ConnIngestService) Ingest(p ConnBatchParams) (ConnBatchResult, error) {
 			"namespace", p.Identity.Namespace, "proxyServerId", p.Identity.ServerID, "丢弃数", p.DroppedCount)
 	}
 
-	nowMs := s.now().UnixMilli()
+	now := s.now()
+	warnAfter, retentionDays := connClockSkewWarn, archiveDefaultRetentionConnDetail
+	if s.timing != nil {
+		warnAfter, retentionDays = s.timing()
+	}
+	warnConnBatchSkew(p, now.UnixMilli(), warnAfter)
+	freshFrom := now.Add(-connShardWindow).UnixMilli()
+	freshTo := now.Add(connShardWindow).UnixMilli()
+	hotFrom := cutoffFor(now, retentionDays).UnixMilli()
 	events := make([]model.ConnEvent, 0, len(p.Events))
 	seen := make(map[string]struct{}, len(p.Events))
-	duplicated := 0
+	refreshOnly := make(map[string]bool)
+	var expiredCloses []ConnEventInput
+	duplicated, dropped := 0, 0
 	for _, in := range p.Events {
-		if !model.IsValidConnEventKind(in.Kind) || in.PlayerUUID == "" {
-			return ConnBatchResult{}, apperr.ErrInvalidParam
-		}
-		connMs, ok := store.TimeMsFromUUIDv7(in.ConnID)
+		connMs, ok := connShardTime(in)
 		if !ok {
 			return ConnBatchResult{}, apperr.ErrInvalidParam
 		}
-		if !model.IsValidConnCloseKind(in.CloseKind) {
-			return ConnBatchResult{}, apperr.ErrInvalidParam
-		}
-		if skewDropped := s.guardClockSkew(p.Identity, in.ConnID, connMs, nowMs); skewDropped {
+		if connMs > freshTo || (connMs < freshFrom && !s.isContinuation(p.Identity.NamespaceID, in)) {
+			dropped++
 			continue
+		}
+		if connMs < hotFrom {
+			// 不再唤醒写入器建旧表。先暂存退出，整批校验和入队成功后再精确摘除。
+			if in.Kind == model.ConnEventKindClose {
+				expiredCloses = append(expiredCloses, in)
+			}
+			dropped++
+			continue
+		}
+		if connMs < freshFrom && in.Kind == model.ConnEventKindOpen {
+			refreshOnly[in.ConnID] = true
 		}
 		// 批内去重：同 kind 同 connId 只保留**最后一条**。
 		//
@@ -180,28 +205,45 @@ func (s *ConnIngestService) Ingest(p ConnBatchParams) (ConnBatchResult, error) {
 			// 队列满：不改名册、回 429 背压，agent 退避后重报（数据不丢在 agent 侧）。
 			return ConnBatchResult{}, apperr.ErrConnIngestBusy
 		}
-		s.applyRoster(events)
+		s.applyRoster(events, refreshOnly)
 	}
-	s.trackBoot(p.Identity, p.BootID, s.now())
+	for _, in := range expiredCloses {
+		s.roster.ApplyClose(p.Identity.NamespaceID, in.PlayerUUID, in.ConnID)
+	}
+	if dropped > 0 {
+		slog.Warn("连接分片超出允许范围，已跳过写入",
+			"namespace", p.Identity.Namespace, "proxyServerId", p.Identity.ServerID, "跳过数", dropped)
+	}
+	s.trackBoot(p.Identity, p.BootID, now)
 	return ConnBatchResult{Accepted: len(events), Duplicated: duplicated}, nil
 }
 
-// guardClockSkew 校验 conn_id 内嵌时间与控制面偏移：超 24h 丢弃该事件（防写错误分片）、超 5min 记 WARN。
-func (s *ConnIngestService) guardClockSkew(id agentauth.Identity, connID string, connMs, nowMs int64) (dropped bool) {
-	skew := nowMs - connMs
-	if skew < 0 {
-		skew = -skew
+// warnConnBatchSkew 时间差包括传输延迟，只作批次提示，不影响事件受理和分片。
+func warnConnBatchSkew(p ConnBatchParams, nowMs int64, limit time.Duration) {
+	if p.AgentTimeMs <= 0 {
+		return
 	}
-	if skew > connClockSkewReject.Milliseconds() {
-		slog.Warn("连接事件时钟偏移过大，已丢弃",
-			"namespace", id.Namespace, "proxyServerId", id.ServerID, "connId", connID, "偏移毫秒", skew)
-		return true
+	diff := nowMs - p.AgentTimeMs
+	if diff > limit.Milliseconds() || diff < -limit.Milliseconds() {
+		slog.Warn("连接上报批次收发时间差超过阈值（含传输延迟）",
+			"namespace", p.Identity.Namespace, "proxyServerId", p.Identity.ServerID,
+			"接收减发送毫秒", diff, "阈值毫秒", limit.Milliseconds())
 	}
-	if skew > connClockSkewWarn.Milliseconds() {
-		slog.Warn("连接事件时钟偏移偏大",
-			"namespace", id.Namespace, "proxyServerId", id.ServerID, "偏移毫秒", skew)
+}
+
+// connShardTime 先校验完整连接标识，再按版本位、变体位和内嵌时间确定分片。
+func connShardTime(in ConnEventInput) (int64, bool) {
+	if !model.IsValidConnEventKind(in.Kind) || in.PlayerUUID == "" || !model.IsValidConnCloseKind(in.CloseKind) ||
+		len(in.ConnID) != 36 || uuid.Validate(in.ConnID) != nil {
+		return 0, false
 	}
-	return false
+	return store.TrustedTimeMsFromUUIDv7(in.ConnID)
+}
+
+// isContinuation 只有在册连接的退出或携带后端位置的换服才允许续报，不能用旧登录重建名册。
+func (s *ConnIngestService) isContinuation(namespaceID uint, in ConnEventInput) bool {
+	return (in.Kind == model.ConnEventKindClose || in.FirstBackend != "" || in.LastBackend != "") &&
+		s.roster.MatchesConnection(namespaceID, in.PlayerUUID, in.ConnID)
 }
 
 // toConnEvent 把服务层入参映射为落库流转事件（namespace / proxyServerId 取权威身份；openedAt 缺省回退 conn_id 时间）。
@@ -230,10 +272,10 @@ func (s *ConnIngestService) toConnEvent(id agentauth.Identity, in ConnEventInput
 //
 // 同时登记玩家名（供按玩家名寻址）：上层门面 `sendToPlayer(playerName, ...)` 收的是玩家名，而子服 agent
 // 看不到异服玩家、无法自行换成 UUID，故由本名册提供两种形态的解析。
-func (s *ConnIngestService) applyRoster(events []model.ConnEvent) {
+func (s *ConnIngestService) applyRoster(events []model.ConnEvent, refreshOnly map[string]bool) {
 	for _, ev := range events {
 		if ev.Kind == model.ConnEventKindClose {
-			s.roster.ApplyClose(ev.PlayerUUID, ev.ConnID)
+			s.roster.ApplyClose(ev.NamespaceID, ev.PlayerUUID, ev.ConnID)
 			continue
 		}
 		resolved := ev.LastBackend
@@ -242,6 +284,10 @@ func (s *ConnIngestService) applyRoster(events []model.ConnEvent) {
 		}
 		if resolved == "" {
 			resolved = ev.ProxyServerID
+		}
+		if refreshOnly[ev.ConnID] {
+			s.roster.RefreshConnection(ev.NamespaceID, ev.PlayerUUID, ev.ConnID, resolved)
+			continue
 		}
 		s.roster.ApplyOpen(ev.NamespaceID, ev.PlayerUUID, ev.PlayerName, ev.ConnID, resolved)
 	}

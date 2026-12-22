@@ -26,6 +26,7 @@ func NewV2ConnectionHandler(svc *service.ConnIngestService) *V2ConnectionHandler
 type connBatchRequest struct {
 	BootID       string          `json:"bootId"`
 	DroppedCount int             `json:"droppedCount"`
+	AgentTimeMs  int64           `json:"agentTimeMs"`
 	Events       []connEventJSON `json:"events"`
 }
 
@@ -63,6 +64,7 @@ func (h *V2ConnectionHandler) Batch(w http.ResponseWriter, r *http.Request) {
 		Identity:     identity,
 		BootID:       req.BootID,
 		DroppedCount: req.DroppedCount,
+		AgentTimeMs:  req.AgentTimeMs,
 		Events:       toServiceConnEvents(req.Events),
 	})
 	if err != nil {
