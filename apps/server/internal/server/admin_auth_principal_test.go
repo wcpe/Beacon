@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,6 +37,38 @@ func TestAdminAuthMiddlewareInjectsPrincipal(t *testing.T) {
 
 	apiPrincipal := auth.Principal{ID: "apikey:ci", Operator: "apikey:ci", Source: auth.SourceAPIKey, Role: model.RoleReadonly}
 	assertPrincipalInjected(t, authn, principalVerifierStub{principal: apiPrincipal}, apiKeyHeader, "bk_test", auth.SourceAPIKey, "apikey:ci", model.RoleReadonly)
+}
+
+// 正常到期的并发轮询不刷警告，但非法令牌仍需告警；两者对客户端均为未授权。
+func TestAdminAuthMiddlewareSessionLogLevels(t *testing.T) {
+	authn, err := auth.New("alice", "pass", "secret", -time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired, err := authn.Login("alice", "pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	h := adminAuthMiddleware(authn, principalVerifierStub{})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("校验失败不能进入业务处理器")
+	}))
+	for _, tc := range []struct{ token, level string }{{expired, "DEBUG"}, {"invalid-session", "WARN"}} {
+		logs.Reset()
+		req := httptest.NewRequest(http.MethodGet, "/admin/v1/system/status", nil)
+		req.Header.Set("Authorization", bearerPrefix+tc.token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "ADMIN_UNAUTHORIZED") {
+			t.Fatalf("未保持原 401 语义：%d %s", w.Code, w.Body.String())
+		}
+		if !strings.Contains(logs.String(), "level="+tc.level) || strings.Contains(logs.String(), tc.token) {
+			t.Errorf("令牌校验应记 %s 且不含凭据", tc.level)
+		}
+	}
 }
 
 // TestAdminAuthMiddlewareRejectsMultipleCredentials 验证同请求出现多份管理面凭据时失败关闭。
