@@ -108,6 +108,28 @@ func TestInboxListSnapshotIsolation(t *testing.T) {
 	}
 }
 
+// 只有健康流转可以合并即时提醒；交付失败即使带有合并标记也必须逐条投递。
+func TestRepeatedHealthOnlyMutesImmediateChannels(t *testing.T) {
+	posts := make(chan string, 3)
+	srv := newTestServer(func(_ string, body []byte) { posts <- string(body) })
+	defer srv.Close()
+	inbox := NewInboxAlerter(5)
+	events := &fakeEventSink{}
+	d := NewDispatcher(inbox, NewPersistAlerter(events), NewWebhookAlerter(&fakeWebhookSettings{url: srv.URL, timeoutMs: 2000}))
+	a := sampleAlert()
+	a.PrevStatus, a.Status, a.SuppressReminder = "lost", "offline", true
+	d.Dispatch(t.Context(), a)
+	if len(inbox.List()) != 0 || len(posts) != 0 || len(events.got) != 1 || events.got[0].ToStatus != "offline" {
+		t.Fatalf("离线升级应留痕但不重发，站内信 %d，推送 %d，事件 %+v", len(inbox.List()), len(posts), events.got)
+	}
+	a.Type = TypePublishFail
+	d.Dispatch(t.Context(), a)
+	d.Dispatch(t.Context(), a)
+	if len(inbox.List()) != 2 || len(posts) != 2 || len(events.got) != 3 {
+		t.Fatalf("交付失败不应合并，站内信 %d，推送 %d，事件 %+v", len(inbox.List()), len(posts), events.got)
+	}
+}
+
 // TestWebhookPostsJSON webhook 通道向目标 URL POST 告警 JSON。
 func TestWebhookPostsJSON(t *testing.T) {
 	var gotBody []byte

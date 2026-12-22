@@ -38,6 +38,12 @@ type Alert struct {
 	Message string `json:"message,omitempty"`
 	// Detail 结构化上下文（如交付失败的 orderId 与逐插件失败清单）；健康路径不看该字段。
 	Detail map[string]any `json:"detail,omitempty"`
+	// 同次失联的升级可合并即时提醒，不影响事件留痕，也不对外暴露该标记。
+	SuppressReminder bool `json:"-"`
+}
+
+func (a Alert) suppressReminder() bool {
+	return a.SuppressReminder && a.EventType() == TypeHealthTransition
 }
 
 // EventType 返回实际事件类型（空串归一为健康流转，兼容既有调用方）。

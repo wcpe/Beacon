@@ -57,6 +57,37 @@ func regParams(serverID string) RegisterParams {
 	}
 }
 
+// 注册守卫与注册回包必须复用同一次热读；之后的每次心跳重新取值。
+func TestInstanceUsesHotTTLForGuardAndResponses(t *testing.T) {
+	svc, reg, _ := newOfflineTestStack(t)
+	p := regParams("hot-ttl")
+	if _, err := reg.Register(&runtime.Instance{Namespace: p.Namespace, ServerID: p.ServerID, Address: "old"},
+		time.Minute, time.Now().UTC().Add(-45*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	current, reads := time.Minute, 0
+	svc.SetTTLProvider(func() time.Duration {
+		reads++
+		return current
+	})
+	if _, err := svc.Register(p); !errors.Is(err, apperr.ErrDuplicateServerID) {
+		t.Fatalf("热调大到 60s 后，应保护 45s 前的异址注册，实际 %v", err)
+	}
+	current = 20 * time.Second
+	result, err := svc.Register(p)
+	if err != nil || result.TTLSec != 20 || reads != 2 {
+		t.Fatalf("缩短 TTL 后应放行换机并返回本次守卫所用 TTL，结果 %+v，读取 %d 次，错误 %v", result, reads, err)
+	}
+	current = 35 * time.Second
+	if got, err := svc.Heartbeat(p.Namespace, p.ServerID); err != nil || got != 35 || reads != 3 {
+		t.Fatalf("心跳未使用当前 TTL，结果 %d，读取 %d 次，错误 %v", got, reads, err)
+	}
+	svc.SetTTLProvider(nil)
+	if got, err := svc.Heartbeat(p.Namespace, p.ServerID); err != nil || got != 30 {
+		t.Fatalf("未注入时应回退构造值，结果 %d，错误 %v", got, err)
+	}
+}
+
 // TestInstanceRegisterRejectsArchivedServer 验证 V1 运行态注册不会把已归档 server 放回在线注册表。
 func TestInstanceRegisterRejectsArchivedServer(t *testing.T) {
 	svc, reg, db := newOfflineTestStack(t)

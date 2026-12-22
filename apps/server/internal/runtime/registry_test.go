@@ -101,6 +101,27 @@ func TestHealthTransitions(t *testing.T) {
 	}
 }
 
+// 热改阈值或时钟回拨不能代替一次真实的心跳恢复。
+func TestSweepNeverRecoversWithoutHeartbeat(t *testing.T) {
+	r := NewRegistry()
+	if _, err := r.Register(sample("prod", "lobby-1", "addr"), ttl, t0); err != nil {
+		t.Fatal(err)
+	}
+	check := func(age, ttlSec, offlineSec int, status string, changes int) {
+		t.Helper()
+		changed := r.SweepExpired(t0.Add(time.Duration(age)*time.Second), degradedAfter,
+			time.Duration(ttlSec)*time.Second, time.Duration(offlineSec)*time.Second)
+		if got := r.Get("prod", "lobby-1"); got.Status != status || len(changed) != changes {
+			t.Errorf("心跳年龄 %ds：状态=%s、变更=%d，期望 %s、%d", age, got.Status, len(changed), status, changes)
+		}
+	}
+	check(31, 30, 120, StatusLost, 1)
+	check(32, 60, 120, StatusLost, 0)
+	check(121, 60, 120, StatusOffline, 1)
+	check(122, 60, 180, StatusOffline, 0)
+	check(20, 60, 180, StatusOffline, 0)
+}
+
 // TestSweepReturnsPrevStatus SweepExpired 变更快照带旧状态，供告警判定"从哪到哪"（FR-28）。
 func TestSweepReturnsPrevStatus(t *testing.T) {
 	r := NewRegistry()

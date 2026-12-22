@@ -28,6 +28,9 @@ func (i *InboxAlerter) Name() string { return "inbox" }
 
 // Notify 把告警写入环形缓存（超容量覆盖最旧）。
 func (i *InboxAlerter) Notify(_ context.Context, a Alert) error {
+	if a.suppressReminder() {
+		return nil
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if len(i.buf) < i.capacity {

@@ -74,7 +74,8 @@ type InstanceService struct {
 	auditRepo            *repository.AuditLogRepository
 	heartbeatInterval    time.Duration
 	ttl                  time.Duration
-	notifier             *ChangeNotifier      // 可选，注册/下线后唤醒拓扑 watch（FR-29）
+	ttlProvider          func() time.Duration
+	notifier             *ChangeNotifier      // 可选，注册、恢复或下线后唤醒拓扑订阅（FR-29）
 	defaultEntryResolver DefaultEntryResolver // 可选，发现/实例视图标 zoneDefaultEntry（FR-48）；nil 时恒空集
 	lobbyMemberResolver  LobbyClusterMemberResolver
 	// recovery 可选：实例由非 online 恢复为 online 时自动消解其未恢复告警（FR-232；未注入则跳过）。
@@ -89,6 +90,20 @@ func NewInstanceService(db *gorm.DB, registry *runtime.Registry, placementRepo *
 		db: db, registry: registry, placementRepo: placementRepo, offlineRepo: offlineRepo, auditRepo: auditRepo,
 		heartbeatInterval: heartbeatInterval, ttl: ttl,
 	}
+}
+
+// SetTTLProvider 在启动时注入健康阈值的热读函数，未注入时沿用构造值。
+func (s *InstanceService) SetTTLProvider(provider func() time.Duration) {
+	s.ttlProvider = provider
+}
+
+func (s *InstanceService) currentTTL() time.Duration {
+	if s.ttlProvider != nil {
+		if ttl := s.ttlProvider(); ttl > 0 {
+			return ttl
+		}
+	}
+	return s.ttl
 }
 
 // SetNotifier 注入拓扑唤醒器（启动时装配；未注入则不唤醒拓扑 watch）。
@@ -111,11 +126,9 @@ func (s *InstanceService) SetRecoverySink(r RecoverySink) {
 	s.recovery = r
 }
 
-// maybeAutoResolve 在实例「由非 online 恢复为 online」时自动消解其未恢复告警（FR-232）。
-// prevWasOnline 为 true 表示「无需消解」：旧态已是 online（常规续约），或实例此前不存在（全新注册，非恢复）。
-// 即调用方传 `before == nil || before.Status == Online`。失败仅 WARN，绝不阻断注册 / 心跳主流程。
-func (s *InstanceService) maybeAutoResolve(ns, serverID string, prevWasOnline bool) {
-	if !prevWasOnline && s.recovery != nil {
+// maybeAutoResolve 只消解实际恢复的实例。旧态为空是首次注册，旧态为在线是常规续约。
+func (s *InstanceService) maybeAutoResolve(ns, serverID, prevStatus string) {
+	if prevStatus != "" && prevStatus != runtime.StatusOnline && s.recovery != nil {
 		if n, err := s.recovery.AutoResolveAlerts(ns, serverID); err != nil {
 			slog.Warn("告警自动消解失败", "namespace", ns, "serverId", serverID, "err", err)
 		} else if n > 0 {
@@ -202,9 +215,9 @@ func (s *InstanceService) Register(p RegisterParams) (*RegisterResult, error) {
 		Capacity: p.Capacity, Weight: p.Weight, Metadata: p.Metadata,
 		Backends: p.Backends,
 	}
-	// FR-232：注册前的旧状态快照，供判断本次注册是否构成「恢复 online」。
-	before := s.registry.Get(p.Namespace, p.ServerID)
-	saved, err := s.registry.Register(inst, s.ttl, time.Now().UTC())
+	// 注册守卫和回包用同一份阈值，避免两次热读中途恰好发生调整。
+	ttl := s.currentTTL()
+	saved, err := s.registry.Register(inst, ttl, time.Now().UTC())
 	if err != nil {
 		if errors.Is(err, runtime.ErrDuplicateServerID) {
 			slog.Warn("重复 serverId 注册被拒", "namespace", p.Namespace, "serverId", p.ServerID, "address", p.Address)
@@ -214,18 +227,16 @@ func (s *InstanceService) Register(p RegisterParams) (*RegisterResult, error) {
 		return nil, err
 	}
 	s.audit(p.Namespace, model.ActionInstanceRegister, p.ServerID, "agent", model.ResultOK, p.ClientIP)
-	// FR-232：注册把实例置为 online；若此前已存在且非 online（僵尸重连 / 被下线后重接）则为恢复 → 自动消解。
-	// 全新实例（before==nil）不是恢复，同 online 处理（消解为空操作）。
-	s.maybeAutoResolve(p.Namespace, p.ServerID, before == nil || before.Status == runtime.StatusOnline)
 	// 实例进入/刷新可用集合 → 唤醒拓扑 watch（同址重连摘要不变，由 StreamService 去重不推）。
 	s.notifyTopology(p.Namespace)
+	s.maybeAutoResolve(p.Namespace, p.ServerID, saved.PrevStatus)
 	slog.Info("实例注册", "namespace", p.Namespace, "serverId", p.ServerID,
 		"group", saved.ResolvedGroup, "zone", saved.ResolvedZone, "assigned", assigned,
 		"machineRegister", machineRegistered.IdentityID != "")
 	res := &RegisterResult{
 		InstanceKey:   p.Namespace + "/" + p.ServerID,
 		ResolvedGroup: saved.ResolvedGroup, ResolvedZone: saved.ResolvedZone, Assigned: assigned,
-		HeartbeatIntervalSec: int(s.heartbeatInterval.Seconds()), TTLSec: int(s.ttl.Seconds()),
+		HeartbeatIntervalSec: int(s.heartbeatInterval.Seconds()), TTLSec: int(ttl.Seconds()),
 	}
 	if machineRegistered.IdentityID != "" {
 		res.MachineRegister = &machineRegistered
@@ -241,12 +252,15 @@ func (s *InstanceService) Heartbeat(ns, serverID string) (int, error) {
 			return 0, err
 		}
 	}
-	before := s.registry.Get(ns, serverID)
-	if !s.registry.Heartbeat(ns, serverID, time.Now().UTC()) {
+	prev, ok := s.registry.HeartbeatWithPreviousStatus(ns, serverID, time.Now().UTC())
+	if !ok {
 		return 0, apperr.ErrNotRegistered
 	}
-	s.maybeAutoResolve(ns, serverID, before == nil || before.Status == runtime.StatusOnline)
-	return int(s.ttl.Seconds()), nil
+	if prev != runtime.StatusOnline {
+		s.notifyTopology(ns)
+		s.maybeAutoResolve(ns, serverID, prev)
+	}
+	return int(s.currentTTL().Seconds()), nil
 }
 
 // ReportParams 是状态上报入参（人数 / TPS / 内存 / CPU 仅展示；Backends 为 bc 后端归属事实，FR-36）。
