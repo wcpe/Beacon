@@ -55,6 +55,12 @@ class FakeBeaconBackend : HttpTransport {
     @Volatile
     var heartbeatStatus: Int = 200
 
+    /** 让前若干次心跳调用抛运行时异常，用于验证周期任务不会因单次异常退出。 */
+    val heartbeatFailuresRemaining = AtomicInteger(0)
+
+    /** 让前若干次 v1 指标上报调用抛运行时异常，用于验证指标续杯不会因单次异常退出。 */
+    val reportFailuresRemaining = AtomicInteger(0)
+
     /** 长轮询响应码（默认 304；置 200 走 apply 路径）。 */
     @Volatile
     var pollStatus: Int = 304
@@ -72,10 +78,7 @@ class FakeBeaconBackend : HttpTransport {
             // 两者都须匹配——否则测试会落到 404 兜底、走插件的回退分支，
             // 使断言看似覆盖注册路径、实则只覆盖了回退（假覆盖）。
             url.endsWith("/data-plane/attach") || url.endsWith("/register") -> handleRegister()
-            url.contains("/heartbeat") -> {
-                heartbeatCalls.incrementAndGet()
-                if (heartbeatStatus == 200) HttpResponse(200, BODY_HEARTBEAT) else HttpResponse(heartbeatStatus, "")
-            }
+            url.contains("/heartbeat") -> heartbeatResponse()
 
             url.contains("/config/effective") -> {
                 pollCalls.incrementAndGet()
@@ -91,10 +94,7 @@ class FakeBeaconBackend : HttpTransport {
                 HttpResponse(metricsReportStatus, "")
             }
 
-            url.endsWith("/report") -> {
-                reportCalls.incrementAndGet()
-                HttpResponse(200, "")
-            }
+            url.endsWith("/report") -> reportResponse()
 
             url.contains("/agent/commands") -> {
                 commandsCalls.incrementAndGet()
@@ -103,6 +103,22 @@ class FakeBeaconBackend : HttpTransport {
 
             else -> HttpResponse(404, "")
         }
+    }
+
+    private fun heartbeatResponse(): HttpResponse {
+        heartbeatCalls.incrementAndGet()
+        if (heartbeatFailuresRemaining.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) {
+            check(false) { "模拟心跳异常" }
+        }
+        return if (heartbeatStatus == 200) HttpResponse(200, BODY_HEARTBEAT) else HttpResponse(heartbeatStatus, "")
+    }
+
+    private fun reportResponse(): HttpResponse {
+        reportCalls.incrementAndGet()
+        if (reportFailuresRemaining.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) {
+            check(false) { "模拟指标上报异常" }
+        }
+        return HttpResponse(200, "")
     }
 
     private fun handleRegister(): HttpResponse {
