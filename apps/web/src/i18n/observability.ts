@@ -365,6 +365,7 @@ export const observability = {
       'system.update-rollback': '回滚控制面版本',
       'system.update-cancel': '取消控制面更新',
       'system.update-cancel-request': '请求取消控制面更新',
+      'diagnostic.view': '查看控制面诊断摘要',
       // 统一审批请求（FR-206）：提审 / 通过 / 驳回
       'approval.request': '发起审批申请',
       'approval.development.accept': 'MCP 开发模式免审受理',
@@ -372,7 +373,9 @@ export const observability = {
       'approval.approve': '审批申请通过',
       'approval.reject': '审批申请驳回',
       'approval.expire': '审批申请过期',
+      'approval.view': '查看全局审批队列',
       'notification.read-all': '全部通知标为已读',
+      'notification.view': '查看通知摘要',
       // 身份状态机
       'identity.registered': '身份注册',
       'identity.approved': '确认接入身份',
