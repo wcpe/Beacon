@@ -55,42 +55,17 @@ func TestMCPToolCoverageApprovalDecideIsOptIn(t *testing.T) {
 	}
 }
 
-func TestMCPToolCoverageFileAndOverrideChangesAreAutomationOnly(t *testing.T) {
+// TestMCPToolCoverageMessagePayloadToolsAreAutomationOnly 守住消息正文读取授权的 profile 覆盖：
+// 敏感内容读取类工具仅 automation 可发现，observer 一个都不可见。
+func TestMCPToolCoverageMessagePayloadToolsAreAutomationOnly(t *testing.T) {
 	observer := MCPToolNames(model.MCPClientProfileObserver)
 	automation := MCPToolNames(model.MCPClientProfileAutomation)
 	for _, name := range []string{
-		"beacon.config.delete",
-		"beacon.config.batch.delete",
-		"beacon.config.batch.enable",
-		"beacon.config.batch.disable",
-		"beacon.files.create",
-		"beacon.files.import",
-		"beacon.files.publish",
-		"beacon.files.rollback",
-		"beacon.files.delete",
-		"beacon.files.batch.delete",
-		"beacon.files.batch.enable",
-		"beacon.files.batch.disable",
-		"beacon.assets.preview.request",
-		"beacon.assets.preview.consume",
 		"beacon.messages.payload.request",
 		"beacon.messages.payload.consume",
-		"beacon.override-sets.publish",
-		"beacon.override-sets.rollback",
-		"beacon.override-sets.delete",
 	} {
 		if containsMCPTool(observer, name) || !containsMCPTool(automation, name) {
-			t.Fatalf("文件与覆盖集审批工具的 profile 覆盖不符: tool=%s observer=%v automation=%v", name, observer, automation)
-		}
-	}
-}
-
-func TestMCPToolCoverageDeliverySubmitAndDraftDeleteAreAutomationOnly(t *testing.T) {
-	observer := MCPToolNames(model.MCPClientProfileObserver)
-	automation := MCPToolNames(model.MCPClientProfileAutomation)
-	for _, name := range []string{"beacon.delivery.order.submit", "beacon.delivery.order.delete"} {
-		if containsMCPTool(observer, name) || !containsMCPTool(automation, name) {
-			t.Fatalf("交付审批工具 profile 覆盖不符: tool=%s observer=%v automation=%v", name, observer, automation)
+			t.Fatalf("消息正文读取工具的 profile 覆盖不符: tool=%s observer=%v automation=%v", name, observer, automation)
 		}
 	}
 }

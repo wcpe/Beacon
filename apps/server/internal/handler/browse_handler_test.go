@@ -45,7 +45,7 @@ func newBrowseTestSvc(t *testing.T) (*service.AgentCommandService, *gorm.DB) {
 	if err != nil {
 		t.Fatalf("打开 sqlite 失败: %v", err)
 	}
-	if err := db.AutoMigrate(&model.AgentCommand{}, &model.FileObject{}, &model.FileRevision{}, &model.ZoneAssignment{}, &model.AuditLog{}, &model.ApprovalRequest{}, &model.SensitiveAccessGrant{}); err != nil {
+	if err := db.AutoMigrate(&model.AgentCommand{}, &model.ZoneAssignment{}, &model.AuditLog{}, &model.ApprovalRequest{}, &model.SensitiveAccessGrant{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	t.Cleanup(func() {
@@ -53,12 +53,11 @@ func newBrowseTestSvc(t *testing.T) (*service.AgentCommandService, *gorm.DB) {
 			_ = sqlDB.Close()
 		}
 	})
-	for _, tbl := range []string{"agent_command", "file_object", "file_revision", "zone_assignment", "audit_log", "approval_request", "sensitive_access_grant"} {
+	for _, tbl := range []string{"agent_command", "zone_assignment", "audit_log", "approval_request", "sensitive_access_grant"} {
 		_ = db.Exec("DELETE FROM " + tbl).Error
 	}
 	auditRepo := repository.NewAuditLogRepository(db)
-	fileSvc := service.NewFileService(db, repository.NewFileObjectRepository(db), repository.NewFileRevisionRepository(db), auditRepo)
-	svc := service.NewAgentCommandService(db, repository.NewAgentCommandRepository(db), fileSvc, auditRepo)
+	svc := service.NewAgentCommandService(db, repository.NewAgentCommandRepository(db), auditRepo)
 	return svc, db
 }
 

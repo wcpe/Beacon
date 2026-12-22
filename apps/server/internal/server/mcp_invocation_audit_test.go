@@ -164,7 +164,7 @@ func TestMCPInvocationRecordedWithCompleteFields(t *testing.T) {
 // TestMCPInvocationArgumentsNeverPersist 以 canary 构造三档参数，扫描整行**所有文本列**确认正文不入库，
 // 同时核对 A 档落 target_digest、B 档落 键名:字节数、C 档只落裸键名，arg_bytes 等于原文长度。
 func TestMCPInvocationArgumentsNeverPersist(t *testing.T) {
-	const tool = "beacon.files.create"
+	const tool = "beacon.messages.payload.request"
 	sink := &mcpInvocationSink{}
 	server := mcpAuditTestServer(t, sink, &mcp.Tool{Name: tool},
 		func(context.Context, *mcp.CallToolRequest, map[string]any) (*mcp.CallToolResult, map[string]any, error) {
@@ -325,7 +325,7 @@ func TestMCPInvocationCatalogToolHiddenBySwitchStaysUnknownTool(t *testing.T) {
 // TestMCPInvocationBusinessRejection 验证走 mcpRejectedResultWithReason 的业务拒绝
 // 落 rejected / handler_rejected，且 error_summary 只留原因（去掉统一前缀）、已脱敏。
 func TestMCPInvocationBusinessRejection(t *testing.T) {
-	const tool = "beacon.files.delete"
+	const tool = "beacon.messages.payload.consume"
 	const reason = "目标文件不存在且 token=abcdef123456"
 	sink := &mcpInvocationSink{}
 	server := mcpAuditTestServer(t, sink, &mcp.Tool{Name: tool},
@@ -354,7 +354,7 @@ func TestMCPInvocationBusinessRejection(t *testing.T) {
 
 // TestMCPInvocationBusinessRejectionWithoutReasonKeepsPrefix 验证无原因拒绝存前缀本身（spec §3.4）。
 func TestMCPInvocationBusinessRejectionWithoutReasonKeepsPrefix(t *testing.T) {
-	const tool = "beacon.files.delete"
+	const tool = "beacon.messages.payload.consume"
 	sink := &mcpInvocationSink{}
 	server := mcpAuditTestServer(t, sink, &mcp.Tool{Name: tool},
 		func(context.Context, *mcp.CallToolRequest, map[string]any) (*mcp.CallToolResult, map[string]any, error) {
@@ -376,7 +376,7 @@ func TestMCPInvocationBusinessRejectionWithoutReasonKeepsPrefix(t *testing.T) {
 // TestMCPInvocationHandlerError 验证 handler 返回普通 error → fail / handler_error，
 // error_summary 非空且已脱敏（SDK 包装路径经 GetError 判出，不漏行）。
 func TestMCPInvocationHandlerError(t *testing.T) {
-	const tool = "beacon.config.publish"
+	const tool = "beacon.messages.payload.request"
 	sink := &mcpInvocationSink{}
 	server := mcpAuditTestServer(t, sink, &mcp.Tool{Name: tool},
 		func(context.Context, *mcp.CallToolRequest, map[string]any) (*mcp.CallToolResult, map[string]any, error) {
@@ -800,7 +800,7 @@ func TestMCPInvocationServiceRecorderContract(t *testing.T) {
 // TestMCPInvocationSafeApprovalRelation 只从服务端结构化结果读取受控审批关联，
 // 其它结果字段即使含敏感正文也不得进入流水。
 func TestMCPInvocationSafeApprovalRelation(t *testing.T) {
-	const tool = "beacon.config.publish"
+	const tool = "beacon.system.settings.update-dangerous"
 	sink := &mcpInvocationSink{}
 	server := mcpAuditTestServer(t, sink, &mcp.Tool{Name: tool},
 		func(context.Context, *mcp.CallToolRequest, map[string]any) (*mcp.CallToolResult, map[string]any, error) {
@@ -864,7 +864,7 @@ func TestMCPInvocationSDKApprovalLifecycle(t *testing.T) {
 // 只有申请类工具的成功票据能形成关联；审批自查返回的策略属于被查单，不属于本次查询。
 func TestMCPInvocationExecutionPolicySources(t *testing.T) {
 	const id = "apr_112233445566778899aabbcc"
-	const tool = "beacon.config.publish"
+	const tool = "beacon.system.settings.update-dangerous"
 	const pending = `{"approvalRequestId":"` + id + `","status":"pending"}`
 	for _, tc := range []struct {
 		name, tool, body, id, policy string

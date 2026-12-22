@@ -11,7 +11,6 @@ import { fetchSystemStatus } from '../api/system'
 import { retryQueryOnce } from '../lib/query-retry'
 import { APPROVALS_PAGE, NAV_GROUPS, TOP_LEVEL_PAGES, type NavPage } from '../routes'
 import { useShellStore } from '../store'
-import { useFeatureGates, visibleNavGroups } from './use-feature-gates'
 
 /** 展开宽 / 折叠图标轨宽（不含左侧外沿） */
 export const SIDEBAR_WIDTH_EXPANDED = 208
@@ -37,7 +36,7 @@ function SidebarNavItem({
   const label = t(page.titleKey)
   return (
     <NavLink
-      // 审批详情只是同页选中；其余入口仍精确匹配，避免「交付历史」同时点亮「变更单」。
+      // 审批详情只是同页选中；其余入口仍精确匹配，避免子页同时点亮父级入口。
       end={page.path !== APPROVALS_PAGE.path}
       to={page.path}
       title={label}
@@ -157,10 +156,7 @@ function SidebarBody({
   const { t } = useTranslation()
   // 折叠按钮已移入侧栏内部，直接读 store 的切换动作（桌面与抽屉共用同一份状态）
   const toggleSidebar = useShellStore((state) => state.toggleSidebar)
-  // 功能门禁（FR-284）：配置下发能力关闭时，配置 / 资产 / 变更单三组入口不渲染。
-  // 过滤逻辑收在 visibleNavGroups（纯函数、可单测），此处只管取门禁值。
-  const gates = useFeatureGates()
-  const navGroups = visibleNavGroups(NAV_GROUPS, gates)
+  const navGroups = NAV_GROUPS
 
   return (
     <>

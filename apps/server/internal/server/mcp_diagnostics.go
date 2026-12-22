@@ -434,38 +434,15 @@ func (r *MCPToolRegistry) taskFailures(_ context.Context, caller auth.Principal,
 			})
 		}
 	}
-	reverseItems := make([]map[string]any, 0)
-	reverseTotal := int64(0)
-	if r.management.ReverseFetch != nil {
-		tasks, total, listErr := r.management.ReverseFetch.ListFailed(window.from, window.to, limit)
-		if listErr != nil {
-			return nil, listErr
-		}
-		reverseTotal = total
-		for _, task := range tasks {
-			failureTime, source := task.ActiveAt, "activeAt"
-			if !failureTime.After(model.SoftDeleteSentinel) {
-				failureTime, source = task.UpdatedAt, "updatedAt"
-			}
-			reverseItems = append(reverseItems, map[string]any{
-				"id": task.ID, "namespace": task.NamespaceCode, "serverId": task.ServerID,
-				"scope": task.Scope, "group": task.GroupCode, "target": task.ScopeTarget,
-				"status": task.Status, "error": mcpClampRunes(redact.Desensitize(task.LastError), 1024),
-				"createdAt": task.CreatedAt.UTC().Format(time.RFC3339), "updatedAt": task.UpdatedAt.UTC().Format(time.RFC3339),
-				"failureTime": failureTime.UTC().Format(time.RFC3339), "timeSource": source,
-			})
-		}
-	}
 	if err := r.recordViewAudit(caller, model.ActionDiagnosticView, model.TargetTypeSystem, "tasks/failures", reason, map[string]any{
 		"tool": "beacon.system.tasks.failures", "limit": limit, "archiveTotal": archiveTotal,
-		"window": window.view(), "reverseFetchTotal": reverseTotal,
+		"window": window.view(),
 	}); err != nil {
 		return nil, err
 	}
 	return map[string]any{
-		"window":            window.view(),
-		"archiveJobs":       map[string]any{"items": archiveItems, "total": archiveTotal, "timeField": "finishedAt"},
-		"reverseFetchTasks": map[string]any{"items": reverseItems, "total": reverseTotal, "timeField": "activeAt"},
+		"window":      window.view(),
+		"archiveJobs": map[string]any{"items": archiveItems, "total": archiveTotal, "timeField": "finishedAt"},
 	}, nil
 }
 
@@ -485,7 +462,6 @@ func (r *MCPToolRegistry) runtimeDiagnostic(_ context.Context, caller auth.Princ
 			"version": status.Version, "startedAt": status.StartedAt.UTC().Format(time.RFC3339),
 			"uptimeSeconds": status.UptimeSeconds, "onlineInstances": status.OnlineInstances,
 			"samplerEnabled": status.SamplerEnabled, "cpuAvailable": status.CPUAvailable, "cpuPercent": status.CPUPercent,
-			"configDeliveryEnabled": status.ConfigDeliveryEnabled, "configDeliveryReadOnly": status.ConfigDeliveryReadOnly,
 			"developmentMode": status.DevelopmentMode,
 			"db":              map[string]any{"connected": status.DB.Connected, "error": mcpClampRunes(redact.Desensitize(status.DB.Error), 512)},
 			"runtime":         map[string]any{"goroutines": status.Runtime.Goroutines, "heapAlloc": status.Runtime.HeapAlloc, "heapSys": status.Runtime.HeapSys},
@@ -498,8 +474,7 @@ func (r *MCPToolRegistry) runtimeDiagnostic(_ context.Context, caller auth.Princ
 		out["observability"] = map[string]any{
 			"dbPool": mcpDBPoolView(snap.DBPool, sampledAt),
 			"longpoll": map[string]any{
-				"config": snap.Longpoll.Config, "file": snap.Longpoll.File, "topology": snap.Longpoll.Topology,
-				"command": snap.Longpoll.Command, "total": snap.Longpoll.Total,
+				"topology": snap.Longpoll.Topology, "command": snap.Longpoll.Command, "total": snap.Longpoll.Total,
 			},
 			"registryTotal": snap.RegistryTotal, "registryByStatus": snap.RegistryByStatus,
 			"commandByStatus": snap.CommandByStatus, "metricWriteDiscarded": snap.MetricWriteDiscarded,
@@ -527,7 +502,6 @@ func (r *MCPToolRegistry) runtimeDiagnostic(_ context.Context, caller auth.Princ
 	}
 	out["flags"] = map[string]any{
 		"productionMode": auth.MCPProductionModeEnabled(), "approvalDecide": auth.MCPApprovalDecideEnabled(),
-		"configDelivery": ConfigDeliveryFeatureEnabled(),
 	}
 	if err := r.recordViewAudit(caller, model.ActionDiagnosticView, model.TargetTypeSystem, "runtime/diagnostic", reason, map[string]any{
 		"tool": "beacon.system.runtime.diagnostic",

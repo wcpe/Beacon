@@ -118,7 +118,7 @@ func bp429SetupIngest(t *testing.T) *bp429Env {
 	return bp429Setup(t, bp429EnvConfig{
 		DBName: "beacon-bp429-ingest.db", LogPrefix: "beacon-bp429-ingest",
 		BinName: "beacon-bp429-ingest", Namespace: "loadtest-bp429-ingest",
-	}, [][]byte{bytes.Repeat([]byte("I"), 128)})
+	})
 }
 
 // bp429FireConnBatch 发一个连接批量上报请求，返回状态码与响应体。

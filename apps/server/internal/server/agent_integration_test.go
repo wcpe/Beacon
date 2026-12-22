@@ -17,7 +17,7 @@ func TestAgentRESTFlow(t *testing.T) {
 		t.Fatalf("创建发现环境应 201，实际 %d：%v", code, body)
 	}
 
-	// v1 数据面（心跳 / 发现 / 有效配置）在 issue #146 之后要求权威身份：
+	// v1 数据面（心跳 / 发现）在 issue #146 之后要求权威身份：
 	// 先为该实例建立已确认的 v2 身份，后续 agent 面请求一律携带这些头。
 	agentHeaders := bindAgentForTest(t, ts, "prod", "lobby-1")
 
@@ -82,48 +82,6 @@ func TestAgentRESTFlow(t *testing.T) {
 	code, disc2 := doAgentJSON(t, http.MethodGet, ts.URL+"/beacon/v1/agent/discovery?namespace=prod", agentHeaders, nil)
 	if insts, _ := disc2["instances"].([]any); code != http.StatusOK || len(insts) != 0 {
 		t.Fatalf("下线后发现应为空，实际 %v", disc2["instances"])
-	}
-}
-
-// TestEffectiveRESTFlow REST 集成：首拉 200、无变更 304、未注册 404。
-func TestEffectiveRESTFlow(t *testing.T) {
-	ts := newTestServer(t)
-	defer ts.Close()
-
-	// 建一个 global 配置
-	if code, _ := doJSON(t, http.MethodPost, ts.URL+"/admin/v1/configs", map[string]any{
-		"namespace": "prod", "group": "__GLOBAL__", "dataId": "app.yml",
-		"scopeLevel": "global", "format": "yaml", "content": "k: 1\n", "operator": "admin",
-	}); code != http.StatusCreated {
-		t.Fatalf("建配置应 201，实际 %d", code)
-	}
-	// 注册 s1
-	if code, _ := doJSON(t, http.MethodPost, ts.URL+"/beacon/v1/agent/register", map[string]any{
-		"namespace": "prod", "serverId": "s1", "address": "10.0.0.1:1"}); code != http.StatusOK {
-		t.Fatalf("注册应 200，实际 %d", code)
-	}
-	// 有效配置端点要求权威身份（issue #146）。
-	s1Headers := bindAgentForTest(t, ts, "prod", "s1")
-
-	// 首拉（md5 空）→ 200 带 items 与 md5
-	code, eff := doAgentJSON(t, http.MethodGet, ts.URL+"/beacon/v1/agent/config/effective?namespace=prod&serverId=s1&md5=", s1Headers, nil)
-	if code != http.StatusOK {
-		t.Fatalf("首拉应 200，实际 %d", code)
-	}
-	md5, _ := eff["md5"].(string)
-	if items, _ := eff["items"].([]any); len(items) != 1 || md5 == "" {
-		t.Fatalf("首拉应返回 1 个 dataId 与 md5，实际 %v", eff)
-	}
-
-	// 带当前 md5 + 短超时 → 304
-	if code, _ := doAgentJSON(t, http.MethodGet, ts.URL+"/beacon/v1/agent/config/effective?namespace=prod&serverId=s1&md5="+md5+"&timeoutMs=150", s1Headers, nil); code != http.StatusNotModified {
-		t.Fatalf("无变更应 304，实际 %d", code)
-	}
-
-	// 声明非本源实例 → 404 COMMAND_NOT_FOUND（身份与自报归属不符，统一不泄露存在性）
-	code, nr := doAgentJSON(t, http.MethodGet, ts.URL+"/beacon/v1/agent/config/effective?namespace=prod&serverId=ghost&md5=", s1Headers, nil)
-	if code != http.StatusNotFound || nr["code"] != "COMMAND_NOT_FOUND" {
-		t.Fatalf("冒充他服拉配置应 404 COMMAND_NOT_FOUND，实际 %d：%v", code, nr)
 	}
 }
 

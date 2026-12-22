@@ -5,7 +5,6 @@ export const nav = {
     ops: '运维',
     cluster: '集群',
     observability: '可观测',
-    delivery: '交付',
     // 任务：无分组标题的顶层项（运维总览 / 全局审批）在命令面板里的副标题
     task: '任务',
     accessAutomation: '接入与自动化',
@@ -24,12 +23,6 @@ export const nav = {
   commands: '命令观测',
   audits: '审计',
   alertEvents: '告警事件',
-  assets: '文件资产',
-  configs: '配置中心',
-  changes: '变更单',
-  changesHistory: '交付历史',
-  // 关闭态只读历史（FR-285）：配置能力关闭后仅保留的「查看历史」入口
-  configHistory: '配置历史',
   settings: '运维设置',
   system: '控制面健康',
   systemVersion: '版本与更新',

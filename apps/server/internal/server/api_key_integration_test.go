@@ -87,10 +87,7 @@ func TestAPIKeyReadonlyAllowsReadDeniesWrite(t *testing.T) {
 		method, path string
 		body         any
 	}{
-		{http.MethodPost, "/admin/v1/configs", map[string]any{
-			"namespace": "prod", "group": "__GLOBAL__", "dataId": "ro.yml",
-			"scopeLevel": "global", "format": "yaml", "content": "k: 1\n",
-		}},
+		{http.MethodPost, "/admin/v1/namespaces", map[string]any{"code": "ro-ns", "name": "只读测试"}},
 		{http.MethodPost, "/admin/v1/api-keys", map[string]any{"name": "x", "role": "readonly"}},
 		{http.MethodDelete, "/admin/v1/api-keys/" + itoa(roID), nil},
 	}
@@ -108,23 +105,22 @@ func TestAPIKeyFullCanWriteAndAuditsPrincipal(t *testing.T) {
 	defer ts.Close()
 	fullKey, _ := createKey(t, ts, "ext-full", "full")
 
-	// full 密钥写配置 → 201
-	code, created := doAPIKey(t, http.MethodPost, ts.URL+"/admin/v1/configs", fullKey, true, map[string]any{
-		"namespace": "prod", "group": "__GLOBAL__", "dataId": "fullkey.yml",
-		"scopeLevel": "global", "format": "yaml", "content": "k: 1\n",
+	// full 密钥建环境 → 201
+	code, created := doAPIKey(t, http.MethodPost, ts.URL+"/admin/v1/namespaces", fullKey, true, map[string]any{
+		"code": "fullkey-ns", "name": "全量密钥环境",
 	})
 	if code != http.StatusCreated {
-		t.Fatalf("full 密钥写配置应 201，实际 %d：%v", code, created)
+		t.Fatalf("full 密钥建环境应 201，实际 %d：%v", code, created)
 	}
 
 	// 该写操作审计 operator 为 apikey:ext-full（认证身份，非手填）
-	code, audits := doJSON(t, http.MethodGet, ts.URL+"/admin/v1/audits?namespace=prod&action=config.create", nil)
+	code, audits := doJSON(t, http.MethodGet, ts.URL+"/admin/v1/audits?namespace=fullkey-ns&action=namespace.create", nil)
 	if code != http.StatusOK {
 		t.Fatalf("查审计应 200，实际 %d", code)
 	}
 	items, _ := audits["items"].([]any)
 	if len(items) == 0 {
-		t.Fatal("应有 config.create 审计")
+		t.Fatal("应有 namespace.create 审计")
 	}
 	first, _ := items[0].(map[string]any)
 	if op, _ := first["operator"].(string); op != "apikey:ext-full" {

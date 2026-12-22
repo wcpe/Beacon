@@ -1,7 +1,6 @@
 package repository
 
 import (
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -122,40 +121,6 @@ func (r *AgentCommandRepository) UpdateStatus(id uint, expect, next, result stri
 	return res.RowsAffected > 0, nil
 }
 
-// UpdateImprintReady 把命令从 fetched CAS 迁移 ready 并转存拓印内容（FR-46）：仅当当前 status=fetched 才迁移。
-// content 即目标文件磁盘原文（瞬态，待确认 / 失败 / 过期清空）。返回是否命中（前态不符 / 不存在则 false）。
-func (r *AgentCommandRepository) UpdateImprintReady(id uint, content string) (bool, error) {
-	if err := r.ensureCommandTargetActive(id); err != nil {
-		return false, err
-	}
-	res := r.db.Model(&model.AgentCommand{}).
-		Where("id = ? AND status = ?", id, model.CommandStatusFetched).
-		Updates(map[string]any{"status": model.CommandStatusReady, "imprint_content": content})
-	if res.Error != nil {
-		return false, res.Error
-	}
-	return res.RowsAffected > 0, nil
-}
-
-// UpdateStatusClearImprint 按期望前态做状态迁移并清空拓印瞬态内容（FR-46 确认落库后）：仅当 status=expect 才迁移。
-// result 为结果摘要（无敏感内容），空则不动该列。返回是否命中。
-func (r *AgentCommandRepository) UpdateStatusClearImprint(id uint, expect, next, result string) (bool, error) {
-	if err := r.ensureCommandTargetActive(id); err != nil {
-		return false, err
-	}
-	updates := map[string]any{"status": next, "imprint_content": ""}
-	if result != "" {
-		updates["result_detail"] = result
-	}
-	res := r.db.Model(&model.AgentCommand{}).
-		Where("id = ? AND status = ?", id, expect).
-		Updates(updates)
-	if res.Error != nil {
-		return false, res.Error
-	}
-	return res.RowsAffected > 0, nil
-}
-
 // FindLatestByType 取某目标实例某类型的最新一条命令（按 id 倒序，FR-88 取日志查询用）；无则 (nil, nil)。
 func (r *AgentCommandRepository) FindLatestByType(ns, serverID, cmdType string) (*model.AgentCommand, error) {
 	var c model.AgentCommand
@@ -168,69 +133,6 @@ func (r *AgentCommandRepository) FindLatestByType(ns, serverID, cmdType string) 
 		return nil, err
 	}
 	return &c, nil
-}
-
-// FindActiveByTypeAndOrder 取某目标某类型、payload 内 orderId 等于给定单号的**在途**（pending/fetched）命令；
-// 无命中返回 (nil, nil)（FR-263：交付命令重发的幂等键 = namespace × serverId × type × payload.orderId）。
-//
-// 为什么按应用层匹配 payload 而非加列：payload 是 TEXT JSON，用 SQL JSON 函数会破坏 DB 可移植
-// （架构不变量 §4）；单服在途交付命令量级为个位数，全取后在内存匹配代价可忽略。
-// 只看在途态是刻意的：已 done/failed/expired 的历史命令不得阻拦下一轮下发（否则重试 / 回滚再下发被永久挡住）。
-func (r *AgentCommandRepository) FindActiveByTypeAndOrder(ns, serverID, cmdType string, orderID uint) (*model.AgentCommand, error) {
-	var cmds []model.AgentCommand
-	err := r.db.Where("namespace = ? AND server_id = ? AND type = ? AND status IN ?",
-		ns, serverID, cmdType, []string{model.CommandStatusPending, model.CommandStatusFetched}).
-		Order("id desc").Find(&cmds).Error
-	if err != nil {
-		return nil, err
-	}
-	for i := range cmds {
-		var payload struct {
-			OrderID uint `json:"orderId"`
-		}
-		if json.Unmarshal([]byte(cmds[i].Payload), &payload) == nil && payload.OrderID == orderID {
-			return &cmds[i], nil
-		}
-	}
-	return nil, nil
-}
-
-// FindActiveByTypeAndOrderBulk 批量取「某单 × 某类型」在途命令的**目标 serverId 索引**：
-// 一次查询覆盖全部目标，避免下发路径逐台查退化成 N 次查询（大批量次下发时 N 可达数百）。
-// 语义与 FindActiveByTypeAndOrder 一致（在途 = pending/fetched，按 payload 内 orderId 应用层匹配）。
-func (r *AgentCommandRepository) FindActiveByTypeAndOrderBulk(ns, cmdType string, serverIDs []string,
-	orderID uint) (map[string]struct{}, error) {
-	out := make(map[string]struct{}, len(serverIDs))
-	if len(serverIDs) == 0 {
-		return out, nil
-	}
-	var cmds []model.AgentCommand
-	err := r.db.Where("namespace = ? AND server_id IN ? AND type = ? AND status IN ?",
-		ns, serverIDs, cmdType, []string{model.CommandStatusPending, model.CommandStatusFetched}).
-		Find(&cmds).Error
-	if err != nil {
-		return nil, err
-	}
-	for i := range cmds {
-		var payload struct {
-			OrderID uint `json:"orderId"`
-		}
-		if json.Unmarshal([]byte(cmds[i].Payload), &payload) == nil && payload.OrderID == orderID {
-			out[cmds[i].ServerID] = struct{}{}
-		}
-	}
-	return out, nil
-}
-
-// ListFetchedByType 取某目标实例某类型全部 fetched 态命令（id 倒序）。
-// 交付回执（FR-165，spec §5.2）按 payload 内 orderId 在应用层匹配具体命令——payload 为 TEXT JSON，
-// 不用 SQL JSON 函数（DB 可移植）；单服在途交付命令量级为个位数，全取无压力。
-func (r *AgentCommandRepository) ListFetchedByType(ns, serverID, cmdType string) ([]model.AgentCommand, error) {
-	var cmds []model.AgentCommand
-	err := r.db.Where("namespace = ? AND server_id = ? AND type = ? AND status = ?",
-		ns, serverID, cmdType, model.CommandStatusFetched).
-		Order("id desc").Find(&cmds).Error
-	return cmds, err
 }
 
 // CountActiveByType 统计某目标实例某类型处「进行中」（pending/fetched）的命令条数（FR-88 单活跃限速用）。
@@ -382,7 +284,7 @@ type CommandMeta struct {
 	UpdatedAt     time.Time
 }
 
-// commandMetaColumns 是命令观测投影列（显式列出，确保永不带出 imprint_content / log_content / payload）。
+// commandMetaColumns 是命令观测投影列（显式列出，确保永不带出 log_content / browse_result / payload）。
 var commandMetaColumns = []string{
 	"id", "namespace", "server_id", "type", "status", "result_detail", "operator", "created_at", "updated_at",
 }
@@ -467,8 +369,8 @@ func (r *AgentCommandRepository) ExpireForTarget(namespace, serverID string) (in
 	}
 	res := r.db.Model(&model.AgentCommand{}).
 		Where("namespace = ? AND server_id = ? AND status IN ?", namespace, serverID,
-			[]string{model.CommandStatusPending, model.CommandStatusFetched, model.CommandStatusReady}).
-		Updates(map[string]any{"status": model.CommandStatusExpired, "imprint_content": "", "log_content": "", "log_content_expires_at": nil, "browse_result": "", "browse_result_expires_at": nil})
+			[]string{model.CommandStatusPending, model.CommandStatusFetched}).
+		Updates(map[string]any{"status": model.CommandStatusExpired, "log_content": "", "log_content_expires_at": nil, "browse_result": "", "browse_result_expires_at": nil})
 	if res.Error != nil {
 		return 0, res.Error
 	}
@@ -482,8 +384,8 @@ func (r *AgentCommandRepository) ExpireForTarget(namespace, serverID string) (in
 func (r *AgentCommandRepository) ExpireStale(before time.Time) (int64, error) {
 	res := r.db.Model(&model.AgentCommand{}).
 		Where("status IN ? AND created_at < ?",
-			[]string{model.CommandStatusPending, model.CommandStatusFetched, model.CommandStatusReady}, before).
-		Updates(map[string]any{"status": model.CommandStatusExpired, "imprint_content": "", "log_content": "", "log_content_expires_at": nil, "browse_result": "", "browse_result_expires_at": nil})
+			[]string{model.CommandStatusPending, model.CommandStatusFetched}, before).
+		Updates(map[string]any{"status": model.CommandStatusExpired, "log_content": "", "log_content_expires_at": nil, "browse_result": "", "browse_result_expires_at": nil})
 	if res.Error != nil {
 		return 0, res.Error
 	}

@@ -43,7 +43,7 @@ func httpMetricsMiddleware(obs HTTPMetricsObserver) func(http.Handler) http.Hand
 	}
 }
 
-// routePattern 取 chi 已匹配的路由模板（如 /admin/v2/config-files/{id}）作为 route 标签。
+// routePattern 取 chi 已匹配的路由模板（如 /admin/v2/servers/{id}）作为 route 标签。
 // 未匹配任何路由（404 / 405 / SPA 回退）或不在 chi 上下文内时归一成固定值 unmatchedRoute。
 func routePattern(r *http.Request) string {
 	rc := chi.RouteContext(r.Context())

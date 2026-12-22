@@ -97,7 +97,7 @@ func TestApprovalWorkerReceiptConvergesWithoutDuplicateExecution(t *testing.T) {
 func TestApprovalWorkerRetriesOnlyExplicitRetryableErrors(t *testing.T) {
 	svc, _, _ := newApprovalTestService(t)
 	attempts := 0
-	svc.registry.Register(authz.OperationDeliveryApprove, authz.TransactionalAdapterFunc(func(_ *gorm.DB, _ authz.ApprovalRequest, _ authz.Permit) (func(), error) {
+	svc.registry.Register(authz.OperationServerArchive, authz.TransactionalAdapterFunc(func(_ *gorm.DB, _ authz.ApprovalRequest, _ authz.Permit) (func(), error) {
 		attempts++
 		if attempts < 3 {
 			return nil, authz.Retryable(errors.New("临时依赖不可用"))
@@ -127,7 +127,7 @@ func TestApprovalWorkerRetriesOnlyExplicitRetryableErrors(t *testing.T) {
 func TestApprovalWorkerDomainErrorIsTerminal(t *testing.T) {
 	svc, _, _ := newApprovalTestService(t)
 	calls := 0
-	svc.registry.Register(authz.OperationDeliveryApprove, authz.TransactionalAdapterFunc(func(_ *gorm.DB, _ authz.ApprovalRequest, _ authz.Permit) (func(), error) {
+	svc.registry.Register(authz.OperationServerArchive, authz.TransactionalAdapterFunc(func(_ *gorm.DB, _ authz.ApprovalRequest, _ authz.Permit) (func(), error) {
 		calls++
 		return nil, apperr.ErrApprovalTargetChanged
 	}))
@@ -200,8 +200,8 @@ func TestApprovalServiceListPageFiltersSafeFields(t *testing.T) {
 	to := from.Add(time.Hour)
 	namespaceID := uint(7)
 	req := model.ApprovalRequest{
-		RequestID: "apr_safe_filter", OperationKey: authz.OperationDeliveryApprove, OperationKind: authz.OperationDeliveryApprove,
-		ResourceType: model.TargetTypeChangeOrder, ResourceID: "42", RequestReason: "归档旧变更", SafeSummary: "归档变更单",
+		RequestID: "apr_safe_filter", OperationKey: authz.OperationServerArchive, OperationKind: authz.OperationServerArchive,
+		ResourceType: model.TargetTypeServer, ResourceID: "42", RequestReason: "归档旧变更", SafeSummary: "归档变更单",
 		Payload: "{}", Status: model.ApprovalStatusPending, RequesterType: auth.PrincipalKindHuman, RequesterID: "alice",
 		RequestedBy: "human:alice", NamespaceID: &namespaceID, Version: 1, CreatedAt: from,
 	}

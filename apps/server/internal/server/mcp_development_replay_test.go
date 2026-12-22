@@ -1,15 +1,10 @@
 package server
 
 import (
-	"errors"
-	"reflect"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"gorm.io/gorm"
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
@@ -53,126 +48,6 @@ func TestMCPDevelopmentReplayAfterClosing(t *testing.T) {
 	}
 }
 
-func developmentDeliveryDraft(t *testing.T) (*deliveryWriteMCPFixture, *authz.ApprovalRegistry, map[string]any) {
-	t.Helper()
-	wasEnabled := ConfigDeliveryFeatureEnabled()
-	t.Cleanup(func() { SetConfigDeliveryFeature(wasEnabled) })
-	SetConfigDeliveryFeature(true)
-	f, registry := newDevelopmentMCPFixture(t)
-	id := f.seedOrder(t, f.nsID, "待办草稿", model.ChangeOrderStatusDraft, "")
-	f.seedServer(t, f.nsID, "t-1")
-	scope, version := model.ConfigScopeZone, uint(1)
-	if err := f.db.Create(&model.ChangeOrderItem{OrderID: id, Kind: model.ChangeItemKindConfigChange, ConfigScopeKind: &scope, ConfigScopeID: &f.zoneID, ConfigToVersionID: &version}).Error; err != nil {
-		t.Fatal(err)
-	}
-	return f, registry, map[string]any{"orderId": id, "reason": "确认操作", "idempotencyKey": "dev-snapshot"}
-}
-
-func assertDeliveryReplay(t *testing.T, first, replay map[string]any, status string) {
-	t.Helper()
-	if replay["status"] != status {
-		t.Fatalf("重放状态应为 %s：%v", status, replay)
-	}
-	for _, key := range []string{"approvalRequestId", "orderId", "impactSummary", "operation", "executionPolicy"} {
-		if first[key] == nil || !reflect.DeepEqual(replay[key], first[key]) {
-			t.Fatalf("重放字段 %s 与原票据不一致：%v / %v", key, replay, first)
-		}
-	}
-}
-
-func TestMCPDevelopmentReplayDeletedDelivery(t *testing.T) {
-	f, registry, args := developmentDeliveryDraft(t)
-	const tool = "beacon.delivery.order.delete"
-	server := f.server(t)
-	first := mcpStructuredMap(t, mustCallMCPTool(t, server, tool, args))
-	if summary, ok := first["impactSummary"].(map[string]any); !ok || summary["payloadConfigs"] != float64(1) {
-		t.Fatalf("首次票据须含删除前的配置计数：%v", first)
-	}
-	if n, err := service.NewApprovalWorker(f.registry.approvals).RunOnce(); n != 1 || err != nil || len(f.auditClientIPs(t, model.ActionDeliveryOrderDelete)) != 1 {
-		t.Fatalf("删除应实际生效一次：%d，%v", n, err)
-	}
-	for _, disabled := range []bool{false, true} {
-		if disabled {
-			registry.SetMCPDevelopmentPolicy(nil)
-			server = f.server(t)
-		}
-		replay := mcpStructuredMap(t, mustCallMCPTool(t, server, tool, args))
-		assertDeliveryReplay(t, first, replay, model.ApprovalStatusSucceeded)
-	}
-	other := auth.MCPPrincipal("other-client", "另一个自动化客户端", model.MCPClientProfileAutomation)
-	if err := f.db.Create(&model.MCPOAuthClient{ClientID: other.ID, Profile: other.Role, Status: model.MCPClientStatusActive}).Error; err != nil {
-		t.Fatal(err)
-	}
-	requestID, _ := first["approvalRequestId"].(string)
-	if got := mustCallMCPTool(t, f.registry.NewMCPServer(other), tool, args); !got.IsError || strings.Contains(mcpResultText(got), requestID) {
-		t.Fatal("其他已授权客户端也不能通过同键同参探知原申请结果")
-	}
-	registry.SetFeatureGateEnabled(authz.FeatureConfigDelivery, false)
-	if got := mustCallMCPTool(t, server, tool, args); !got.IsError {
-		t.Fatal("关闭领域后不可经旧票据绕过功能开关")
-	}
-	registry.SetFeatureGateEnabled(authz.FeatureConfigDelivery, true)
-	if err := f.db.Model(&model.MCPOAuthClient{}).Where("client_id = ?", f.principal.ID).Update("status", model.MCPClientStatusRevoked).Error; err != nil {
-		t.Fatal(err)
-	}
-	if got := mustCallMCPTool(t, server, tool, args); !got.IsError {
-		t.Fatal("已吊销的主体不可再读取开发票据")
-	}
-}
-
-func TestMCPDevelopmentConcurrentDeliverySubmit(t *testing.T) {
-	f, _, args := developmentDeliveryDraft(t)
-	const tool = "beacon.delivery.order.submit"
-	// 两次独立 SDK 调用都先得到查无旧票据的结果，再竞争同一张草稿，稳定复现冻结窗口。
-	ready := make(chan struct{})
-	var lookups atomic.Int32
-	if err := f.db.Callback().Query().After("gorm:query").Register("test:sync_initial_lookup", func(tx *gorm.DB) {
-		if tx.Statement.Table != "approval_request" || !errors.Is(tx.Error, gorm.ErrRecordNotFound) {
-			return
-		}
-		switch lookups.Add(1) {
-		case 1:
-			select {
-			case <-ready:
-			case <-time.After(5 * time.Second):
-				t.Error("并发申请未同时到达首次查重")
-			}
-		case 2:
-			close(ready)
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	type outcome struct {
-		result *mcp.CallToolResult
-		err    error
-	}
-	results := make(chan outcome, 2)
-	for range 2 {
-		session := connectMCPTestSession(t, f.server(t))
-		go func() {
-			out, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
-			results <- outcome{out, err}
-		}()
-	}
-	first, second := <-results, <-results
-	if lookups.Load() < 2 || first.err != nil || second.err != nil || first.result.IsError || second.result.IsError {
-		t.Fatalf("并发提交不能误判为状态冲突：%v %s / %v %s", first.err, mcpResultText(first.result), second.err, mcpResultText(second.result))
-	}
-	assertDeliveryReplay(t, mcpStructuredMap(t, first.result), mcpStructuredMap(t, second.result), model.ApprovalStatusExecuting)
-	if len(f.auditClientIPs(t, model.ActionDeliveryOrderSubmit)) != 1 || len(f.auditClientIPs(t, model.ActionApprovalDevelopmentAccept)) != 1 {
-		t.Fatal("同一草稿只允许一次冻结和一次策略受理")
-	}
-	args["reason"] = "不同原因"
-	if got := mustCallMCPTool(t, f.server(t), tool, args); !got.IsError || !strings.Contains(mcpResultText(got), apperr.ErrIdempotencyKeyReused.Message) {
-		t.Fatalf("同键异参必须保留冲突原因：%s", mcpResultText(got))
-	}
-	args["idempotencyKey"] = "second-submission"
-	if got := mustCallMCPTool(t, f.server(t), tool, args); !got.IsError || !strings.Contains(mcpResultText(got), "状态") {
-		t.Fatalf("新键触发的真实状态冲突不得被重放逻辑覆盖：%s", mcpResultText(got))
-	}
-}
-
 func TestMCPDevelopmentReplayAgentScopeAndFailure(t *testing.T) {
 	req := &model.ApprovalRequest{
 		OperationKind: authz.OperationAgentSettingsDangerous, OperationKey: authz.OperationAgentSettingsDangerous,
@@ -201,24 +76,5 @@ func TestMCPDevelopmentReplayLifecyclePreservesOperationKey(t *testing.T) {
 	replay := mcpStructuredMap(t, mustCallMCPTool(t, server, tool, args))
 	if replay["approvalRequestId"] != first["approvalRequestId"] || replay["operationKey"] != authz.OperationNamespaceArchive || replay["operationKey"] != first["operationKey"] {
 		t.Fatalf("生命周期票据重放应保留原 operationKey：%v / %v", first, replay)
-	}
-}
-
-func TestMCPDevelopmentReplayCenterTicket(t *testing.T) {
-	for _, kind := range []string{authz.OperationConfigFileTrash, authz.OperationConfigFileRestore, authz.OperationConfigFilePurge, authz.OperationConfigVersionRollback} {
-		req := model.ApprovalRequest{RequestID: "apr_test", OperationKind: kind, OperationKey: kind, ResourceID: "101", Status: model.ApprovalStatusSucceeded, DeciderType: model.ApprovalDeciderMCPDevelopment}
-		first, err := mcpCenterApprovalTicket(req, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, replay, err := mcpDevelopmentReplayResult(&req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for key, want := range first {
-			if replay[key] != want {
-				t.Errorf("%s 重放时字段 %s 不相符：得到 %v，期望 %v", kind, key, replay[key], want)
-			}
-		}
 	}
 }

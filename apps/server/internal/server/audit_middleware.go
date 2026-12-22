@@ -52,50 +52,17 @@ var coveredWriteRoutes = map[string]struct{}{
 	// 登出（auth.logout）
 	"POST /admin/v1/auth/logout": {},
 	// 环境创建 / 更新与已迁移的删除端点（namespace.create / update；删除不产生审计）
-	"POST /admin/v1/namespaces":          {},
-	"PUT /admin/v1/namespaces/{code}":    {},
-	"DELETE /admin/v1/namespaces/{code}": {},
-	// 配置中心（config.create / publish / delete / rollback / gray-* / batch delete|disable|enable）
-	"POST /admin/v1/configs":                   {},
-	"PUT /admin/v1/configs/{id}":               {},
-	"DELETE /admin/v1/configs/{id}":            {},
-	"POST /admin/v1/configs/{id}/rollback":     {},
-	"POST /admin/v1/configs/{id}/gray":         {},
-	"POST /admin/v1/configs/{id}/gray/promote": {},
-	"DELETE /admin/v1/configs/{id}/gray":       {},
-	// 敏感配置正文申请由 ApprovalService 记审批审计；消费与 grant 状态迁移同事务自记摘要审计。
-	"POST /admin/v1/configs/{id}/plaintext/approval-requests":        {},
-	"POST /admin/v1/configs/{id}/plaintext/grants/{grantId}/consume": {},
-	// 批量删除 / 禁用 / 启用（FR-74：service 在事务内逐项自记专项审计）
-	"POST /admin/v1/configs/batch": {},
-	// 文件树托管（file.create / import / publish / delete / rollback / batch delete|disable|enable）
-	"POST /admin/v1/files":               {},
-	"POST /admin/v1/files/import":        {},
-	"PUT /admin/v1/files/{id}":           {},
-	"DELETE /admin/v1/files/{id}":        {},
-	"POST /admin/v1/files/{id}/rollback": {},
-	// 批量删除 / 禁用 / 启用（FR-74：service 在事务内逐项自记专项审计）
-	"POST /admin/v1/files/batch": {},
-	// 三方覆盖集（override-set.create / publish / delete / rollback）
-	"POST /admin/v1/override-sets":               {},
-	"PUT /admin/v1/override-sets/{id}":           {},
-	"DELETE /admin/v1/override-sets/{id}":        {},
-	"POST /admin/v1/override-sets/{id}/rollback": {},
-	// 实例下线 / 反向抓取 / 拓印（instance.offline / online，file.reverse-fetch-scan / imprint-fetch / imprint）
-	"POST /admin/v1/instances/{serverId}/offline":       {},
-	"DELETE /admin/v1/instances/{serverId}/offline":     {},
-	"POST /admin/v1/instances/{serverId}/reverse-fetch": {},
-	"POST /admin/v1/instances/{serverId}/imprint":       {},
+	"POST /admin/v1/namespaces":                     {},
+	"PUT /admin/v1/namespaces/{code}":               {},
+	"DELETE /admin/v1/namespaces/{code}":            {},
+	"POST /admin/v1/instances/{serverId}/offline":   {},
+	"DELETE /admin/v1/instances/{serverId}/offline": {},
 	// 日志命令创建、日志查询与浏览命令/结果读取均由 service 写专项审计，detail 仅含目标和计数。
 	"POST /admin/v1/instances/{serverId}/logs":                            {},
 	"POST /admin/v1/instances/{serverId}/logs/grants/{grantId}/consume":   {},
 	"POST /admin/v1/instances/{serverId}/browse":                          {},
 	"POST /admin/v1/instances/{serverId}/browse/grants/{grantId}/consume": {},
 	// 强制重同步触发（FR-91：instance.resync，service 在事务内自记专项审计，detail 不含内容）
-	"POST /admin/v1/instances/{serverId}/resync":  {},
-	"POST /admin/v1/imprints/{commandId}/confirm": {},
-	// 已批准拓印正文的一次性消费：只更新 grant，不向审计写入正文或路径内容。
-	"POST /admin/v1/imprints/{commandId}/diff/grants/{grantId}/consume": {},
 	// 多级灰度文件同步中心（FR-129/FR-131：service 在事务内自记专项审计，detail 不含文件内容）
 	"POST /admin/v1/file-sync/tasks":                {},
 	"POST /admin/v1/file-sync/tasks/{id}/plan":      {},
@@ -103,18 +70,6 @@ var coveredWriteRoutes = map[string]struct{}{
 	"POST /admin/v1/file-sync/tasks/{id}/pause":     {},
 	"POST /admin/v1/file-sync/tasks/{id}/resume":    {},
 	"POST /admin/v1/file-sync/tasks/{id}/terminate": {},
-	// 配置下发数据导出（FR-285，spec §9.2）：service 在写出响应前自记 export.config-delivery 专项审计
-	// （含导出分组 / 行数 / 字节数，绝不含配置正文），故兜底跳过防双记。
-	"POST /admin/v1/export/config-delivery": {},
-	// 反向抓取受管任务·提交选定 / 取消（FR-58：file.reverse-fetch-submit / cancel，各在事务内或服务内自记专项审计）
-	"POST /admin/v1/reverse-fetch/tasks/{id}/submit": {},
-	"POST /admin/v1/reverse-fetch/tasks/{id}/cancel": {},
-	// 已批准冲突正文的一次性消费：只推进授权状态，兜底审计不得记录正文。
-	"POST /admin/v1/reverse-fetch/tasks/{id}/conflicts/grants/{grantId}/consume": {},
-	// 反向抓取冲突审核 resolve + 持久忽略规则建 / 删（FR-59：file.reverse-fetch-ingest / ignore-rule-add / -remove，服务内自记专项审计）
-	"POST /admin/v1/reverse-fetch/tasks/{id}/resolve":  {},
-	"POST /admin/v1/reverse-fetch/ignore-rules":        {},
-	"DELETE /admin/v1/reverse-fetch/ignore-rules/{id}": {},
 	// zone 分配：v1 指派写端点已迁移为 410（apperr.ErrZoneAssignmentMigrated，不再写退役表、也不自记审计），
 	// 保留登记仅因「/admin/v1 组下注册的写路由必须在本覆盖集合内」（见 TestAuditCoveredRoutesMatchRegisteredWriteRoutes）；
 	// v1 默认入口写端点已移除（ADR-0067，写走 v2 分配 / toggle）
@@ -218,49 +173,8 @@ var coveredWriteRoutes = map[string]struct{}{
 	"POST /admin/v2/archive/jobs":             {},
 	"POST /admin/v2/archive/jobs/{id}/retry":  {},
 	"POST /admin/v2/archive/jobs/{id}/cancel": {},
-	// 配置中心 V2（FR-160/161）：写端点由 ConfigCenterService 在事务内自记
-	// config.file.create/update/trash/restore/purge、config.version.save/rollback、config.scope.remove 专项审计
-	"POST /admin/v2/config-files":                                         {},
-	"PATCH /admin/v2/config-files/{id}":                                   {},
-	"DELETE /admin/v2/config-files/{id}":                                  {},
-	"POST /admin/v2/config-files/{id}/restore":                            {},
-	"POST /admin/v2/config-files/{id}/purge":                              {},
-	"POST /admin/v2/config-files/{id}/versions":                           {},
-	"POST /admin/v2/config-versions/{versionId}/rollback":                 {},
-	"DELETE /admin/v2/config-files/{id}/scopes/{scopeLevel}/{scopeRefId}": {},
-	// 配置实时校验（spec §4.4）：POST 语义的只读校验，刻意不落库不审计——登记于此使兜底跳过、显式放行
-	"POST /admin/v2/config-files/{id}/validate": {},
-	// 文件资产批量重扫（FR-163：asset.rescan，AssetService 在事务内自记专项审计，detail 记目标 serverId + force）
-	"POST /admin/v2/assets/rescan": {},
-	// 文件资产内容预览 / diff / 敏感规则修改（FR-164）：service 内自记 asset.preview / asset.diff /
-	// asset.sensitive_rule_update 专项审计（detail 绝不含文件内容）；直读兼容端点均由 service 自记，避免兜底双记。
-	"POST /admin/v2/assets/preview/approval-requests":          {},
-	"POST /admin/v2/assets/preview/grants/{grantId}/consume":   {},
-	"POST /admin/v2/assets/pair-read/approval-requests":        {},
-	"POST /admin/v2/assets/pair-read/grants/{grantId}/consume": {},
-	"POST /admin/v2/assets/preview":                            {},
-	"POST /admin/v2/assets/diff":                               {},
-	"PUT /admin/v2/assets/sensitive-rules":                     {},
-	// 交付编排变更单 M1（FR-162/168）：写端点由 Delivery 两服务在事务内自记 delivery.order.create /
-	// update / delete / submit / withdraw / approve / reject 专项审计（detail 必含 orderId、绝不含文件内容）
-	"POST /admin/v2/change-orders":                {},
-	"PATCH /admin/v2/change-orders/{id}":          {},
-	"DELETE /admin/v2/change-orders/{id}":         {},
-	"POST /admin/v2/change-orders/{id}/diff-scan": {},
-	"POST /admin/v2/change-orders/{id}/submit":    {},
-	"POST /admin/v2/change-orders/{id}/withdraw":  {},
-	"POST /admin/v2/change-orders/{id}/approve":   {},
-	"POST /admin/v2/change-orders/{id}/reject":    {},
-	// M3 灰度编排控制操作：各在 service 层写专项审计（start/pause/resume/cancel/batch_confirm），兜底跳过防双记。
-	"POST /admin/v2/change-orders/{id}/pause":                     {},
-	"POST /admin/v2/change-orders/{id}/resume":                    {},
-	"POST /admin/v2/change-orders/{id}/cancel":                    {},
-	"POST /admin/v2/change-orders/{id}/batches/{batchNo}/confirm": {},
-	"POST /admin/v2/change-orders/{id}/rollback":                  {},
-	"POST /admin/v2/change-orders/{id}/rollback/finish":           {},
-	"POST /admin/v2/change-orders/{id}/rollback/targets":          {},
 	// 通知中心（PR-C）：read-all 由 NotificationService 事务内自记 notification.read-all 专项审计；
-	// 单条已读为低敏感高频操作、刻意不逐条审计（与 config-files/validate 同口径，登记于此显式放行、兜底跳过）。
+	// 单条已读为低敏感高频操作、刻意不逐条审计（与保留的只读校验端点同口径，登记于此显式放行、兜底跳过）。
 	"POST /admin/v2/notifications/{id}/read": {},
 	"POST /admin/v2/notifications/read-all":  {},
 }
@@ -268,15 +182,12 @@ var coveredWriteRoutes = map[string]struct{}{
 // specialActionVerbs 是 RoutePattern 末段静态词到审计动词的特例映射；
 // 命中则动词取该词，否则按 HTTP 方法映射（见 methodVerb）。
 var specialActionVerbs = map[string]string{
-	"rollback":      "rollback",
-	"offline":       "offline",
-	"drains":        "drain",
-	"reset":         "reset",
-	"promote":       "promote",
-	"confirm":       "confirm",
-	"reverse-fetch": "reverse-fetch",
-	"imprint":       "imprint",
-	"gray":          "gray",
+	"rollback": "rollback",
+	"offline":  "offline",
+	"drains":   "drain",
+	"reset":    "reset",
+	"promote":  "promote",
+	"confirm":  "confirm",
 }
 
 // auditWriteMiddleware 兜底审计中间件（FR-72，增强 FR-7）：对 /admin/v1、/admin/v2 下尚无专项审计的写端点，
@@ -336,7 +247,7 @@ func deriveAuditTarget(r *http.Request, pattern string) (action, targetType, tar
 	return action, targetType, targetRef
 }
 
-// firstResourceSegment 取 RoutePattern 剥除管理面前缀（/admin/v1 或 /admin/v2）后的首个路径段（如 configs / instances）。
+// firstResourceSegment 取 RoutePattern 剥除管理面前缀（/admin/v1 或 /admin/v2）后的首个路径段（如 instances / notifications）。
 func firstResourceSegment(pattern string) string {
 	trimmed := trimAdminAPIPrefix(pattern)
 	if i := strings.IndexByte(trimmed, '/'); i >= 0 {

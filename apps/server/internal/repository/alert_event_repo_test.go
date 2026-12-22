@@ -76,9 +76,9 @@ func TestAlertEventListFilters(t *testing.T) {
 		t.Fatalf("dev 应 1 条，实际 %d", total)
 	}
 	// 类型过滤（不存在的类型）
-	_, total, _ = r.List(AlertEventFilter{Type: model.AlertEventTypePublishFail, Page: 1, Size: 20})
+	_, total, _ = r.List(AlertEventFilter{Type: model.AlertEventTypeBackendUnreachable, Page: 1, Size: 20})
 	if total != 0 {
-		t.Fatalf("publish-fail 应 0 条，实际 %d", total)
+		t.Fatalf("backend-unreachable 应 0 条，实际 %d", total)
 	}
 	// 时间过滤：from 取第二条起
 	from := base.Add(30 * time.Second)
@@ -179,7 +179,7 @@ func TestAlertEventFindUnresolvedByDedupKey(t *testing.T) {
 	for _, tc := range []struct{ ns, serverID, typ string }{
 		{"dev", "s1", model.AlertEventTypeHealthTransition},
 		{"prod", "s3", model.AlertEventTypeHealthTransition},
-		{"prod", "s1", model.AlertEventTypePublishFail},
+		{"prod", "s1", model.AlertEventTypeBackendUnreachable},
 	} {
 		if _, err := r.FindUnresolvedByDedupKey(tc.ns, tc.serverID, tc.typ); !errors.Is(err, gorm.ErrRecordNotFound) {
 			t.Fatalf("(%s,%s,%s) 应未命中，实际 %v", tc.ns, tc.serverID, tc.typ, err)

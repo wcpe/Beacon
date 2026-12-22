@@ -10,8 +10,8 @@ export const CONTROL_PLANE_RESOURCES_REFETCH_MS = 8_000
 /**
  * 控制面状态查询键。
  *
- * 导出供功能门禁（use-feature-gates）复用同一份缓存，也供测试预置桩数据——
- * 预置时用同一个键，测试里就不必为「Shell 渲染需要 system/status」再造一套网络桩。
+ * 导出供测试预置桩数据——预置时用同一个键，
+ * 测试里就不必为「Shell 渲染需要 system/status」再造一套网络桩。
  */
 export const CONTROL_PLANE_RESOURCES_QUERY_KEY = ['shell', 'control-plane-resources'] as const
 

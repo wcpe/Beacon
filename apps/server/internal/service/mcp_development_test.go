@@ -27,10 +27,10 @@ func developmentApprovalFixture(t *testing.T) (*ApprovalService, *gorm.DB, auth.
 		t.Fatal(err)
 	}
 	svc.registry.SetMCPDevelopmentPolicy(func(operation string) bool {
-		return operation == authz.OperationDeliveryApprove || operation == authz.OperationMessagePayloadRead
+		return operation == authz.OperationServerArchive || operation == authz.OperationMessagePayloadRead
 	})
 	p := auth.MCPPrincipal(client.ClientID, "开发客户端", client.Profile)
-	return svc, db, p.WithMCPTool(authz.OperationDeliveryApprove, strings.Repeat("a", 64), "trace-dev"), calls
+	return svc, db, p.WithMCPTool(authz.OperationServerArchive, strings.Repeat("a", 64), "trace-dev"), calls
 }
 
 func TestMCPDevelopmentMigrationPreservesOldRequest(t *testing.T) {
@@ -298,7 +298,7 @@ func TestMCPDevelopmentResultAuditSharesTerminalCAS(t *testing.T) {
 }
 
 func TestMCPDevelopmentRestartChecksPolicy(t *testing.T) {
-	for _, mode := range []string{"延续", "关闭", "生产", "已有回执", "领域关闭", "客户端吊销", "策略替换", "目标漂移", "主体替换"} {
+	for _, mode := range []string{"延续", "关闭", "生产", "已有回执", "客户端吊销", "策略替换", "目标漂移", "主体替换"} {
 		t.Run(mode, func(t *testing.T) {
 			svc, db, p, calls := developmentApprovalFixture(t)
 			req, err := svc.Request(approvalOp("dev-restart"), nil, p, "mcp")
@@ -306,7 +306,7 @@ func TestMCPDevelopmentRestartChecksPolicy(t *testing.T) {
 				t.Fatalf("受理失败：%+v，%v", req, err)
 			}
 			registry := authz.NewApprovalRegistry()
-			registry.RegisterWithFeatureGate(req.OperationKey, authz.FeatureConfigDelivery, authz.TransactionalAdapterFunc(func(_ *gorm.DB, r authz.ApprovalRequest, _ authz.Permit) (func(), error) {
+			registry.Register(req.OperationKey, authz.TransactionalAdapterFunc(func(_ *gorm.DB, r authz.ApprovalRequest, _ authz.Permit) (func(), error) {
 				*calls++
 				if r.Actor != p.AuditRef() {
 					t.Fatalf("领域执行须保留发起主体：%q", r.Actor)
@@ -322,8 +322,6 @@ func TestMCPDevelopmentRestartChecksPolicy(t *testing.T) {
 				t.Cleanup(func() { auth.SetMCPProductionMode(false) })
 			case "已有回执":
 				err = db.Create(newApprovalReceipt(&req)).Error
-			case "领域关闭":
-				registry.SetFeatureGateEnabled(authz.FeatureConfigDelivery, false)
 			case "客户端吊销":
 				err = db.Model(&model.MCPOAuthClient{}).Where("client_id = ?", p.ID).Update("status", model.MCPClientStatusRevoked).Error
 			case "策略替换":

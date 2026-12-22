@@ -21,36 +21,27 @@ type instanceCounter interface {
 
 // NamespaceService 编排环境（namespace）相关的业务逻辑。
 type NamespaceService struct {
-	db           *gorm.DB
-	repo         *repository.NamespaceRepository
-	assignRepo   *repository.ServerPlacementRepository
-	configRepo   *repository.ConfigItemRepository
-	fileRepo     *repository.FileObjectRepository
-	overrideRepo *repository.FileOverrideSetRepository
-	instances    instanceCounter
-	auditRepo    *repository.AuditLogRepository
+	db         *gorm.DB
+	repo       *repository.NamespaceRepository
+	assignRepo *repository.ServerPlacementRepository
+	instances  instanceCounter
+	auditRepo  *repository.AuditLogRepository
 }
 
-// NewNamespaceService 构造服务。assignRepo（新真源归属计数）/configRepo/fileRepo/overrideRepo/instances 供删除守卫查在用数据。
+// NewNamespaceService 构造服务。assignRepo（新真源归属计数）/instances 供删除守卫查在用数据。
 func NewNamespaceService(
 	db *gorm.DB,
 	repo *repository.NamespaceRepository,
 	assignRepo *repository.ServerPlacementRepository,
-	configRepo *repository.ConfigItemRepository,
-	fileRepo *repository.FileObjectRepository,
-	overrideRepo *repository.FileOverrideSetRepository,
 	instances instanceCounter,
 	auditRepo *repository.AuditLogRepository,
 ) *NamespaceService {
 	return &NamespaceService{
-		db:           db,
-		repo:         repo,
-		assignRepo:   assignRepo,
-		configRepo:   configRepo,
-		fileRepo:     fileRepo,
-		overrideRepo: overrideRepo,
-		instances:    instances,
-		auditRepo:    auditRepo,
+		db:         db,
+		repo:       repo,
+		assignRepo: assignRepo,
+		instances:  instances,
+		auditRepo:  auditRepo,
 	}
 }
 
@@ -136,7 +127,7 @@ func (s *NamespaceService) Update(code, name, operator, clientIP string) (*model
 }
 
 // Delete 删除环境（硬删）；环境不存在返回 NOT_FOUND。
-// 删除守卫：该环境下有已注册实例 / 已指派 zone / 已有配置 / 文件树 / 覆盖集则禁删，
+// 删除守卫：该环境下有已注册实例 / 已指派 zone 则禁删，
 // 分别返回对应业务错误且不删不审计（FR-53）。守卫全过则硬删与审计在同一事务内原子完成。
 func (s *NamespaceService) Delete(code, operator, clientIP string) error {
 	exist, err := s.repo.FindByCode(code)
@@ -172,12 +163,7 @@ func (s *NamespaceService) Delete(code, operator, clientIP string) error {
 	return nil
 }
 
-// guardDeletable 检查环境是否仍有在用数据：依次查实例 / 区服归属 / 配置 / 文件树 / 覆盖集，命中即返对应业务错误。
-// 文件树（通道B）与覆盖集（FR-15）同属 namespace 维度的「配置数据」，未清空即硬删会留下孤儿行，
-// 之后同 code 重建环境会令其静默重新归属并下发，故一并纳入守卫（FR-53）。
-//
-// 「区服归属」一项读新真源 server.zone_id（v1 的 zone_assignment 表已退役、生产恒 0 行，
-// 继续读它会让本条守卫静默失效）；它与前一条的在线实例检查互补：实例离线后仍可能留有归属。
+// guardDeletable 检查环境是否仍有在用数据：依次查实例 / 区服归属，命中即返对应业务错误。
 func (s *NamespaceService) guardDeletable(code string) error {
 	if s.instances.CountByNamespace(code) > 0 {
 		return apperr.ErrNamespaceHasInstances
@@ -188,27 +174,6 @@ func (s *NamespaceService) guardDeletable(code string) error {
 	}
 	if assignments > 0 {
 		return apperr.ErrNamespaceHasAssignments
-	}
-	configs, err := s.configRepo.CountByNamespace(code)
-	if err != nil {
-		return err
-	}
-	if configs > 0 {
-		return apperr.ErrNamespaceHasConfigs
-	}
-	files, err := s.fileRepo.CountByNamespace(code)
-	if err != nil {
-		return err
-	}
-	if files > 0 {
-		return apperr.ErrNamespaceHasFiles
-	}
-	overrideSets, err := s.overrideRepo.CountByNamespace(code)
-	if err != nil {
-		return err
-	}
-	if overrideSets > 0 {
-		return apperr.ErrNamespaceHasOverrideSets
 	}
 	return nil
 }

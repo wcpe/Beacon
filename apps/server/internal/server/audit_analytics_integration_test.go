@@ -18,7 +18,7 @@ func seedAnalyticsAudit(t *testing.T, repo *repository.AuditLogRepository, names
 	t.Helper()
 	if err := repo.Create(&model.AuditLog{
 		NamespaceCode: namespace, Operator: "admin", Action: action,
-		TargetType: model.TargetTypeConfig, TargetRef: "prod/__GLOBAL__/app.yml@global:",
+		TargetType: model.TargetTypeNamespace, TargetRef: "prod",
 		Result: result, CreatedAt: at,
 	}); err != nil {
 		t.Fatalf("写审计失败: %v", err)
@@ -38,14 +38,14 @@ func TestAuditAnalyticsREST(t *testing.T) {
 	d1 := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
 	d2 := time.Date(2026, 6, 2, 8, 0, 0, 0, time.UTC)
 	d3 := time.Date(2026, 6, 3, 8, 0, 0, 0, time.UTC)
-	// prod：publish×3（1 失败）跨 d1/d2、assign×2 在 d2/d3 → total=5、ok=4、fail=1。
-	seedAnalyticsAudit(t, repo, "prod", model.ActionConfigPublish, model.ResultOK, d1)
-	seedAnalyticsAudit(t, repo, "prod", model.ActionConfigPublish, model.ResultOK, d2)
-	seedAnalyticsAudit(t, repo, "prod", model.ActionConfigPublish, model.ResultFail, d2)
+	// prod：namespace.create×3（1 失败）跨 d1/d2、assign×2 在 d2/d3 → total=5、ok=4、fail=1。
+	seedAnalyticsAudit(t, repo, "prod", model.ActionNamespaceCreate, model.ResultOK, d1)
+	seedAnalyticsAudit(t, repo, "prod", model.ActionNamespaceCreate, model.ResultOK, d2)
+	seedAnalyticsAudit(t, repo, "prod", model.ActionNamespaceCreate, model.ResultFail, d2)
 	seedAnalyticsAudit(t, repo, "prod", model.ActionZoneAssign, model.ResultOK, d2)
 	seedAnalyticsAudit(t, repo, "prod", model.ActionZoneAssign, model.ResultOK, d3)
 	// staging：另环境 1 条，验 namespace 过滤不串。
-	seedAnalyticsAudit(t, repo, "staging", model.ActionConfigPublish, model.ResultOK, d2)
+	seedAnalyticsAudit(t, repo, "staging", model.ActionNamespaceCreate, model.ResultOK, d2)
 
 	window := "from=2026-05-25T00:00:00Z&to=2026-06-24T00:00:00Z"
 
@@ -63,14 +63,14 @@ func TestAuditAnalyticsREST(t *testing.T) {
 	if fail, _ := body["failCount"].(float64); fail != 1 {
 		t.Fatalf("failCount 应 1，实际 %v", body["failCount"])
 	}
-	// byAction 降序：publish(3) 在 assign(2) 前
+	// byAction 降序：namespace.create(3) 在 assign(2) 前
 	byAction, _ := body["byAction"].([]any)
 	if len(byAction) != 2 {
 		t.Fatalf("byAction 应 2 项，实际 %v", body["byAction"])
 	}
 	first, _ := byAction[0].(map[string]any)
-	if first["action"] != model.ActionConfigPublish || first["count"].(float64) != 3 {
-		t.Fatalf("byAction 首项应为 publish=3，实际 %v", first)
+	if first["action"] != model.ActionNamespaceCreate || first["count"].(float64) != 3 {
+		t.Fatalf("byAction 首项应为 namespace.create=3，实际 %v", first)
 	}
 	second, _ := byAction[1].(map[string]any)
 	if second["action"] != model.ActionZoneAssign || second["count"].(float64) != 2 {

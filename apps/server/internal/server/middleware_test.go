@@ -38,8 +38,8 @@ func TestContentReadCapabilityAllowsReadOnlyPost(t *testing.T) {
 		principal  auth.Principal
 		wantStatus int
 	}{
-		{name: "只读主体具有 management.read", path: "/admin/v2/assets/preview", principal: auth.APIKeyPrincipal("ro", "只读", model.RoleReadonly, ""), wantStatus: http.StatusOK},
-		{name: "缺少 management.read 时拒绝", path: "/admin/v2/assets/preview", principal: auth.APIKeyPrincipal("ro-no-read", "只读", model.RoleReadonly, "").RemoveCapability(auth.CapabilityManagementRead), wantStatus: http.StatusForbidden},
+		{name: "只读主体具有 management.read", path: "/admin/v2/messages/m-1/payload", principal: auth.APIKeyPrincipal("ro", "只读", model.RoleReadonly, ""), wantStatus: http.StatusOK},
+		{name: "缺少 management.read 时拒绝", path: "/admin/v2/messages/m-1/payload", principal: auth.APIKeyPrincipal("ro-no-read", "只读", model.RoleReadonly, "").RemoveCapability(auth.CapabilityManagementRead), wantStatus: http.StatusForbidden},
 		{name: "其他 direct 写操作仍受只读限制", path: "/admin/v1/file-sync/tasks/7/start", principal: auth.APIKeyPrincipal("ro", "只读", model.RoleReadonly, ""), wantStatus: http.StatusForbidden},
 	}
 	for _, tc := range cases {

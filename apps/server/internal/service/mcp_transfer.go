@@ -1,64 +1,9 @@
 package service
 
 import (
-	"encoding/json"
-	"time"
-
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
-	"github.com/wcpe/Beacon/apps/server/internal/auth"
-	"github.com/wcpe/Beacon/apps/server/internal/authz"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 )
-
-// TransferManifest 只解码扫描清单和已选集合，不读取冲突暂存的文件内容。
-func TransferManifest(task *model.ReverseFetchTask) ([]ScanFile, map[string]bool, error) {
-	var manifest scanManifest
-	if task.Manifest != "" && json.Unmarshal([]byte(task.Manifest), &manifest) != nil {
-		return nil, nil, apperr.ErrInternal
-	}
-	var paths []string
-	if task.SelectedPaths != "" && json.Unmarshal([]byte(task.SelectedPaths), &paths) != nil {
-		return nil, nil, apperr.ErrInternal
-	}
-	selected := make(map[string]bool, len(paths))
-	for _, path := range paths {
-		selected[path] = true
-	}
-	return manifest.Files, selected, nil
-}
-
-// RuleInNamespace 只允许在已明确的命名空间内按主键定位活跃规则。
-func (s *ReverseFetchIgnoreRuleService) RuleInNamespace(namespace string, id uint) (*model.ReverseFetchIgnoreRule, error) {
-	rule, err := s.ruleRepo.FindByID(id)
-	if err != nil {
-		return nil, err
-	}
-	if rule == nil || rule.NamespaceCode != namespace {
-		return nil, apperr.ErrConfigNotFound
-	}
-	return rule, nil
-}
-
-// ImprintProgress 拓印查询必须核对命令模式而非只判断命令类型，不暴露命令载荷和暂存内容。
-func (s *AgentCommandService) ImprintProgress(namespace, serverID string, commandID uint) (*AgentCommandProgress, error) {
-	cmd, err := s.GetImprintCommand(commandID)
-	if err != nil {
-		return nil, err
-	}
-	if cmd.NamespaceCode != namespace || cmd.ServerID != serverID {
-		return nil, apperr.ErrCommandNotFound
-	}
-	return &AgentCommandProgress{ID: cmd.ID, Type: cmd.Type, Status: cmd.Status, CreatedAt: cmd.CreatedAt, UpdatedAt: cmd.UpdatedAt}, nil
-}
-
-// RequireReviewedImprint 在 MCP 请求确认前核对原主体已消费该命令的授权，避免把自行提供的摘要当作授权凭据。
-func (s *AgentCommandService) RequireReviewedImprint(commandID uint, caller auth.Principal) error {
-	cmd, _, err := s.requireReadyImprint(commandID)
-	if err != nil {
-		return err
-	}
-	return s.grants.RequireConsumedCommandGrant(commandID, caller, authz.OperationAgentCommandImprint, reverseFetchSHA256(cmd.ImprintContent), time.Now().UTC())
-}
 
 // TaskInNamespace 在加载目标和事件前先验证同步任务归属。
 func (s *FileSyncService) TaskInNamespace(namespace string, taskID uint) (*model.FileSyncTask, error) {

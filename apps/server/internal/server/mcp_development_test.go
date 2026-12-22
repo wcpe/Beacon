@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -19,7 +18,6 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/handler"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
-	"github.com/wcpe/Beacon/apps/server/internal/secret"
 	"github.com/wcpe/Beacon/apps/server/internal/service"
 	"github.com/wcpe/Beacon/apps/server/internal/store"
 )
@@ -45,11 +43,8 @@ func newDevelopmentMCPFixture(t *testing.T) (*deliveryWriteMCPFixture, *authz.Ap
 	registry := authz.NewApprovalRegistry()
 	registry.SetMCPDevelopmentPolicy(MCPDevelopmentOperationAllowed)
 	service.RegisterSystemOperationApprovalAdapters(registry, &service.UpdateService{}, settings, f.db)
-	service.RegisterDeliveryApprovalAdapter(registry, f.orders, f.registry.delivery)
 	approval := service.NewApprovalService(f.db, repository.NewApprovalRequestRepository(f.db), f.audits, registry)
 	settings.SetApprovalService(approval)
-	f.orders.SetApprovalService(approval)
-	f.registry.delivery.SetApprovalService(approval)
 	f.registry.approvals, f.registry.settings = approval, settings
 	return f, registry
 }
@@ -130,57 +125,6 @@ func TestMCPDevelopmentSDKFailureAndReplay(t *testing.T) {
 	}
 }
 
-func TestMCPDevelopmentDeliveryAndDirectWrite(t *testing.T) {
-	f, _ := newDevelopmentMCPFixture(t)
-	wasEnabled := ConfigDeliveryFeatureEnabled()
-	t.Cleanup(func() { SetConfigDeliveryFeature(wasEnabled) })
-	SetConfigDeliveryFeature(true)
-	server := f.server(t)
-	orderID := f.seedOrder(t, f.nsID, "直执", model.ChangeOrderStatusRolling, "")
-	paused := mcpStructuredMap(t, mustCallMCPTool(t, server, "beacon.delivery.order.pause", map[string]any{"orderId": orderID}))
-	if paused["status"] != model.ChangeOrderStatusPaused || paused["approvalRequestId"] != nil || len(f.auditClientIPs(t, model.ActionDeliveryOrderPause)) != 1 {
-		t.Fatalf("直执工具只执行一次且不产生票据：%v", paused)
-	}
-	id := f.seedOrder(t, f.nsID, "交付提审", model.ChangeOrderStatusDraft, "")
-	f.seedServer(t, f.nsID, "t-1")
-	scope, version := model.ConfigScopeZone, uint(1)
-	if err := f.db.Create(&model.ChangeOrderItem{OrderID: id, Kind: model.ChangeItemKindConfigChange, ConfigScopeKind: &scope, ConfigScopeID: &f.zoneID, ConfigToVersionID: &version}).Error; err != nil {
-		t.Fatal(err)
-	}
-	args := map[string]any{"orderId": id, "reason": "提交", "idempotencyKey": "dev-delivery"}
-	if err := f.db.Exec(`CREATE TRIGGER reject_dev BEFORE INSERT ON audit_log WHEN NEW.action = 'approval.development.accept' BEGIN SELECT RAISE(ABORT, '策略审计失败'); END`).Error; err != nil {
-		t.Fatal(err)
-	}
-	if got := mustCallMCPTool(t, server, "beacon.delivery.order.submit", args); !got.IsError || f.orderRow(t, id).Status != model.ChangeOrderStatusDraft {
-		t.Fatal("策略审计失败时外层单据冻结也应回滚")
-	}
-	select {
-	case <-f.registry.approvals.WorkerWake():
-		t.Fatal("回滚不应唤醒执行器")
-	default:
-	}
-	if err := f.db.Exec("DROP TRIGGER reject_dev").Error; err != nil {
-		t.Fatal(err)
-	}
-	submit := mcpStructuredMap(t, mustCallMCPTool(t, server, "beacon.delivery.order.submit", args))
-	if submit["status"] != model.ApprovalStatusExecuting || submit["operation"] != authz.OperationDeliveryApprove || submit["orderId"] == nil || submit["impactSummary"] == nil {
-		t.Fatalf("交付票据应保留审批操作和影响摘要：%v", submit)
-	}
-	select {
-	case <-f.registry.approvals.WorkerWake():
-	default:
-		t.Fatal("最终提交后应唤醒执行器")
-	}
-	replay := mcpStructuredMap(t, mustCallMCPTool(t, server, "beacon.delivery.order.submit", args))
-	if replay["approvalRequestId"] != submit["approvalRequestId"] || replay["status"] != model.ApprovalStatusExecuting {
-		t.Fatalf("重放已冻结的交付单不应重复提交：%v", replay)
-	}
-	var n int64
-	if err := f.db.Model(&model.ApprovalRequest{}).Count(&n).Error; err != nil || n != 1 {
-		t.Fatalf("交付直执、失败、成功和重放总共只能落一条申请：%d，%v", n, err)
-	}
-}
-
 func TestMCPDevelopmentRESTStillNeedsApproval(t *testing.T) {
 	f, _ := newDevelopmentMCPFixture(t)
 	router := chi.NewRouter()
@@ -205,9 +149,6 @@ func TestMCPDevelopmentCatalogAndFeatureGate(t *testing.T) {
 	f, _ := newDevelopmentMCPFixture(t)
 	full := newFullMCPToolRegistry()
 	full.approvals = f.registry.approvals
-	wasEnabled := ConfigDeliveryFeatureEnabled()
-	t.Cleanup(func() { SetConfigDeliveryFeature(wasEnabled) })
-	SetConfigDeliveryFeature(true)
 	session := connectMCPTestSession(t, full.NewMCPServer(f.principal))
 	seen := map[string]bool{}
 	for tool, err := range session.Tools(context.Background(), nil) {
@@ -231,9 +172,8 @@ func TestMCPDevelopmentCatalogAndFeatureGate(t *testing.T) {
 			t.Fatalf("遗漏的申请工具：%s / %s", spec.Name, spec.OperationKind)
 		}
 	}
-	SetConfigDeliveryFeature(false)
-	if MCPDevelopmentOperationAllowed(authz.OperationConfigBatchEnable) || MCPDevelopmentOperationAllowed(authz.OperationDeliveryRollback) || MCPDevelopmentOperationAllowed("") {
-		t.Fatal("功能关闭和非申请工具都不能命中开发策略")
+	if MCPDevelopmentOperationAllowed(authz.OperationMCPOAuthClientCreate) || MCPDevelopmentOperationAllowed("") {
+		t.Fatal("非申请工具不能命中开发策略")
 	}
 }
 
@@ -249,7 +189,7 @@ func TestMCPDevelopmentSensitiveMessage(t *testing.T) {
 	service.RegisterMessagePayloadApprovalAdapter(registry, repo, grants)
 	messages := service.NewMessagePayloadService(repo)
 	messages.SetSensitiveAccessApproval(f.registry.approvals, grants)
-	f.registry.SetSensitiveReadServices(nil, messages)
+	f.registry.SetSensitiveReadServices(messages)
 	const id = "0193465e-a2c0-7abc-8def-0123456789ab"
 	const body = "仅供验证的敏感正文"
 	ms, valid := store.TimeMsFromUUIDv7(id)
@@ -291,71 +231,6 @@ func TestMCPDevelopmentSensitiveMessage(t *testing.T) {
 	}
 	if got := mcpStructuredMap(t, mustCallMCPTool(t, server, "beacon.approvals.own.get", getArgs)); got["sensitiveAccessGrant"] != nil {
 		t.Fatal("已消费的授权不能再投影")
-	}
-}
-
-func TestMCPDevelopmentConfigTickets(t *testing.T) {
-	f, registry := newDevelopmentMCPFixture(t)
-	wasEnabled := ConfigDeliveryFeatureEnabled()
-	t.Cleanup(func() { SetConfigDeliveryFeature(wasEnabled) })
-	SetConfigDeliveryFeature(true)
-	if err := f.db.AutoMigrate(&model.ConfigItem{}, &model.ConfigRevision{}, &model.ConfigGray{}, &model.ConfigPendingChange{}); err != nil {
-		t.Fatal(err)
-	}
-	cipher, err := secret.NewCipher(base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", secret.KeyBytes))))
-	if err != nil {
-		t.Fatal(err)
-	}
-	configs := service.NewConfigService(f.db, repository.NewConfigItemRepository(f.db, cipher), repository.NewConfigRevisionRepository(f.db, cipher), f.audits)
-	configs.SetApprovalService(f.registry.approvals)
-	configs.SetPendingChangeCipher(cipher)
-	service.RegisterConfigApprovalAdapters(registry, configs)
-	f.registry.SetConfigService(configs)
-	item, err := configs.Create(service.CreateConfigParams{Namespace: "prod", DataID: "secret.yml", ScopeLevel: model.ScopeGlobal, Format: "yaml", Content: "initial: true", Operator: "alice", Sensitive: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := f.server(t)
-	const canary = "仅供验证的配置正文"
-	args := map[string]any{"id": item.ID, "content": "value: " + canary, "cohort": []string{}, "version": 0, "comment": "", "reason": "验证", "idempotencyKey": "publish-dev"}
-	result := mustCallMCPTool(t, server, "beacon.config.publish", args)
-	out := mcpStructuredMap(t, result)
-	var req model.ApprovalRequest
-	if err := f.db.Where("request_id = ?", out["approvalRequestId"]).First(&req).Error; err != nil || req.MCPInputSHA256 == nil || len(*req.MCPInputSHA256) != 64 || req.Status != model.ApprovalStatusExecuting {
-		t.Fatalf("配置申请受理失败：%s，%v", mcpResultText(result), err)
-	}
-	var pending model.ConfigPendingChange
-	if err := f.db.Where("approval_request_id = ?", req.RequestID).First(&pending).Error; err != nil {
-		t.Fatal(err)
-	}
-	var audits []model.AuditLog
-	if err := f.db.Where("target_ref = ?", req.RequestID).Find(&audits).Error; err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal([]any{req, pending, audits, out})
-	if err != nil || strings.Contains(string(raw), canary) || strings.Contains(*req.MCPInputSHA256, canary) {
-		t.Fatal("工具投影、审批记录、领域准备与强审计不得含明文配置")
-	}
-	worker := service.NewApprovalWorker(f.registry.approvals)
-	if n, err := worker.RunOnce(); n != 1 || err != nil {
-		t.Fatalf("执行配置发布失败：%d，%v", n, err)
-	}
-	replay := mustCallMCPTool(t, server, "beacon.config.publish", args)
-	if got := mcpStructuredMap(t, replay); got["approvalRequestId"] != req.RequestID || got["status"] != model.ApprovalStatusSucceeded || strings.Contains(mcpResultText(replay), canary) {
-		t.Fatalf("配置发布重放未收敛：%v", got)
-	}
-	for _, action := range []string{"disable", "enable"} {
-		batch := mustCallMCPTool(t, server, "beacon.config.batch."+action, map[string]any{"ids": []uint{item.ID}, "reason": "切换", "idempotencyKey": "batch-switch"})
-		if got := mcpStructuredMap(t, batch); got["status"] != model.ApprovalStatusExecuting || got["executionPolicy"] == nil {
-			t.Fatalf("批量切换未按真实动作隔离：%s，%s", action, mcpResultText(batch))
-		}
-		if n, err := worker.RunOnce(); n != 1 || err != nil {
-			t.Fatalf("批量切换失败：%d，%v", n, err)
-		}
-		updated, err := configs.Get(item.ID)
-		if err != nil || updated.Enabled != (action == "enable") {
-			t.Fatalf("批量切换状态不符：%s，%v", action, err)
-		}
 	}
 }
 

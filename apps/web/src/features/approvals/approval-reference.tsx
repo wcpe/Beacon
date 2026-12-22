@@ -10,7 +10,6 @@ import { Popover } from 'radix-ui'
 import type { ApprovalRequest } from '@beacon/contracts'
 import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, cn } from '@beacon/ui'
 
-import { useFeatureGates } from '../../shell/use-feature-gates'
 import type { ApprovalReferenceTarget } from './reference-model'
 import { ReferenceQuery } from './reference-query'
 
@@ -18,17 +17,14 @@ type ApprovalPreview = Pick<ApprovalRequest, 'safeSummary' | 'status' | 'riskLev
 interface ReferencesState {
   active: string | null
   setActive: Dispatch<SetStateAction<string | null>>
-  canLinkOrder: boolean
   summaries: ReadonlyMap<string, ApprovalPreview>
 }
 
 const References = createContext<ReferencesState | null>(null)
 
-/** 每张申请共享门禁和唯一的打开位置；相同对象在正文里可能出现多次。 */
+/** 每张申请共享唯一的打开位置；相同对象在正文里可能出现多次。 */
 export function ApprovalReferences({ children, queue }: { children: ReactNode; queue?: readonly ApprovalRequest[] }) {
   const [active, setActive] = useState<string | null>(null)
-  const { configDelivery, isLoading } = useFeatureGates()
-  const canLinkOrder = configDelivery && !isLoading
   // 只复用当前页已展示的摘要；移入编号不会预取其他申请的详情、载荷或处理权限。
   const summaries = useMemo(() => {
     const result = new Map<string, ApprovalPreview>()
@@ -37,19 +33,21 @@ export function ApprovalReferences({ children, queue }: { children: ReactNode; q
     }
     return result
   }, [queue])
-  const state = useMemo(() => ({ active, setActive, canLinkOrder, summaries }), [active, canLinkOrder, summaries])
+  const state = useMemo(() => ({ active, setActive, summaries }), [active, summaries])
   return <References.Provider value={state}>{children}</References.Provider>
 }
 
-/** 仅接受解析后的目标，原文中的标识只用于速览核对，不参与构造链接。 */
-function fullPage(target: ApprovalReferenceTarget, canLinkOrder: boolean) {
+/**
+ * 仅接受解析后的目标，原文中的标识只用于速览核对，不参与构造链接。
+ *
+ * 变更单页已下线：`change-order` 目标只做只读文本展示，不再生成 `/changes` 深链。
+ */
+function fullPage(target: ApprovalReferenceTarget) {
   switch (target.kind) {
     case 'server':
       return `/servers?health=${encodeURIComponent(target.server.serverId)}&healthNamespaceId=${String(target.server.namespaceId)}`
     case 'approval':
       return `/approvals/${encodeURIComponent(target.requestId)}`
-    case 'change-order':
-      return canLinkOrder ? `/changes?order=${String(target.id)}` : null
     default:
       return null
   }
@@ -160,9 +158,21 @@ export function ApprovalReference({ target, children, token, className, 'data-sl
   }, [id, setActive])
   // 展开区收起或解析结果消失时触发器会直接卸载，不能让旧位置一直压制后续速览。
   useEffect(() => open ? close : undefined, [open, close])
+  // 变更单页已下线：历史申请里的变更单引用降级为只读文本，保留原文且不生成链接或查询。
+  if (target !== null && target.kind === 'change-order') {
+    return (
+      <span
+        data-slot={slot ?? 'approval-reference'}
+        data-reference-kind="change-order"
+        className={className}
+      >
+        {children}
+      </span>
+    )
+  }
   if (target === null || refs === null) return children
 
-  const href = fullPage(target, refs.canLinkOrder)
+  const href = fullPage(target)
   const props = {
     'data-slot': slot ?? 'approval-reference',
     'data-reference-kind': target.kind,

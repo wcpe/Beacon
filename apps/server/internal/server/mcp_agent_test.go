@@ -30,7 +30,7 @@ func newAgentMCPFixture(t *testing.T, development bool) *agentMCPFixture {
 	base := newDeliveryWriteMCPFixture(t)
 	f := &agentMCPFixture{deliveryWriteMCPFixture: base, ns: fmt.Sprint(base.nsID), dev: fmt.Sprint(base.devNSID), env: fmt.Sprint(base.envID)}
 	if err := f.db.AutoMigrate(&model.AgentEndpoint{}, &model.AgentSetting{}, &model.AgentCommand{}, &model.ServerOffline{},
-		&model.AlertEvent{}, &model.ConfigItem{}, &model.ConfigRevision{}, &model.MCPOAuthClient{}); err != nil {
+		&model.AlertEvent{}, &model.MCPOAuthClient{}); err != nil {
 		t.Fatal(err)
 	}
 	reg := runtime.NewRegistry()
@@ -54,13 +54,12 @@ func newAgentMCPFixture(t *testing.T, development bool) *agentMCPFixture {
 	settings.SetApprovalService(f.registry.approvals)
 	placement := repository.NewServerPlacementRepository(f.db)
 	commands := repository.NewAgentCommandRepository(f.db)
-	f.registry.commands = service.NewAgentCommandService(f.db, commands, nil, f.audits)
+	f.registry.commands = service.NewAgentCommandService(f.db, commands, f.audits)
 	f.registry.v2 = service.NewV2ControlPlaneService(f.db)
 	f.registry.SetManagementServices(MCPManagementServices{
 		AgentSettings: settings,
 		Instances:     service.NewInstanceService(f.db, reg, placement, repository.NewServerOfflineRepository(f.db), f.audits, time.Second, time.Minute),
 		AgentLog:      service.NewAgentLogService(f.db, commands, f.audits),
-		Effective:     service.NewEffectiveService(repository.NewConfigItemRepository(f.db, nil), placement, nil, repository.NewConfigRevisionRepository(f.db, nil), nil),
 	})
 	f.srv = f.registry.NewMCPServer(f.principal)
 	return f
@@ -116,7 +115,7 @@ func TestMCPAgentDiscovery(t *testing.T) {
 		shared bool
 		names  []string
 	}{
-		{true, []string{"identity.agent.list", "identity.agent.get", "agent.settings.get", "agent.instances.list", "agent.instances.get", "agent.offline.list", "agent.instances.config-timeline", "agent.commands.get", "agent.logs.get"}},
+		{true, []string{"identity.agent.list", "identity.agent.get", "agent.settings.get", "agent.instances.list", "agent.instances.get", "agent.offline.list", "agent.commands.get", "agent.logs.get"}},
 		{false, []string{"identity.agent.reject", "identity.agent.disable", "identity.agent.set-endpoint", "agent.settings.update", "agent.settings.update-dangerous", "agent.instances.offline", "agent.instances.online", "agent.logs.request", "agent.browse.request", "agent.browse.consume"}},
 	} {
 		for _, suffix := range tc.names {
@@ -149,19 +148,13 @@ func TestMCPAgentInstances(t *testing.T) {
 	}
 	bad := maps.Clone(args)
 	bad["namespaceId"] = f.dev
-	for _, name := range []string{"get", "config-timeline", "online"} {
+	for _, name := range []string{"get", "online"} {
 		f.deny(t, "beacon.agent.instances."+name, bad)
 	}
 	bad["reason"] = "拒绝跨空间"
 	f.deny(t, "beacon.agent.instances.offline", bad)
 	for _, name := range []string{"beacon.agent.instances.list", "beacon.agent.offline.list"} {
 		f.deny(t, name, map[string]any{"envId": f.env, "namespaceId": f.dev})
-	}
-	item := &model.ConfigItem{NamespaceCode: "prod", GroupCode: "__GLOBAL__", ScopeLevel: "global", DataID: "cfg.yml", Content: "正文不可见"}
-	f.seed(t, item)
-	f.seed(t, &model.ConfigRevision{ConfigItemID: item.ID, Version: 1, Content: "正文不可见", Comment: "正文不可见"})
-	if got := f.ok(t, "beacon.agent.instances.config-timeline", args); got["total"] != float64(1) || !strings.Contains(fmt.Sprint(got), "cfg.yml") {
-		t.Fatal(got)
 	}
 	offline := maps.Clone(args)
 	offline["reason"] = "正文不可见"

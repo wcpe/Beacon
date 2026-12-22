@@ -18,13 +18,6 @@ import (
 
 // 操作类型。
 const (
-	OperationDeliveryApprove        = "delivery.approve"
-	OperationDeliveryResume         = "delivery.resume"
-	OperationDeliveryConfirmBatch   = "delivery.confirm_batch"
-	OperationDeliveryRollback       = "delivery.rollback"
-	OperationDeliveryRollbackFinish = "delivery.rollback_finish"
-	OperationDeliveryDraftDelete    = "delivery.draft_delete"
-
 	OperationIdentityApprove         = "identity.approve"
 	OperationIdentityUnbind          = "identity.unbind"
 	OperationIdentityResolveConflict = "identity.resolve_conflict"
@@ -60,48 +53,12 @@ const (
 	// 被管端的运行参数，两者的资源、冻结载荷与执行适配器都不同，共用一键会让审计里
 	// 「谁批准了哪一类变更」失去区分度。
 	OperationAgentSettingsDangerous = "agent-settings.update.dangerous"
-	OperationConfigPublish          = "config.publish"
-	OperationConfigRollback         = "config.rollback"
-	OperationConfigGrayPublish      = "config.gray_publish"
-	OperationConfigGrayPromote      = "config.gray_promote"
-	OperationConfigDelete           = "config.delete"
-	OperationConfigBatchDelete      = "config.batch_delete"
-	OperationConfigBatchDisable     = "config.batch_disable"
-	OperationConfigBatchEnable      = "config.batch_enable"
-	// 配置中心定稿操作与旧版配置发布分开登记，避免共享不同的冻结载荷。
-	OperationConfigFileTrash           = "config.file_trash"
-	OperationConfigFileRestore         = "config.file_restore"
-	OperationConfigFilePurge           = "config.file_purge"
-	OperationConfigVersionRollback     = "config.version_rollback"
-	OperationAssetRescan               = "assets.rescan"
-	OperationAssetSensitiveRulesUpdate = "assets.sensitive-rules.update"
-	OperationArchiveJobRetry           = "archive.job.retry"
-	OperationFilePublish               = "file.publish"
-	OperationFileRollback              = "file.rollback"
-	OperationFileDelete                = "file.delete"
-	OperationFileCreate                = "file.create"
-	OperationFileImport                = "file.import"
-	OperationFileBatchDelete           = "file.batch_delete"
-	OperationFileBatchDisable          = "file.batch_disable"
-	OperationFileBatchEnable           = "file.batch_enable"
-	OperationOverrideSetPublish        = "override_set.publish"
-	OperationOverrideSetRollback       = "override_set.rollback"
-	OperationOverrideSetDelete         = "override_set.delete"
+	OperationArchiveJobRetry        = "archive.job.retry"
 
-	OperationAgentCommandTailLogs       = "agent.command.tail_logs"
-	OperationAgentCommandFSBrowse       = "agent.command.fs_browse"
-	OperationAgentCommandResync         = "agent.command.resync"
-	OperationAgentCommandReverseScan    = "agent.command.reverse_scan"
-	OperationAgentCommandReverseSubmit  = "agent.command.reverse_submit"
-	OperationAgentCommandReverseResolve = "agent.command.reverse_resolve"
-	OperationAgentCommandImprint        = "agent.command.imprint"
-	OperationAgentCommandImprintConfirm = "agent.command.imprint.confirm"
-	// OperationAgentCommandDirectoryResync 与普通重同步共用同一审批操作键。
-	OperationAgentCommandDirectoryResync = OperationAgentCommandResync
+	OperationAgentCommandTailLogs = "agent.command.tail_logs"
+	OperationAgentCommandFSBrowse = "agent.command.fs_browse"
 
-	OperationMessagePayloadRead           = "message.payload.read"
-	OperationSensitiveFileContentRead     = "file.sensitive_content_read"
-	OperationSensitiveConfigPlaintextRead = "config.sensitive_plaintext_read"
+	OperationMessagePayloadRead = "message.payload.read"
 )
 
 // OperationDescriptor 描述 operation 的授权分类与冻结参数版本。
@@ -111,34 +68,6 @@ type OperationDescriptor struct {
 	Capability               string
 	RiskLevel                string
 	RequiresTerminalCallback bool
-	// FeatureGate 命中的能力开关标识（空=不受开关约束）。声明了开关的操作，
-	// 其执行面（ExecuteInTx）在开关关闭时失败关闭；登记目录与终态簿记不受开关影响——
-	// 适配器始终注册，存量审批的驳回 / 撤回 / 过期善后始终可完成，不会产生孤儿领域状态（FR-284）。
-	FeatureGate string
-}
-
-// FeatureConfigDelivery 是配置下发能力开关在审批注册表中的标识（FR-284）。
-const FeatureConfigDelivery = "configDelivery"
-
-// SetFeatureGateEnabled 向注册表通报某能力开关的状态；声明了该开关的操作在通报关闭时执行面失败关闭。
-// 未通报过的开关按放行处理（见 featureGateOpen 的取舍）——生产装配必须无条件通报真实值。
-func (r *ApprovalRegistry) SetFeatureGateEnabled(feature string, enabled bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.featureEnabled[feature] = enabled
-}
-
-// featureGateOpen 报告描述命中的开关是否放行执行；未声明开关的操作恒放行。
-// 未通报过的开关按放行处理：开关语义是部署能力拨杆而非安全边界，生产装配（main）
-// 无条件通报真实开关值——default-deny 只会误伤每一个忘记通报的测试装配，买不来防护。
-func (r *ApprovalRegistry) featureGateOpen(descriptor OperationDescriptor) bool {
-	if descriptor.FeatureGate == "" {
-		return true
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	enabled, reported := r.featureEnabled[descriptor.FeatureGate]
-	return !reported || enabled
 }
 
 // Operation 描述一次待授权 / 待审批的业务动作。
@@ -175,13 +104,7 @@ func authorizeCapability(principal auth.Principal, _ Operation, capability strin
 
 func capabilityFor(kind string) string {
 	switch kind {
-	case OperationDeliveryApprove,
-		OperationDeliveryResume,
-		OperationDeliveryConfirmBatch,
-		OperationDeliveryRollback,
-		OperationDeliveryRollbackFinish,
-		OperationDeliveryDraftDelete,
-		OperationIdentityApprove,
+	case OperationIdentityApprove,
 		OperationIdentityUnbind,
 		OperationIdentityResolveConflict,
 		OperationIdentityEnable,
@@ -207,44 +130,11 @@ func capabilityFor(kind string) string {
 		OperationSystemUpdateRollback,
 		OperationSettingsDangerous,
 		OperationAgentSettingsDangerous,
-		OperationConfigPublish,
-		OperationConfigRollback,
-		OperationConfigGrayPublish,
-		OperationConfigGrayPromote,
-		OperationConfigDelete,
-		OperationConfigBatchDelete,
-		OperationConfigBatchDisable,
-		OperationConfigBatchEnable,
-		OperationConfigFileTrash,
-		OperationConfigFileRestore,
-		OperationConfigFilePurge,
-		OperationConfigVersionRollback,
-		OperationAssetRescan,
-		OperationAssetSensitiveRulesUpdate,
-		OperationArchiveJobRetry,
-		OperationFilePublish,
-		OperationFileRollback,
-		OperationFileDelete,
-		OperationFileCreate,
-		OperationFileImport,
-		OperationFileBatchDelete,
-		OperationFileBatchDisable,
-		OperationFileBatchEnable,
-		OperationOverrideSetPublish,
-		OperationOverrideSetRollback,
-		OperationOverrideSetDelete:
+		OperationArchiveJobRetry:
 		return auth.CapabilityApprovalRequest
 	case OperationAgentCommandTailLogs,
 		OperationAgentCommandFSBrowse,
-		OperationAgentCommandResync,
-		OperationAgentCommandReverseScan,
-		OperationAgentCommandReverseSubmit,
-		OperationAgentCommandReverseResolve,
-		OperationAgentCommandImprint,
-		OperationAgentCommandImprintConfirm,
-		OperationMessagePayloadRead,
-		OperationSensitiveFileContentRead,
-		OperationSensitiveConfigPlaintextRead:
+		OperationMessagePayloadRead:
 		return auth.CapabilityApprovalRequest
 	default:
 		return ""
@@ -423,34 +313,22 @@ func RequireExecutionReceipt(adapter Adapter) Adapter {
 
 // ApprovalRegistry 保存已明确登记的危险操作与执行适配器。
 type ApprovalRegistry struct {
-	mu             sync.RWMutex
-	adapters       map[string]Adapter
-	descriptors    map[string]OperationDescriptor
-	featureEnabled map[string]bool
+	mu          sync.RWMutex
+	adapters    map[string]Adapter
+	descriptors map[string]OperationDescriptor
 	// 仅启动时注入；未装配时既不受理开发免审，也不执行遗留的开发策略单。
 	mcpDevelopmentPolicy func(string) bool
 }
 
 // NewApprovalRegistry 构造审批适配器注册表。
 func NewApprovalRegistry() *ApprovalRegistry {
-	return &ApprovalRegistry{adapters: map[string]Adapter{}, descriptors: map[string]OperationDescriptor{}, featureEnabled: map[string]bool{}}
+	return &ApprovalRegistry{adapters: map[string]Adapter{}, descriptors: map[string]OperationDescriptor{}}
 }
 
 // Register 注册一种已知危险操作的执行适配器。
 func (r *ApprovalRegistry) Register(kind string, adapter Adapter) {
 	descriptor := OperationDescriptor{
 		Key: kind, SchemaVersion: 1, Capability: capabilityFor(kind), RiskLevel: "high",
-	}
-	if descriptor.Capability == auth.CapabilityApprovalRequest {
-		r.RegisterDescriptor(descriptor, adapter)
-	}
-}
-
-// RegisterWithFeatureGate 同 Register，但给描述打上能力开关标记（FR-284）：
-// 开关关闭时该操作的执行面失败关闭，登记目录与终态簿记不受影响。
-func (r *ApprovalRegistry) RegisterWithFeatureGate(kind, featureGate string, adapter Adapter) {
-	descriptor := OperationDescriptor{
-		Key: kind, SchemaVersion: 1, Capability: capabilityFor(kind), RiskLevel: "high", FeatureGate: featureGate,
 	}
 	if descriptor.Capability == auth.CapabilityApprovalRequest {
 		r.RegisterDescriptor(descriptor, adapter)
@@ -611,10 +489,6 @@ func (r *ApprovalRegistry) executionAdapter(tx *gorm.DB, req ApprovalRequest, le
 	descriptor, described := r.descriptors[req.Operation.Kind]
 	r.mu.RUnlock()
 	if !registered || !described || adapter == nil || descriptor.SchemaVersion != req.SchemaVersion || descriptor.SchemaVersion < 1 {
-		return nil, Permit{}, apperr.ErrForbidden
-	}
-	if !r.featureGateOpen(descriptor) {
-		// 能力开关关闭：执行面失败关闭。登记目录与适配器保持注册，终态簿记不受影响。
 		return nil, Permit{}, apperr.ErrForbidden
 	}
 	if req.OperationKey != descriptor.Key || req.RequiredCapability != descriptor.Capability || req.PayloadHash == "" || req.LeaseOwner != leaseToken {

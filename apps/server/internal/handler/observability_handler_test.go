@@ -37,7 +37,7 @@ func TestObservabilityHandler(t *testing.T) {
 	svc := service.NewObservabilityService(
 		dbStatsStub{stats: sql.DBStats{MaxOpenConnections: 10, OpenConnections: 2, InUse: 1, Idle: 1, WaitCount: 3, WaitDuration: 100 * time.Millisecond}},
 		reg,
-		waiterStub(1), waiterStub(0), waiterStub(0), waiterStub(2),
+		waiterStub(0), waiterStub(2),
 		cmdCounterStub{"pending": 4},
 	)
 	h := NewObservabilityHandler(svc)
@@ -55,7 +55,7 @@ func TestObservabilityHandler(t *testing.T) {
 	if body.DBPool.MaxOpenConnections != 10 || body.DBPool.OpenConnections != 2 || body.DBPool.WaitDurationMs != 100 {
 		t.Fatalf("连接池字段不一致: %+v", body.DBPool)
 	}
-	if body.Longpoll.Total != 3 || body.Longpoll.Config != 1 || body.Longpoll.Command != 2 {
+	if body.Longpoll.Total != 2 || body.Longpoll.Topology != 0 || body.Longpoll.Command != 2 {
 		t.Fatalf("长轮询字段不一致: %+v", body.Longpoll)
 	}
 	if body.RegistryTotal != 1 || body.RegistryByStatus["online"] != 1 {

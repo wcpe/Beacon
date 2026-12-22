@@ -30,8 +30,6 @@ import { getClusterState } from '../data/cluster'
 import { defineScenarioStore } from '../store'
 import { getMockDataVolumeCount, type MockScenario } from '../scenario'
 import { isoOffset, pseudoSha256 } from '../support'
-import { deliveryApprovalSpecs } from './delivery-approval-bridge'
-import { enqueueApprovedChangeOrder } from './delivery'
 import { pushNotification } from './notification'
 
 interface ApprovalState {
@@ -408,35 +406,6 @@ function buildApproval(scenario: MockScenario): ApprovalState {
 
 const getApprovalState: () => ApprovalState = defineScenarioStore(buildApproval)
 
-// 交付域六类申请动作（提审 / 删除 / 继续 / 批次确认 / 回滚 / 结束回滚）在建申请时把票据登记进
-// bridge；本域按登记项补行，保证「票据申请号 = 审批详情可读的申请号」（真机由交付服务直接建行）。
-function materializeDeliveryApprovals(state: ApprovalState): void {
-  for (const spec of deliveryApprovalSpecs()) {
-    if (state.rows.some((row) => row.requestId === spec.requestId)) {
-      continue
-    }
-    state.rows.unshift(
-      makeApproval({
-        ordinal: 20_000 + spec.orderId,
-        requestId: spec.requestId,
-        operationKey: spec.operationKey,
-        // 真机真值见 model.TargetTypeChangeOrder（带连字符）；写错会让审批进度卡过滤不到本单
-        resourceType: 'change-order',
-        resourceId: String(spec.orderId),
-        riskLevel: 'high',
-        status: 'pending',
-        requesterType: 'human',
-        requesterId: 'admin',
-        namespaceId: spec.namespaceId,
-        requestReason: spec.reason,
-        safeSummary: spec.safeSummary,
-        ageMs: 0,
-      }),
-    )
-  }
-}
-
-
 function advanceExecution(row: ApprovalRequest, state: ApprovalState): void {
   if (row.status !== 'executing') {
     return
@@ -465,7 +434,6 @@ function isSensitiveDemoOperation(operationKey: string): boolean {
 function getApproval(info: MockRequestInfo): ApprovalRequest | undefined {
   const requestId = pathParam(info, 'requestId') || pathParam(info, 'id')
   const state = getApprovalState()
-  materializeDeliveryApprovals(state)
   const row = state.rows.find((item) => item.requestId === requestId || String(item.id) === requestId)
   if (row) {
     advanceExecution(row, state)
@@ -560,7 +528,6 @@ function compareApprovalRows(left: ApprovalRequest, right: ApprovalRequest): num
 function listApprovals(request: Request): Response {
   const url = new URL(request.url)
   const state = getApprovalState()
-  materializeDeliveryApprovals(state)
   const status = queryStr(url, 'status')
   const queue = queryStr(url, 'queue')
   const operationKey = queryStr(url, 'operationKey')
@@ -612,7 +579,6 @@ async function approve(info: MockRequestInfo): Promise<Response> {
   }
   const body = await readBody<{ decision_note?: string; decisionNote?: string }>(info.request)
   touch(row, 'executing', body.decision_note ?? body.decisionNote ?? '批准并执行', 'human', 'admin')
-  enqueueApprovedChangeOrder(row.requestId)
   return HttpResponse.json(row, { status: 202 })
 }
 
@@ -667,7 +633,6 @@ async function batchReject(info: MockRequestInfo): Promise<Response> {
     return jsonError(400, 'missing_reason', '批量拒绝必须填写共用原因')
   }
   const state = getApprovalState()
-  materializeDeliveryApprovals(state)
   const results: ApprovalBatchRejectResponse['results'] = requestIds.map((requestId) => {
     const row = state.rows.find((item) => item.requestId === requestId || String(item.id) === requestId)
     if (!row) {

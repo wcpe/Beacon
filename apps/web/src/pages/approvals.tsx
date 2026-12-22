@@ -43,8 +43,8 @@ import {
   withdrawApproval,
   type ApprovalListQuery,
 } from '../api/approvals'
-import ConfirmDialog from './changes/confirm-dialog'
-import DocHelp from '../features/delivery/doc-help'
+import ConfirmDialog from '../features/shared/confirm-dialog'
+import DocHelp from '../features/approvals/doc-help'
 import ListCard from '../features/shared/list-card'
 import Pager from '../features/observability/pager'
 import ApprovalDetail, {
@@ -1112,7 +1112,7 @@ export default function ApprovalsPage() {
         icon={<ClipboardCheck />}
         title={t('nav.approvals')}
         description={t('delivery.approvals.pageDesc')}
-        actions={<DocHelp topic="approvals" />}
+        actions={<DocHelp />}
       />
       {/* 桌面以工具条、最小正文和分页计算整卡下限；隔离正文的固有尺寸，
           长单只在栏内滚动。可用空间不足时由主区滚动整卡，窄屏恢复自然高度。 */}

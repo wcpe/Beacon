@@ -1,6 +1,6 @@
 //go:build e2e
 
-// 拓扑订阅、玩家名册、前缀过滤订阅、admin 编排辅助的真机断言。
+// 拓扑订阅、玩家名册、admin 编排辅助的真机断言。
 package apitest_e2e
 
 import (
@@ -94,51 +94,6 @@ func assertRosterWithInjection(t *testing.T, obs []observation, playerName strin
 		}
 	}
 	return false
-}
-
-// assertPrefixSubscription 验证前缀过滤订阅。
-//
-// ## 判定逻辑
-//
-// 控制面下发的 dataId 里只有 `beacon-e2e.yml` 系（前缀 `beacon-e2e`），没有 `beacon-*` 外的
-// 其它前缀。故：
-//   - `beacon-e2e` 前缀的监听器**应当**收到回调；
-//   - `beacon-other` 前缀的监听器**绝不应当**收到回调。
-//
-// 第二条是本探针的核心价值：只断言「该命中的命中了」无法排除「根本没做过滤、所有监听器都被唤醒」，
-// 必须同时断言「不该命中的一次都没被唤醒」。
-//
-// ## 前置条件
-//
-// 需要外部先让一个 `beacon-e2e` 前缀的 dataId 真的变更过（由编排侧建/改配置项触发）。
-// 本函数只负责读观测与断言，不负责造变更。
-func assertPrefixSubscription(t *testing.T, repoRoot string, guard *harness.GradleProc) {
-	t.Helper()
-	obsPath := filepath.Join(harness.BackendRunDir(repoRoot), "plugins", "BeaconE2E", "e2e-prefix-subscription.log")
-
-	// 两个前缀的监听器都必须注册成功，否则后续断言没有意义。
-	for _, prefix := range []string{"beacon-e2e", "beacon-other"} {
-		waitObservation(t, obsPath, 0, obsWait, guard, func(o observation) bool {
-			return o.source == "PREFIX_REGISTERED" && o.field3 == prefix
-		}, "前缀 "+prefix+" 的监听器已注册")
-	}
-
-	// 该命中的必须命中。
-	waitObservation(t, obsPath, 0, slowObsWait, guard, func(o observation) bool {
-		return o.source == "PREFIX_CALLBACK" && o.field3 == "beacon-e2e"
-	}, "beacon-e2e 前缀的监听器收到回调")
-
-	// 不该命中的必须一次都没有。
-	obs := readObservations(obsPath)
-	for i, o := range obs {
-		if o.source == "PREFIX_CALLBACK" && o.field3 == "beacon-other" {
-			t.Fatalf("第 %d 行观测显示 beacon-other 前缀的监听器被唤醒（%s）："+
-				"前缀过滤未生效——不相关的监听器不应收到任何回调", i+1, o.detail)
-		}
-	}
-	t.Log("PASS 前缀过滤生效：beacon-e2e 被唤醒，beacon-other 一次都未被唤醒")
-
-	assertNoErrorSource(t, obs, "PREFIX_OUTCOME")
 }
 
 // ---- admin 编排辅助 ----

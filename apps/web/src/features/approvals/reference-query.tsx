@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -6,12 +6,10 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@beacon/ui'
 
 import { ApiClientError, fetchLobbyClusters, fetchNamespaces, fetchZoneTree } from '../../api/cluster'
-import { CONTROL_PLANE_RESOURCES_QUERY_KEY } from '../../shell/use-control-plane-resources'
-import { useFeatureGates } from '../../shell/use-feature-gates'
 import { APPROVAL_LABEL_GRID } from './layout'
 import { approvalTarget, positiveId, type ApprovalReferenceTarget } from './reference-model'
 import {
-  readApproval, readAsset, readHealth, readOrder, ReferenceMismatch, topologyInfo, unique, type TopologyTarget,
+  readApproval, readAsset, readHealth, ReferenceMismatch, topologyInfo, unique, type TopologyTarget,
 } from './reference-query-data'
 
 const REF = 'delivery.approvals.reference'
@@ -136,41 +134,6 @@ function ApprovalQuery({ requestId }: { requestId: string }) {
   ])]} />
 }
 
-function OrderQuery({ id, namespaceId }: Extract<ApprovalReferenceTarget, { kind: 'change-order' }>) {
-  const { t, i18n } = useTranslation()
-  const client = useQueryClient()
-  const gates = useFeatureGates()
-  const allowed = !gates.isLoading && (gates.configDelivery || gates.configDeliveryReadOnly)
-  const query = useQuery({
-    ...LOOKUP, queryKey: ['approval-reference', 'change-order', id, namespaceId],
-    enabled: allowed, queryFn: () => readOrder(id, namespaceId),
-  })
-  if (!allowed) {
-    if (gates.isLoading) return <p role="status" className="text-xs text-ink-3">{t(`${REF}.loading`)}</p>
-    const gate = client.getQueryState(CONTROL_PLANE_RESOURCES_QUERY_KEY)
-    if (gate?.status === 'error') {
-      return (
-        <div className="flex items-center justify-between gap-2 text-xs text-ink-2">
-          <span role="alert">{t(`${REF}.gate`)} · {t(`${REF}.${issue(gate.error)}`)}</span>
-          <Button type="button" variant="ghost" size="xs" onClick={() => {
-            void client.refetchQueries({ queryKey: CONTROL_PLANE_RESOURCES_QUERY_KEY, exact: true })
-          }}>{t('delivery.approvals.list.retry')}</Button>
-        </div>
-      )
-    }
-    return <p role="status" className="text-xs text-ink-3">{t(`${REF}.disabled`)}</p>
-  }
-  return <Results sections={[section(t(`${REF}.kind.change-order`), query, (order) => [
-    [t(`${REF}.name`), order.title],
-    [t(`${REF}.kind.namespace`), `#${String(order.namespaceId)}`],
-    [t('delivery.approvals.columns.status'), t(`delivery.changes.status.${order.status}`, { defaultValue: '—' })],
-    [t(`${REF}.batches`), order.batches],
-    [t(`${REF}.items`), order.items],
-    [t(`${REF}.targets`), order.targets],
-    [t(`${REF}.updatedAt`), time(i18n.language, order.updatedAt)],
-  ])]} />
-}
-
 // 复用名称解析器的原始查询键，只在当前观察者中选出目标节点，刷新不会改写审批证据。
 function NamespaceQuery({ id }: { id: number }) {
   const { t } = useTranslation()
@@ -232,9 +195,9 @@ export function ReferenceQuery({ target }: { target: ApprovalReferenceTarget }) 
   if (target.kind === 'approval') return approvalTarget(target.requestId) ? <ApprovalQuery {...target} /> : invalid
   if (!positiveId(target.id)) return invalid
   if (target.kind === 'namespace') return <NamespaceQuery {...target} />
+  // 变更单页已下线：变更单引用不再发起查询，只保留只读说明。
   if (target.kind === 'change-order') {
-    if (target.namespaceId !== null && !positiveId(target.namespaceId)) return invalid
-    return <OrderQuery {...target} />
+    return <p role="status" className="text-xs text-ink-3">{t(`${REF}.readOnly`)}</p>
   }
   if (!positiveId(target.namespaceId)) return invalid
   return target.kind === 'lobby_cluster' ? <LobbyQuery {...target} /> : <TreeQuery {...target} />

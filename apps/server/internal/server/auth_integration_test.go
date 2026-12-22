@@ -47,9 +47,8 @@ func TestAdminAuthRequired(t *testing.T) {
 		t.Fatalf("无令牌读端点应 401 ADMIN_UNAUTHORIZED，实际 %d：%v", code, body)
 	}
 
-	code, body = doRaw(t, http.MethodPost, ts.URL+"/admin/v1/configs", "", map[string]any{
-		"namespace": "prod", "group": "__GLOBAL__", "dataId": "noauth.yml",
-		"scopeLevel": "global", "format": "yaml", "content": "k: 1\n",
+	code, body = doRaw(t, http.MethodPost, ts.URL+"/admin/v1/namespaces", "", map[string]any{
+		"code": "noauth", "name": "未认证",
 	})
 	if code != http.StatusUnauthorized || body["code"] != "ADMIN_UNAUTHORIZED" {
 		t.Fatalf("无令牌写端点应 401 ADMIN_UNAUTHORIZED，实际 %d：%v", code, body)
@@ -173,58 +172,23 @@ func TestWriteAuditUsesAuthenticatedOperator(t *testing.T) {
 	defer ts.Close()
 
 	// 请求体故意手填一个伪造 operator；应被认证身份覆盖。
-	code, created := doJSON(t, http.MethodPost, ts.URL+"/admin/v1/configs", map[string]any{
-		"namespace": "prod", "group": "__GLOBAL__", "dataId": "auth-operator.yml",
-		"scopeLevel": "global", "format": "yaml", "content": "k: 1\n", "operator": "forged-user",
+	code, created := doJSON(t, http.MethodPost, ts.URL+"/admin/v1/namespaces", map[string]any{
+		"code": "auth-operator", "name": "认证身份审计", "operator": "forged-user",
 	})
 	if code != http.StatusCreated {
-		t.Fatalf("建配置应 201，实际 %d：%v", code, created)
+		t.Fatalf("建环境应 201，实际 %d：%v", code, created)
 	}
 
-	code, audits := doJSON(t, http.MethodGet, ts.URL+"/admin/v1/audits?namespace=prod&action=config.create", nil)
+	code, audits := doJSON(t, http.MethodGet, ts.URL+"/admin/v1/audits?namespace=auth-operator&action=namespace.create", nil)
 	if code != http.StatusOK {
 		t.Fatalf("查审计应 200，实际 %d", code)
 	}
 	items, _ := audits["items"].([]any)
 	if len(items) == 0 {
-		t.Fatal("应有 config.create 审计")
+		t.Fatal("应有 namespace.create 审计")
 	}
 	first, _ := items[0].(map[string]any)
 	if op, _ := first["operator"].(string); op != testAuthUser {
 		t.Fatalf("审计 operator 应为认证身份 %q，实际 %q（手填 operator 未被覆盖）", testAuthUser, op)
-	}
-}
-
-// TestFileWriteAuditUsesAuthenticatedOperator 文件写操作（建/发布/回滚/软删）审计的 operator
-// 必须是认证身份，而非请求体/查询里手填的 operator（后端以认证身份为准，FR-11）。
-func TestFileWriteAuditUsesAuthenticatedOperator(t *testing.T) {
-	ts := newTestServer(t)
-	defer ts.Close()
-
-	// 建：审批申请主体来自认证身份，不能由请求体伪造 operator。
-	id := createFileForTest(t, ts, "prod", "__GLOBAL__", "auth/op.allin", "global", "v1\n")
-	// 发布：手填伪造 operator。
-	publishFileForTest(t, ts, id, "v2\n", "发布第二版")
-
-	// 回滚到 v1：手填伪造 operator。
-	rollbackFileForTest(t, ts, id, 1, "回滚第一版")
-
-	// 软删：query 故意手填伪造 operator。
-	deleteFileForTest(t, ts, id, "x")
-
-	// 四类文件写审计的 operator 都应为认证身份，而非手填值。
-	for _, action := range []string{"file.create", "file.publish", "file.rollback", "file.delete"} {
-		code, audits := doJSON(t, http.MethodGet, ts.URL+"/admin/v1/audits?namespace=prod&action="+action, nil)
-		if code != http.StatusOK {
-			t.Fatalf("查 %s 审计应 200，实际 %d", action, code)
-		}
-		items, _ := audits["items"].([]any)
-		if len(items) == 0 {
-			t.Fatalf("应有 %s 审计，实际无", action)
-		}
-		first, _ := items[0].(map[string]any)
-		if op, _ := first["operator"].(string); op != testAuthUser {
-			t.Fatalf("%s 审计 operator 应为认证身份 %q，实际 %q（手填 operator 未被覆盖）", action, testAuthUser, op)
-		}
 	}
 }

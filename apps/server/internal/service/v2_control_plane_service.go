@@ -1162,7 +1162,7 @@ func (s *V2ControlPlaneService) ServerImpactInNamespace(namespaceID, id uint, ac
 		return ServerLifecycleImpactView{}, err
 	}
 	if s.db.Migrator().HasTable(&model.AgentCommand{}) {
-		if err := s.db.Model(&model.AgentCommand{}).Where("namespace = ? AND server_id = ? AND status IN ?", namespace.Code, server.ServerID, []string{model.CommandStatusPending, model.CommandStatusFetched, model.CommandStatusReady}).Count(&activeCommandCount).Error; err != nil {
+		if err := s.db.Model(&model.AgentCommand{}).Where("namespace = ? AND server_id = ? AND status IN ?", namespace.Code, server.ServerID, []string{model.CommandStatusPending, model.CommandStatusFetched}).Count(&activeCommandCount).Error; err != nil {
 			return ServerLifecycleImpactView{}, err
 		}
 	}

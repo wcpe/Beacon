@@ -148,121 +148,88 @@ func TestStreamNotRegistered(t *testing.T) {
 	}
 }
 
-// TestStreamConnectReconcile 连接即对账：agent 上报空 md5、服务端已有配置 → 立即补发 config-changed，再发 ready。
+// TestStreamConnectReconcile 连接即对账：agent 上报空 topologyMd5、服务端已有在线实例 → 立即补发 topology-changed，再发 ready。
 func TestStreamConnectReconcile(t *testing.T) {
 	ts := newTestServer(t)
 	defer ts.Close()
 	registerAgent(t, ts.URL, "lobby-1", "area1")
 
-	// 建一个 global 配置（服务端有内容，agent 上报空 md5 → 落后）
-	if code, _ := doJSON(t, http.MethodPost, ts.URL+"/admin/v1/configs", map[string]any{
-		"namespace": "prod", "group": "__GLOBAL__", "dataId": "app.yml",
-		"scopeLevel": "global", "format": "yaml", "content": "k: 1\n", "operator": "admin",
-	}); code != http.StatusCreated {
-		t.Fatalf("建配置应 201，实际 %d", code)
-	}
-
 	events, cancel := openStream(t, ts, "namespace=prod&serverId=lobby-1")
 	defer cancel()
 
-	// 首事件应为 config-changed（对账补发落下的配置增量）。
+	// 首事件应为 topology-changed（对账补发服务端已有拓扑摘要）。
 	first := nextEvent(t, events, 3*time.Second)
-	if first.typ != "config-changed" {
-		t.Fatalf("连接即对账应先补发 config-changed，实际 %q", first.typ)
+	if first.typ != "topology-changed" {
+		t.Fatalf("连接即对账应先补发 topology-changed，实际 %q", first.typ)
 	}
-	if !strings.Contains(first.data, "md5") {
-		t.Fatalf("config-changed 应携带新 md5，实际 %q", first.data)
+	if extractMD5(first.data) == "" {
+		t.Fatalf("topology-changed 应携带有值的拓扑 md5，实际 %q", first.data)
 	}
-	// 对账补发完应发 ready（其间还会有空文件/拓扑通道的首连补发，容忍）。
+	// 对账补发完应发 ready。
 	waitForType(t, events, "ready", 3*time.Second)
 }
 
-// TestStreamLivePushOnPublish 转直播后发布配置 → 受影响 agent 经 SSE 收到 config-changed。
-func TestStreamLivePushOnPublish(t *testing.T) {
+// TestStreamLivePushOnTopologyChange 转直播后拓扑变更 → 已对齐的 agent 经 SSE 收到 topology-changed。
+func TestStreamLivePushOnTopologyChange(t *testing.T) {
 	ts := newTestServer(t)
 	defer ts.Close()
 	registerAgent(t, ts.URL, "lobby-1", "area1")
 
-	// 先建并发布一版，取当前 md5 作为 agent 已对齐的起点（开流时上报它 → 对账无补发，直接 ready）。
-	code, created := doJSON(t, http.MethodPost, ts.URL+"/admin/v1/configs", map[string]any{
-		"namespace": "prod", "group": "__GLOBAL__", "dataId": "app.yml",
-		"scopeLevel": "global", "format": "yaml", "content": "k: 1\n", "operator": "admin",
-	})
-	if code != http.StatusCreated {
-		t.Fatalf("建配置应 201，实际 %d", code)
-	}
-	id := int(created["id"].(float64))
-
-	// agent 已对齐：先开一条流读到当前 config md5，再以该 md5 重开（对账无补发、直接 ready）。
-	// 简化：第一条流直接拿对账补发事件里的 md5。
+	// 先取当前拓扑 md5 作为 agent 已对齐的起点。
 	probe, probeCancel := openStream(t, ts, "namespace=prod&serverId=lobby-1")
-	cfgEvent := waitForType(t, probe, "config-changed", 3*time.Second)
+	topoEvent := waitForType(t, probe, "topology-changed", 3*time.Second)
 	waitForType(t, probe, "ready", 3*time.Second)
 	probeCancel()
-	curMD5 := extractMD5(cfgEvent.data)
+	curMD5 := extractMD5(topoEvent.data)
 	if curMD5 == "" {
-		t.Fatalf("应能从 config-changed 取到 md5，实际 data=%q", cfgEvent.data)
+		t.Fatalf("应能从 topology-changed 取到 md5，实际 data=%q", topoEvent.data)
 	}
 
 	// 用已对齐 md5 重开流：对账无补发，直接 ready，随后转直播。
-	events, cancel := openStream(t, ts, "namespace=prod&serverId=lobby-1&configMd5="+curMD5)
+	events, cancel := openStream(t, ts, "namespace=prod&serverId=lobby-1&topologyMd5="+curMD5)
 	defer cancel()
-	// 已对齐 config；文件/拓扑通道首连仍补发一次，排到 ready 即可。
 	waitForType(t, events, "ready", 3*time.Second)
 
-	// 直播阶段发布新内容 → 应近实时收到 config-changed。
-	publishConfigForTest(t, ts, id, "k: 2\n", "直播发布")
-	live := waitForType(t, events, "config-changed", 3*time.Second)
+	// 直播阶段新增一台在线实例 → 拓扑摘要变化，应近实时收到 topology-changed。
+	registerAgent(t, ts.URL, "lobby-2", "area1")
+	live := waitForType(t, events, "topology-changed", 3*time.Second)
 	if extractMD5(live.data) == curMD5 {
-		t.Fatalf("直播事件应携带变更后的新 md5，实际仍为旧 md5 %q", curMD5)
+		t.Fatalf("直播事件应携带变更后的新拓扑 md5，实际仍为旧 md5 %q", curMD5)
 	}
 }
 
-// TestStreamOnlyAffected 他组发布不推给未受影响 agent：发布 area2 不应让 area1 的 s1 收到事件。
+// TestStreamOnlyAffected 命令待办只推给目标 agent：给 s1 建日志命令不应唤醒 s2 的流。
 func TestStreamOnlyAffected(t *testing.T) {
 	ts := newTestServer(t)
 	defer ts.Close()
 	registerAgent(t, ts.URL, "s1", "area1")
+	registerAgent(t, ts.URL, "s2", "area1")
 
-	mkGroup := func(group, content string) {
-		if code, _ := doJSON(t, http.MethodPost, ts.URL+"/admin/v1/configs", map[string]any{
-			"namespace": "prod", "group": group, "dataId": "app.yml",
-			"scopeLevel": "group", "format": "yaml", "content": content, "operator": "admin",
-		}); code != http.StatusCreated {
-			t.Fatalf("建 %s 组配置应 201，实际 %d", group, code)
-		}
+	// 两条流都先对齐当前拓扑摘要（取拓扑 md5 重开），使后续「无事件」窗口判定干净。
+	align := func(serverID string) (<-chan sseEvent, context.CancelFunc) {
+		probe, probeCancel := openStream(t, ts, "namespace=prod&serverId="+serverID)
+		topo := waitForType(t, probe, "topology-changed", 3*time.Second)
+		waitForType(t, probe, "ready", 3*time.Second)
+		probeCancel()
+		events, cancel := openStream(t, ts, "namespace=prod&serverId="+serverID+"&topologyMd5="+extractMD5(topo.data))
+		waitForType(t, events, "ready", 3*time.Second)
+		return events, cancel
 	}
-	mkGroup("area1", "v: 1\n")
-	mkGroup("area2", "v: 1\n")
+	s1Events, cancelS1 := align("s1")
+	defer cancelS1()
+	s2Events, cancelS2 := align("s2")
+	defer cancelS2()
 
-	// s1 先对齐 area1 当前 md5（拿对账补发的 config md5 后重开）。
-	probe, probeCancel := openStream(t, ts, "namespace=prod&serverId=s1")
-	cfgEvent := waitForType(t, probe, "config-changed", 3*time.Second)
-	waitForType(t, probe, "ready", 3*time.Second)
-	probeCancel()
-	curMD5 := extractMD5(cfgEvent.data)
-
-	events, cancel := openStream(t, ts, "namespace=prod&serverId=s1&configMd5="+curMD5)
-	defer cancel()
-	// 已对齐 config；排掉文件/拓扑首连补发直到 ready，使后续“无事件”窗口判定干净。
-	waitForType(t, events, "ready", 3*time.Second)
-
-	// 改 area2 组配置（s1 在 area1，不受影响）：取 area2 配置 id 并发布。
-	code, list := doJSON(t, http.MethodGet, ts.URL+"/admin/v1/configs?namespace=prod&group=area2", nil)
-	if code != http.StatusOK {
-		t.Fatalf("查 area2 配置应 200，实际 %d", code)
+	// 给 s1 创建取日志命令（直执）→ s1 应收到 command-pending，s2 不应收到任何事件。
+	code, created := doJSON(t, http.MethodPost, ts.URL+"/admin/v1/instances/s1/logs?namespace=prod", map[string]any{"reason": "集成测试命令定向推送"})
+	if code != http.StatusAccepted || created["commandId"] == nil {
+		t.Fatalf("创建日志命令应 202，实际 %d：%v", code, created)
 	}
-	items, _ := list["items"].([]any)
-	if len(items) != 1 {
-		t.Fatalf("area2 应有 1 个配置，实际 %d", len(items))
-	}
-	area2ID := int(items[0].(map[string]any)["id"].(float64))
-	publishConfigForTest(t, ts, area2ID, "v: 99\n", "他组发布")
+	waitForType(t, s1Events, "command-pending", 3*time.Second)
 
-	// s1 不应收到任何事件（短窗口内）。
 	select {
-	case e := <-events:
-		t.Fatalf("他组发布不应推给 s1，却收到 %q", e.typ)
+	case e := <-s2Events:
+		t.Fatalf("给 s1 的命令不应推给 s2，却收到 %q", e.typ)
 	case <-time.After(700 * time.Millisecond):
 		// 期望：无事件。
 	}

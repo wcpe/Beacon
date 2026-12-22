@@ -2,15 +2,12 @@ package service
 
 import (
 	"encoding/hex"
-	"encoding/json"
-	"strconv"
 	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/auth"
-	"github.com/wcpe/Beacon/apps/server/internal/authz"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
 )
@@ -70,53 +67,6 @@ func (s *ApprovalService) ReplayMCPDevelopment(p auth.Principal, key string) (*m
 		return nil, apperr.ErrIdempotencyKeyReused
 	}
 	return req, nil
-}
-
-// 交付票据计数的证据标签同时是持久格式。只追加这四个整数，不改原审批依据和执行载荷。
-type deliveryTicketCount struct {
-	label string
-	value *int
-}
-
-func (s *DeliveryImpactSummaryView) ticketCounts() []deliveryTicketCount {
-	return []deliveryTicketCount{
-		{"申请时目标数", &s.TargetCount}, {"申请时批次数", &s.BatchCount},
-		{"申请时文件数", &s.PayloadFiles}, {"申请时配置数", &s.PayloadConfigs},
-	}
-}
-
-func (s *ApprovalService) requestDeliveryApproval(summary DeliveryImpactSummaryView, op authz.Operation, payload map[string]any, p auth.Principal, clientIP string) (model.ApprovalRequest, error) {
-	if operation, _, _ := p.MCPTool(); operation != "" {
-		for _, count := range summary.ticketCounts() {
-			op.EvidenceSnapshot = append(op.EvidenceSnapshot, authz.ApprovalEvidenceLine{Label: count.label, Value: strconv.Itoa(*count.value)})
-		}
-	}
-	return s.Request(op, payload, p, clientIP)
-}
-
-// ReplayDeliveryTicket 从本次受理的只读计数恢复票据，不查询已删除或继续演进的变更单。
-func ReplayDeliveryTicket(req *model.ApprovalRequest) (DeliveryApprovalTicketView, error) {
-	id, err := strconv.ParseUint(req.ResourceID, 10, strconv.IntSize)
-	if err != nil || id == 0 || req.ResourceType != model.TargetTypeChangeOrder {
-		return DeliveryApprovalTicketView{}, apperr.ErrApprovalTargetChanged
-	}
-	var evidence []authz.ApprovalEvidenceLine
-	if err := json.Unmarshal([]byte(req.EvidenceSnapshot), &evidence); err != nil {
-		return DeliveryApprovalTicketView{}, apperr.ErrApprovalTargetChanged
-	}
-	facts := make(map[string]string, len(evidence))
-	for _, line := range evidence {
-		facts[line.Label] = line.Value
-	}
-	ticket := DeliveryApprovalTicketView{ApprovalRequestID: req.RequestID, Status: req.Status, OperationKey: req.OperationKey, OrderID: uint(id)}
-	for _, count := range ticket.ImpactSummary.ticketCounts() {
-		value, err := strconv.Atoi(facts[count.label])
-		if err != nil || value < 0 {
-			return DeliveryApprovalTicketView{}, apperr.ErrApprovalTargetChanged
-		}
-		*count.value = value
-	}
-	return ticket, nil
 }
 
 // reserveApproval 对开发调用先争用唯一键，再准备领域数据。普通申请保留原有查重与创建顺序。

@@ -439,7 +439,6 @@ func (s *V2ControlPlaneService) executeApprovedLegacyTopologyOperation(req authz
 		s.scheduleAfterCommit(func() {
 			s.legacyZone.registry.ClearAssignment(payload.Namespace, payload.ServerID)
 			s.legacyZone.notifyServer(payload.Namespace, payload.ServerID)
-			s.legacyZone.exportGit(payload.Namespace, payload.ServerID, model.ActionZoneUnassign, payload.Operator)
 		})
 		return nil
 	}
@@ -452,7 +451,6 @@ func (s *V2ControlPlaneService) executeApprovedLegacyTopologyOperation(req authz
 	s.scheduleAfterCommit(func() {
 		s.legacyZone.registry.UpdateAssignment(payload.Namespace, payload.ServerID, payload.Group, payload.Zone)
 		s.legacyZone.notifyServer(payload.Namespace, payload.ServerID)
-		s.legacyZone.exportGit(payload.Namespace, payload.ServerID, model.ActionZoneAssign, payload.Operator)
 	})
 	return nil
 }

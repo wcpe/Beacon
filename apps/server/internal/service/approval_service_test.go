@@ -61,7 +61,7 @@ func newApprovalTestService(t *testing.T) (*ApprovalService, *gorm.DB, *int) {
 	}
 	calls := 0
 	registry := authz.NewApprovalRegistry()
-	registry.Register(authz.OperationDeliveryApprove, authz.TransactionalAdapterFunc(func(_ *gorm.DB, req authz.ApprovalRequest, permit authz.Permit) (func(), error) {
+	registry.Register(authz.OperationServerArchive, authz.TransactionalAdapterFunc(func(_ *gorm.DB, req authz.ApprovalRequest, permit authz.Permit) (func(), error) {
 		calls++
 		if permit.RequestID() != req.RequestID {
 			t.Fatalf("执行许可应绑定当前申请：permit=%s request=%s", permit.RequestID(), req.RequestID)
@@ -145,9 +145,9 @@ func TestApprovalRequestHookSharesTransaction(t *testing.T) {
 		t.Fatalf("同一审批必须只有一份 pending grant：count=%d err=%v", grantsCount, err)
 	}
 
-	svc.registry.Register(authz.OperationSensitiveFileContentRead, sensitiveAccessRequestHookAdapter{grants: grants, fail: errors.New("创建授权失败")})
+	svc.registry.Register(authz.OperationMessagePayloadRead, sensitiveAccessRequestHookAdapter{grants: grants, fail: errors.New("创建授权失败")})
 	failing := approvalOp("file-42-read")
-	failing.Kind = authz.OperationSensitiveFileContentRead
+	failing.Kind = authz.OperationMessagePayloadRead
 	if _, err := svc.Request(failing, map[string]any{"fileId": "42", "versionHash": "hash"}, auth.HumanPrincipal("alice"), ""); err == nil {
 		t.Fatal("hook 失败应回滚审批申请")
 	}
@@ -294,8 +294,8 @@ func TestApprovalServiceWithdrawAndDetailList(t *testing.T) {
 func TestUpdatePendingApprovalRejectsStaleVersion(t *testing.T) {
 	_, db, _ := newApprovalTestService(t)
 	req := model.ApprovalRequest{
-		RequestID: "apr_stale_pending", OperationKey: authz.OperationDeliveryApprove, OperationKind: authz.OperationDeliveryApprove,
-		ResourceType: model.TargetTypeChangeOrder, ResourceID: "42", Payload: "{}", Status: model.ApprovalStatusPending,
+		RequestID: "apr_stale_pending", OperationKey: authz.OperationServerArchive, OperationKind: authz.OperationServerArchive,
+		ResourceType: model.TargetTypeServer, ResourceID: "42", Payload: "{}", Status: model.ApprovalStatusPending,
 		RequestedBy: "human:alice", RequesterType: auth.PrincipalKindHuman, RequesterID: "alice", Version: 1,
 	}
 	if err := db.Create(&req).Error; err != nil {
@@ -327,9 +327,9 @@ func TestApprovalServiceMarksExpired(t *testing.T) {
 	payload := []byte("{}")
 	sum := sha256.Sum256(payload)
 	req := model.ApprovalRequest{
-		RequestID: "apr_expired", OperationKey: authz.OperationDeliveryApprove, OperationKind: authz.OperationDeliveryApprove,
+		RequestID: "apr_expired", OperationKey: authz.OperationServerArchive, OperationKind: authz.OperationServerArchive,
 		SchemaVersion: 1, RequiredCapability: auth.CapabilityApprovalRequest,
-		ResourceType: model.TargetTypeChangeOrder, ResourceID: "42", Payload: string(payload), FrozenPayloadSHA256: hex.EncodeToString(sum[:]), Status: model.ApprovalStatusPending,
+		ResourceType: model.TargetTypeServer, ResourceID: "42", Payload: string(payload), FrozenPayloadSHA256: hex.EncodeToString(sum[:]), Status: model.ApprovalStatusPending,
 		RequestedBy: "human:alice", RequesterType: auth.PrincipalKindHuman, RequesterID: "alice", ExpiresAt: &expired, Version: 1,
 	}
 	if err := db.Create(&req).Error; err != nil {
@@ -346,7 +346,7 @@ func TestApprovalServiceRejectRequiresDeclaredTerminalCallback(t *testing.T) {
 	svc, db, _ := newApprovalTestService(t)
 	registry := authz.NewApprovalRegistry()
 	registry.RegisterDescriptor(authz.OperationDescriptor{
-		Key: authz.OperationDeliveryApprove, SchemaVersion: 1,
+		Key: authz.OperationServerArchive, SchemaVersion: 1,
 		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high", RequiresTerminalCallback: true,
 	}, authz.AdapterFunc(func(authz.ApprovalRequest, authz.Permit) error { return nil }))
 	svc.registry = registry
@@ -368,7 +368,7 @@ func TestApprovalServiceRejectRequiresDeclaredTerminalCallback(t *testing.T) {
 
 func approvalOp(key string) authz.Operation {
 	return authz.Operation{
-		Kind: authz.OperationDeliveryApprove, Resource: model.TargetTypeChangeOrder, ResourceID: "42",
+		Kind: authz.OperationServerArchive, Resource: model.TargetTypeServer, ResourceID: "42",
 		IdempotencyKey: key, RiskLevel: "high", Reason: "需要执行高风险操作",
 	}
 }

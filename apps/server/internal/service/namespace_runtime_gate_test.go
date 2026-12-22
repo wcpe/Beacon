@@ -2,7 +2,6 @@ package service
 
 import (
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -10,7 +9,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/wcpe/Beacon/apps/server/internal/agentauth"
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
@@ -51,20 +49,14 @@ func TestNamespaceRuntimeGateRejectsInactiveLifecycle(t *testing.T) {
 			assertNamespaceRuntimeDenied(t, ensureServerActiveForNamespace(db, namespace.Code, "game-1"))
 			assertNamespaceRuntimeDenied(t, ensureRegistrationServerActive(db, namespace.ID, nil, "game-1"))
 			assertNamespaceRuntimeDenied(t, repository.NewAgentCommandRepository(db).Create(&model.AgentCommand{
-				NamespaceCode: namespace.Code, ServerID: "game-1", Type: model.CommandTypeAssetRescan, Status: model.CommandStatusPending,
+				NamespaceCode: namespace.Code, ServerID: "game-1", Type: model.CommandTypeBCDirectoryResync, Status: model.CommandStatusPending,
 			}))
-			late := &model.AgentCommand{NamespaceCode: namespace.Code, ServerID: "game-1", Type: model.CommandTypeAssetRescan, Status: model.CommandStatusFetched}
+			late := &model.AgentCommand{NamespaceCode: namespace.Code, ServerID: "game-1", Type: model.CommandTypeBCDirectoryResync, Status: model.CommandStatusFetched}
 			if err := db.Create(late).Error; err != nil {
 				t.Fatalf("写入迟到回传命令失败: %v", err)
 			}
 			_, err := repository.NewAgentCommandRepository(db).UpdateStatus(late.ID, model.CommandStatusFetched, model.CommandStatusDone, "")
 			assertNamespaceRuntimeDenied(t, err)
-			_, err = NewAssetService(db, nil, nil, nil, nil, nil).ApplyManifest(ManifestReportParams{
-				Identity: agentauth.Identity{NamespaceID: namespace.ID, Namespace: namespace.Code, ServerID: "game-1"}, Mode: manifestModeDelta,
-			})
-			assertNamespaceRuntimeDenied(t, err)
-			assertNamespaceRuntimeDenied(t, (&DeliveryBlobService{db: db}).AuthorizeBlobUpload(
-				agentauth.Identity{NamespaceID: namespace.ID, Namespace: namespace.Code, ServerID: "game-1"}, strings.Repeat("a", 64)))
 			assertNamespaceRuntimeDenied(t, ensureFileSyncTaskRuntimeActive(db, &model.FileSyncTask{NamespaceCode: namespace.Code}))
 			if _, err := (&FileSyncService{db: db}).CreateTask(CreateFileSyncTaskParams{
 				Namespace: namespace.Code, SourceServerID: "game-1", Directory: "plugins/demo", BatchSize: 1, Operator: "admin",
@@ -72,11 +64,6 @@ func TestNamespaceRuntimeGateRejectsInactiveLifecycle(t *testing.T) {
 				assertNamespaceRuntimeDenied(t, err)
 			} else {
 				t.Fatal("归档 namespace 不得创建文件同步投递")
-			}
-			if _, err := changeNamespaceCode(db, namespace.ID); err != nil {
-				assertNamespaceRuntimeDenied(t, err)
-			} else {
-				t.Fatal("归档 namespace 不得进入交付状态迁移")
 			}
 		})
 	}

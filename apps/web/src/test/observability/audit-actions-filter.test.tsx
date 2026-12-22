@@ -38,7 +38,7 @@ function captureAuditListRequests(): URL[] {
 }
 
 describe('/audits 动作筛选与后端枚举同源', () => {
-  it('候选覆盖后端全部动作（157 项 + 全部），且含旧手写清单缺失的动作', async () => {
+  it('候选覆盖后端全部动作（生成物全量 + 全部），且含旧手写清单缺失的动作', async () => {
     useScenario('normal')
     const user = userEvent.setup()
     renderPage(<AuditsPage />)
@@ -52,8 +52,8 @@ describe('/audits 动作筛选与后端枚举同源', () => {
     const options = await screen.findAllByRole('option')
     expect(options).toHaveLength(AUDIT_ACTIONS.length + 1)
 
-    // 抽样断言历史上漏掉的动作已在候选里（issue 原文点名的几个）
-    for (const label of ['拉取实例日志', '浏览实例文件', '对比文件资产差异', '发布文件']) {
+    // 抽样断言历史上漏掉的动作已在候选里（issue 原文点名的几个；配置交付相关动作随域下线已移除）
+    for (const label of ['拉取实例日志', '浏览实例文件']) {
       expect(screen.getByRole('option', { name: label })).toBeInTheDocument()
     }
   }, 20_000)

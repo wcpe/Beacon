@@ -4,7 +4,6 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { request } from '../../api/cluster'
-import { useChangeEvents } from '../../features/delivery/use-change-events'
 import { useUnreadNotificationCount } from '../../features/notifications/use-unread-count'
 import { retryQuery } from '../../lib/query-retry'
 import { useControlPlaneResources } from '../../shell/use-control-plane-resources'
@@ -15,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('通知和交付流收到 401 后不再建立连接或回退轮询', async () => {
+it('通知流收到 401 后不再建立连接或回退轮询', async () => {
   vi.useFakeTimers()
   const fetchMock = vi.fn<typeof fetch>((_path, init) => {
     const stream = new Headers(init?.headers).get('Accept') === 'text/event-stream'
@@ -25,15 +24,14 @@ it('通知和交付流收到 401 后不再建立连接或回退轮询', async ()
   const client = new QueryClient()
   renderHook(() => {
     useUnreadNotificationCount()
-    useChangeEvents(7)
   }, {
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   })
   await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-  // 两个初始快照 + 两个事件流；跨过 5 秒与 20 秒回退周期都不应再请求。
-  expect(fetchMock).toHaveBeenCalledTimes(4)
+  // 一个初始快照 + 一个事件流；跨过 5 秒与 20 秒回退周期都不应再请求。
+  expect(fetchMock).toHaveBeenCalledTimes(2)
   await act(async () => { await vi.advanceTimersByTimeAsync(21_000) })
-  expect(fetchMock).toHaveBeenCalledTimes(4)
+  expect(fetchMock).toHaveBeenCalledTimes(2)
 })
 
 describe('全局查询的默认重试', () => {

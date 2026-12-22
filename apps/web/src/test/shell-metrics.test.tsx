@@ -116,21 +116,6 @@ beforeEach(() => {
           ),
         )
       }
-      if (url.includes('/admin/v2/change-orders')) {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              items: [
-                { id: 1, status: 'rolling', title: 'a' },
-                { id: 2, status: 'completed', title: 'b' },
-                { id: 3, status: 'paused', title: 'c' },
-              ],
-              total: 3,
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          ),
-        )
-      }
       return Promise.resolve(
         new Response(JSON.stringify({ code: 'not_found', message: url }), { status: 404 }),
       )
@@ -192,8 +177,8 @@ describe('全局运维指标（FR-188）', () => {
     })
     expect(metricValue('待确认')).toBe('2')
     expect(metricValue('未处理告警')).toBe('1')
-    // rolling + paused = 2
-    expect(metricValue('进行中变更单')).toBe('2')
+    // 配置交付域已下线：指标弹层不再出现「进行中变更单」
+    expect(screen.queryByText('进行中变更单')).not.toBeInTheDocument()
   })
 
   it('加载期间页眉控制面状态使用中性色未知态', () => {
@@ -235,7 +220,7 @@ describe('全局运维指标（FR-188）', () => {
             ),
           )
         }
-        if (url.includes('/admin/v1/alert-events') || url.includes('/admin/v2/change-orders')) {
+        if (url.includes('/admin/v1/alert-events')) {
           return Promise.resolve(
             new Response(JSON.stringify({ code: 'err', message: 'x' }), { status: 500 }),
           )
@@ -256,7 +241,7 @@ describe('全局运维指标（FR-188）', () => {
     await waitFor(() => {
       expect(screen.getByText('1')).toBeInTheDocument()
     })
-    // 告警/变更失败 → —
+    // 告警失败 → —
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1)
   })
 })

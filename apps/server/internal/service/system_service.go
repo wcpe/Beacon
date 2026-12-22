@@ -152,16 +152,6 @@ type SystemStatus struct {
 	Runtime         RuntimeStats // Go 运行时资源
 	CPUAvailable    bool         // 进程 CPU% 是否可用；采集失败时降级为 false
 	CPUPercent      float64      // 进程 CPU 占比（[0,100]）；CPUAvailable=false 时无意义、恒 0
-	// ConfigDeliveryEnabled 报告配置下发能力当前是否开启（FR-284）。
-	// 前端据此收敛菜单与路由：关闭时不渲染配置 / 资产 / 交付入口。
-	// 这是**启动项**的快照，运行期不变（改配置须重启），故前端无需轮询它的变化。
-	ConfigDeliveryEnabled bool
-	// ConfigDeliveryReadOnly 报告关闭态是否保留只读历史查询（FR-285，spec §9.3）。
-	//
-	// 只有 `configDeliveryEnabled=false` 且网关开启时才为 true：
-	// 前端据此渲染「历史查看」入口（可读不可写的只读视图），而不是把菜单整个藏起来——
-	// 完全藏起来会让运维以为历史数据也没了，而那恰恰是审计追溯最需要的东西。
-	ConfigDeliveryReadOnly bool
 	// DevelopmentMode 报告项目级开发模式启动项是否开启。
 	// 这是进程启动时的快照，运行期不热改；其他功能可据此决定是否启用开发期便利行为。
 	DevelopmentMode bool
@@ -177,10 +167,6 @@ type SystemService struct {
 	samplerEnabled func() bool // 采样器是否启用：从设置 store 读、热生效（FR-61），反映 metric.enabled 当前值
 	cpu            CPUSampler
 	now            func() time.Time // 便于测试注入时钟；默认 UTC now
-	// configDelivery 报告配置下发能力是否开启（FR-284）。启动项，进程内恒定。
-	configDelivery func() bool
-	// configDeliveryReadOnly 报告关闭态是否保留只读历史查询（FR-285）。启动项，进程内恒定。
-	configDeliveryReadOnly func() bool
 	// developmentMode 报告项目级开发模式是否开启。启动项，进程内恒定。
 	developmentMode func() bool
 }
@@ -188,7 +174,6 @@ type SystemService struct {
 // NewSystemService 构造服务。startedAt 由调用方在进程启动处记录并传入（统一为 UTC）。
 // samplerEnabled 为读取采样器启用状态的回调（FR-61：从设置 store 读 metric.enabled，热生效；nil 视为禁用）。
 // cpu 为进程 CPU% 采样器（生产由 NewGopsutilCPUSampler 提供并已预热，测试以替身注入）。
-// configDelivery 为配置下发开关的读取回调（FR-284，启动项；nil 视为关闭，与配置默认值一致）。
 func NewSystemService(version string, startedAt time.Time, pinger dbPinger, registry *rt.Registry, samplerEnabled func() bool, cpu CPUSampler) *SystemService {
 	return &SystemService{
 		version:        version,
@@ -199,18 +184,6 @@ func NewSystemService(version string, startedAt time.Time, pinger dbPinger, regi
 		cpu:            cpu,
 		now:            func() time.Time { return time.Now().UTC() },
 	}
-}
-
-// SetConfigDeliveryFeature 注入配置下发开关的读取回调（FR-284）。
-//
-// 用 Set* 而非新增构造参数：构造函数已有 6 个位置参数，再加一项会让既有近十处调用点全部要改，
-// 且其中多数（测试替身）并不关心这个开关。装配期调用一次即可。
-func (s *SystemService) SetConfigDeliveryFeature(enabled func() bool) { s.configDelivery = enabled }
-
-// SetConfigDeliveryReadOnlyGateway 注入关闭态只读网关开关的读取回调（FR-285）。
-// 与 SetConfigDeliveryFeature 同样在装配期调用一次；nil 视为关闭。
-func (s *SystemService) SetConfigDeliveryReadOnlyGateway(enabled func() bool) {
-	s.configDeliveryReadOnly = enabled
 }
 
 // SetDevelopmentMode 注入项目级开发模式开关的读取回调。启动项，装配期调用一次；nil 视为关闭。
@@ -250,10 +223,6 @@ func (s *SystemService) Status() SystemStatus {
 			cpuPercent, cpuAvailable = roundCPUPercent(pct), true
 		}
 	}
-	// 配置下发开关（FR-284）：启动项快照，未注入回调时按关闭处理（与配置默认值一致）。
-	// 提前求值给下方两处复用（ConfigDeliveryReadOnly 的取值依赖它），避免读两次回调。
-	configDelivery := s.configDelivery != nil && s.configDelivery()
-
 	return SystemStatus{
 		Version:         s.version,
 		StartedAt:       s.startedAt,
@@ -266,14 +235,9 @@ func (s *SystemService) Status() SystemStatus {
 			HeapAlloc:  ms.HeapAlloc,
 			HeapSys:    ms.HeapSys,
 		},
-		CPUAvailable: cpuAvailable,
-		CPUPercent:   cpuPercent,
-		// 配置下发开关（FR-284）：启动项快照，未注入回调时按关闭处理（与配置默认值一致）。
-		ConfigDeliveryEnabled: configDelivery,
-		// 关闭态只读网关（FR-285）：只在能力关闭时才可能为 true，
-		// 能力开启时它恒 false——前端据此区分「完整能力」与「只读历史视图」两种形态。
-		ConfigDeliveryReadOnly: !configDelivery && s.configDeliveryReadOnly != nil && s.configDeliveryReadOnly(),
-		DevelopmentMode:        s.developmentMode != nil && s.developmentMode(),
+		CPUAvailable:    cpuAvailable,
+		CPUPercent:      cpuPercent,
+		DevelopmentMode: s.developmentMode != nil && s.developmentMode(),
 	}
 }
 

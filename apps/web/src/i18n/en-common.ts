@@ -5,6 +5,8 @@ export const enCommon = {
   mockBuilding: 'Mock building',
   superAdmin: 'Super admin',
   refresh: 'Refresh',
+  // Generic cancel button
+  cancel: 'Cancel',
   controlPlaneOnline: 'Control plane online',
   scenario: {
     label: 'Scenario',
@@ -146,7 +148,6 @@ export const enCommon = {
     agentOnline: 'Agents online',
     pendingRegistrations: 'Pending',
     openAlerts: 'Open alerts',
-    activeChanges: 'Active changes',
     openDetail: 'Show operational metrics',
   },
   resources: {
@@ -164,7 +165,6 @@ export const enNav = {
     ops: 'Ops',
     cluster: 'Cluster',
     observability: 'Observability',
-    delivery: 'Delivery',
     task: 'Tasks',
     system: 'System',
   },
@@ -179,10 +179,6 @@ export const enNav = {
   commands: 'Commands',
   audits: 'Audits',
   alertEvents: 'Alert events',
-  assets: 'File assets',
-  configs: 'Config center',
-  changes: 'Change orders',
-  changesHistory: 'Delivery history',
   settings: 'Ops settings',
   system: 'Control plane health',
   systemVersion: 'Version & updates',

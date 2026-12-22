@@ -86,10 +86,6 @@ func mcpSettingDirectAllowed(key string) bool {
 	case service.SettingMetricEnabled, service.SettingLogLevel, service.SettingIdentityConflictWindowSec,
 		service.SettingArchiveBatchRows, service.SettingArchiveBatchIntervalMs, service.SettingArchiveVerifySampleSize, service.SettingArchiveColdQueryMaxDays:
 		return true
-	case service.SettingReverseFetchMaxFileBytes, service.SettingUndoWindowHours, service.SettingDeliveryBlobRetentionDays,
-		service.SettingDeliveryBlobCapacityBytes, service.SettingDeliveryUploadConcurrency, service.SettingDeliveryDownloadConcurrency,
-		service.SettingDeliveryCleanupIntervalMinutes, service.SettingDeliveryMinAgentVersion:
-		return ConfigDeliveryFeatureEnabled()
 	default:
 		return false
 	}
@@ -171,7 +167,6 @@ func (r *MCPToolRegistry) mcpSystemStatus(_ context.Context, _ auth.Principal, _
 		"version": status.Version, "startedAt": status.StartedAt, "uptimeSeconds": status.UptimeSeconds,
 		"db": map[string]any{"connected": status.DB.Connected}, "onlineInstances": status.OnlineInstances,
 		"samplerEnabled": status.SamplerEnabled, "cpuAvailable": status.CPUAvailable, "cpuPercent": status.CPUPercent,
-		"configDeliveryEnabled": status.ConfigDeliveryEnabled, "configDeliveryReadOnly": status.ConfigDeliveryReadOnly,
 		"runtime": map[string]any{"goroutines": status.Runtime.Goroutines, "heapAlloc": status.Runtime.HeapAlloc, "heapSys": status.Runtime.HeapSys},
 	}, nil
 }
@@ -195,8 +190,7 @@ func (r *MCPToolRegistry) mcpSystemObservability(_ context.Context, _ auth.Princ
 	return map[string]any{
 		"dbPool": mcpDBPoolView(v.DBPool, sampledAt),
 		"longpoll": map[string]any{
-			"config": v.Longpoll.Config, "file": v.Longpoll.File, "topology": v.Longpoll.Topology,
-			"command": v.Longpoll.Command, "total": v.Longpoll.Total,
+			"topology": v.Longpoll.Topology, "command": v.Longpoll.Command, "total": v.Longpoll.Total,
 		},
 		"registryTotal": v.RegistryTotal, "registryByStatus": v.RegistryByStatus, "commandByStatus": v.CommandByStatus,
 		"metricWriteDiscarded": v.MetricWriteDiscarded,

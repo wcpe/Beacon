@@ -1,5 +1,5 @@
-// 全局运维指标入口：控制面状态点作为触发器，四个指标（Agent 在线 / 待确认 /
-// 未处理告警 / 进行中变更单）收进悬浮面板，不再常驻占用页眉一行。
+// 全局运维指标入口：控制面状态点作为触发器，三个指标（Agent 在线 / 待确认 /
+// 未处理告警）收进悬浮面板，不再常驻占用页眉一行。
 // 指标属于「异常时才看」的信息，常驻会挤占最宝贵的顶部空间；收进弹层后
 // 页眉得以保持单层，同时仍能一键查看并跳转到对应页面。
 import { useTranslation } from 'react-i18next'
@@ -127,11 +127,6 @@ export default function MetricsStrip({
             label={t('common.metrics.openAlerts')}
             value={metrics.openAlerts}
             highlight={(metrics.openAlerts ?? 0) > 0}
-          />
-          <MetricItem
-            href="/changes"
-            label={t('common.metrics.activeChanges')}
-            value={metrics.activeChanges}
           />
         </DropdownMenuContent>
       </DropdownMenu>

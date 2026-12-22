@@ -113,7 +113,7 @@ export default function Header() {
         >
           {mobileNavOpen ? <X className="size-4" /> : <Menu className="size-4" />}
         </Button>
-        {/* 控制面状态点：也是运维指标的入口（点开看 Agent 在线 / 待确认 / 告警 / 变更单） */}
+        {/* 控制面状态点：也是运维指标的入口（点开看 Agent 在线 / 待确认 / 告警） */}
         <MetricsStrip isRefreshing={isRefreshing} />
         <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
         {/* 环境 / 命名空间选择器固定在左侧；审批页例外，用静态「全局审批」范围标记 */}

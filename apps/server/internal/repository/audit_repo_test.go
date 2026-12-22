@@ -35,7 +35,7 @@ func seed(t *testing.T, r *AuditLogRepository, operator, action string, at time.
 	t.Helper()
 	if err := r.Create(&model.AuditLog{
 		NamespaceCode: "prod", Operator: operator, Action: action,
-		TargetType: model.TargetTypeConfig, TargetRef: "prod/__GLOBAL__/app.yml@global:",
+		TargetType: model.TargetTypeServer, TargetRef: "prod/__GLOBAL__/app.yml@global:",
 		Result: model.ResultOK, CreatedAt: at,
 	}); err != nil {
 		t.Fatalf("写审计失败: %v", err)
@@ -46,8 +46,8 @@ func seed(t *testing.T, r *AuditLogRepository, operator, action string, at time.
 func seedDetail(t *testing.T, r *AuditLogRepository, operator, detail string, at time.Time) {
 	t.Helper()
 	if err := r.Create(&model.AuditLog{
-		NamespaceCode: "prod", Operator: operator, Action: model.ActionConfigPublish,
-		TargetType: model.TargetTypeConfig, TargetRef: "prod/__GLOBAL__/app.yml@global:",
+		NamespaceCode: "prod", Operator: operator, Action: model.ActionServerArchive,
+		TargetType: model.TargetTypeServer, TargetRef: "prod/__GLOBAL__/app.yml@global:",
 		Detail: detail, Result: model.ResultOK, CreatedAt: at,
 	}); err != nil {
 		t.Fatalf("写审计失败: %v", err)
@@ -183,9 +183,9 @@ func TestAuditStreamCursor(t *testing.T) {
 func TestAuditListFilterByOperator(t *testing.T) {
 	r := NewAuditLogRepository(newAuditTestDB(t))
 	base := time.Date(2026, 6, 19, 10, 0, 0, 0, time.UTC)
-	seed(t, r, "alice", model.ActionConfigCreate, base)
-	seed(t, r, "bob", model.ActionConfigPublish, base.Add(time.Minute))
-	seed(t, r, "alice", model.ActionConfigPublish, base.Add(2*time.Minute))
+	seed(t, r, "alice", model.ActionServerRestore, base)
+	seed(t, r, "bob", model.ActionServerArchive, base.Add(time.Minute))
+	seed(t, r, "alice", model.ActionServerArchive, base.Add(2*time.Minute))
 
 	// 仅按 operator=alice 过滤 → 2 条（Page/Size 由调用方/服务层规整，单测直连仓库须显式给定）
 	items, total, err := r.List(AuditFilter{Operator: "alice", Page: 1, Size: 20})
@@ -202,7 +202,7 @@ func TestAuditListFilterByOperator(t *testing.T) {
 	}
 
 	// operator 与 action 叠加过滤 → alice 的 publish 仅 1 条
-	_, both, err := r.List(AuditFilter{Operator: "alice", Action: model.ActionConfigPublish})
+	_, both, err := r.List(AuditFilter{Operator: "alice", Action: model.ActionServerArchive})
 	if err != nil {
 		t.Fatalf("叠加查询失败: %v", err)
 	}
@@ -221,8 +221,8 @@ func TestAuditListFilterByOperator(t *testing.T) {
 func seedResult(t *testing.T, r *AuditLogRepository, operator, result string, at time.Time) {
 	t.Helper()
 	if err := r.Create(&model.AuditLog{
-		NamespaceCode: "prod", Operator: operator, Action: model.ActionConfigPublish,
-		TargetType: model.TargetTypeConfig, TargetRef: "prod/__GLOBAL__/app.yml@global:",
+		NamespaceCode: "prod", Operator: operator, Action: model.ActionServerArchive,
+		TargetType: model.TargetTypeServer, TargetRef: "prod/__GLOBAL__/app.yml@global:",
 		Result: result, CreatedAt: at,
 	}); err != nil {
 		t.Fatalf("写审计失败: %v", err)
@@ -353,8 +353,8 @@ func TestAuditListColdFilterByResult(t *testing.T) {
 func seedResultByID(t *testing.T, r *AuditLogRepository, id uint, result string, at time.Time) {
 	t.Helper()
 	if err := r.Create(&model.AuditLog{
-		ID: id, NamespaceCode: "prod", Operator: "alice", Action: model.ActionConfigPublish,
-		TargetType: model.TargetTypeConfig, TargetRef: "prod/__GLOBAL__/app.yml@global:",
+		ID: id, NamespaceCode: "prod", Operator: "alice", Action: model.ActionServerArchive,
+		TargetType: model.TargetTypeServer, TargetRef: "prod/__GLOBAL__/app.yml@global:",
 		Result: result, CreatedAt: at,
 	}); err != nil {
 		t.Fatalf("写审计失败: %v", err)

@@ -61,12 +61,12 @@ delivery:
 | `timing` | 如示例 | 仅在网络超时策略需要调整时修改；服务端心跳间隔仍是运行时权威。 |
 | `backoff` | 如示例 | 网络恢复或大量代理重连需要调整退避节奏时修改。 |
 | `snapshot` | 启用 | 受控目录与大厅候选的 fail-static 依赖快照；不要手工编辑或跨机器复制。 |
-| `file-tree` | 启用 | 不使用受管文件交付时可关闭；`target-sub-dir` 必须是 plugins 目录下的相对路径。 |
-| `assets` | 启用、1800 秒 | 不需要文件资产盘点时可关闭；扫描间隔低于 300 秒会自动收口到 300 秒。 |
-| `override` | 空白名单 | 只有需要受控重载第三方插件时添加首命令词；空白名单表示拒绝全部重载命令。该名单可由控制面下发，但属高危项、必须走审批。 |
+| `file-tree` | 启用 | 受管文件树能力已随 Beacon 配置能力移除，控制面不再消费；`target-sub-dir` 必须是 plugins 目录下的相对路径。 |
+| `assets` | 启用、1800 秒 | 文件资产盘点已随 Beacon 配置能力移除，控制面不再消费；扫描间隔低于 300 秒会自动收口到 300 秒。 |
+| `override` | 空白名单 | 原覆盖集 / 受限重载链路已随 Beacon 配置能力移除；空白名单仍表示拒绝全部命令。 |
 | `messaging` | 关闭 | 需要业务插件使用 HTTP 跨服消息时显式设为 `true`；不要添加 Redis 地址、密码、消费组或其他旧中间件字段。 |
-| `delivery.config-reload-timeout-ms` | 30000，范围 0–3600000 | 单个业务插件的配置重载超时（毫秒）。填 0 = 不设超时（不建议）；须小于变更单的生效超时，否则控制面先判整体超时。 |
-| `delivery.reload-pool-size` | 64，范围 1–256 | 单服并发 reload 的插件数上限。改动会换线程池，但在途 reload 不中断，语义见[配置、文件与交付](configuration-and-delivery.md)。 |
+| `delivery.config-reload-timeout-ms` | 30000，范围 0–3600000 | 单个业务插件的配置重载超时（毫秒）。填 0 = 不设超时（不建议）。 |
+| `delivery.reload-pool-size` | 64，范围 1–256 | 单服并发 reload 的插件数上限。改动会换线程池，但在途 reload 不中断。 |
 
 不要添加 `proxy.home-group`、`proxy.home-zone` 或 listener `priorities` 来指定首次落脚。它们已不再是正确路径：全局 LobbyCluster、默认入口和可调度候选由控制面维护，业务插件负责大厅后的选区与排队。
 
@@ -99,7 +99,7 @@ delivery:
 
 接入目标与令牌之外的可调项都可由控制面按作用域下发（`namespace` 默认 + `server` 覆盖），代理侧与插件端规则一致：
 
-- Agent 每 **30 秒**拉取一次 `GET /beacon/v2/agent/settings`；生效优先级为**下发值 > `BEACON_AGENT_*` 环境变量 > `config.yml` > 代码默认**。`delivery.config-reload-timeout-ms` 与 `delivery.reload-pool-size` 直接应用到运行中的重载派发器，其余参数在下一次完整重载时重新读取。
+- Agent 每 **30 秒**拉取一次 `GET /beacon/v2/agent/settings`；生效优先级为**下发值 > `BEACON_AGENT_*` 环境变量 > `config.yml` > 代码默认**。`delivery.config-reload-timeout-ms` 与 `delivery.reload-pool-size` 直接应用到运行中的插件配置重载派发器（仅本地插件配置回调，不涉及已移除的 Beacon 配置交付）；其余参数在下一次完整重载时重新读取。
 - **断连仍生效**：下发值落到本地 `pushed-config.json`（带格式版本），控制面不可达或 Agent 重启时沿用缓存，不退回代码默认；在下发里删掉某项则按「`config.yml` → 代码默认」逐级回退并在日志写明「已被撤销」。
 - 缓存不可读 / 内容损坏 / 格式版本不受支持时降级到本地配置并告警，三种原因分别归类、同一原因只报一次，Agent 照常启动。
 - `override.command-whitelist` 属高危项：提交**整单转审批**，接口返回 **202** 票据且库内零变更，审批通过后才写入。禁区键（`beacon.endpoints`、`beacon.bootstrap-token` 及整个 `identity.` 前缀）提交即在申请阶段被 **400** `AGENT_SETTING_KEY_FORBIDDEN` 拒绝，且不产生票据——接入目标与身份只能由本机决定，避免控制面被攻破后反向接管代理。

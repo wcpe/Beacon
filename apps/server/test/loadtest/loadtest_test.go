@@ -31,7 +31,6 @@
 // 覆盖范围（四类，口径不同，报告分节给）：
 //   - 请求-响应型：6 个只读端点 + v2 agent 数据面（上报 / 调度）+ 可选写路径，用并发与分位数衡量；
 //   - soak：长时逐分钟分桶，看时延与错误率是否随时间漂移；
-//   - 挂起型：长轮询与 SSE 单独探测，衡量挂起容量与唤醒时延（无 RPS 口径）；
 //   - 背压：v2 上报通道的有界队列（429）与等 DB 连接超时（503）是否可达。
 package loadtest_e2e
 
@@ -77,12 +76,6 @@ const (
 	defaultIngestRounds      = 200
 	defaultIngestBatch       = 200
 	defaultIngestConcurrency = 16
-
-	// 挂起探测时长：长轮询要覆盖一次完整挂起（服务端 max-hold-ms=30s），故至少 40s；
-	// SSE 要看到保活帧（默认 30s 一帧），故 100s。均可经环境变量缩短以便冒烟。
-	suspendedProbeDuration = 45 * time.Second
-	suspendedProbeWakeAt   = 12 * time.Second
-	sseProbeDuration       = 100 * time.Second
 
 	// adminUser 是控制面管理员用户名（口令由 E2E_ADMIN_PASS 注入，见 harness.Login）。
 	adminUser = "admin"
@@ -221,9 +214,8 @@ func TestLoadHTTPControlPlane(t *testing.T) {
 	requireMeasured(t, soakResult)
 	observations = append(observations, observe(t, client, metricsBase, baseURL, token, "soak 结束")...)
 
-	// —— 挂起型端点探测与上报背压探测（口径与 RPS 型压测不同，单独成节）——
-	suspended := runSuspendedProbes(t, baseURL, bootstrapToken, token, serverIDs, soakConcurrent)
-
+	// —— 上报背压探测（口径与 RPS 型压测不同，单独成节）——
+	// 配置长轮询与 SSE 挂起探测依赖已删除的配置下发能力，随配置能力一并移除。
 	ingestRounds := intEnv(t, "LOADTEST_INGEST_ROUNDS", defaultIngestRounds)
 	ingestBatch := intEnv(t, "LOADTEST_INGEST_BATCH", defaultIngestBatch)
 	ingestConc := intEnv(t, "LOADTEST_INGEST_CONCURRENCY", defaultIngestConcurrency)
@@ -254,7 +246,6 @@ func TestLoadHTTPControlPlane(t *testing.T) {
 			BucketMs: soakBucketInterval.Milliseconds(),
 			Total:    soakResult, Segments: soakResult.Buckets,
 		},
-		Suspended:    suspended,
 		IngestProbe:  &ingest,
 		Observations: observations,
 		Notes:        buildNotes(cpLogLevel, agentServers, levelDuration, soakDuration),
@@ -268,61 +259,6 @@ func TestLoadHTTPControlPlane(t *testing.T) {
 	}
 	t.Logf("报告已写出：%s", mdPath)
 	t.Logf("JSON 报告：%s", jsonPath)
-}
-
-// runSuspendedProbes 跑长轮询与 SSE 两个挂起探测，转成报告结构。
-//
-// 为什么单独跑、不并进 worker 池：挂起型端点的正确指标是「挂起容量 / 唤醒时延」，
-// 而一挂就是 30s。混进 RPS 型压测会把分位数彻底搅乱（挂起记录把 p99 拉到几十秒），
-// 且「挂 16 条连接」与「打满 128 并发」是两种不同的资源压力，不能放在同一档里比。
-func runSuspendedProbes(t *testing.T, baseURL, agentToken, adminToken string, serverIDs []string, held int) []suspendedReport {
-	t.Helper()
-	if held < 1 {
-		held = 1
-	}
-	if len(serverIDs) == 0 {
-		t.Fatalf("没有已注册的虚拟 agent，无法构造挂起探测目标")
-	}
-	base := suspendedConfig{
-		BaseURL: baseURL, Token: agentToken, AdminToken: adminToken,
-		Held: held, Duration: suspendedProbeDuration, WakeAt: suspendedProbeWakeAt,
-	}
-	var out []suspendedReport
-
-	longTarget := suspendedTarget(baseURL, agentNamespace, serverIDs[0])
-	longCfg := base
-	longCfg.Target = longTarget
-	t.Logf("== 长轮询挂起探测：Held=%d Duration=%s WakeAt=%s ==", held, suspendedProbeDuration, suspendedProbeWakeAt)
-	t.Logf("长轮询目标：%s", longTarget)
-	longRes, err := runSuspendedProbe(context.Background(), longCfg)
-	if err != nil {
-		t.Fatalf("长轮询挂起探测失败：%v", err)
-	}
-	out = append(out, toSuspendedReport("长轮询", longTarget, longRes))
-
-	sseTargetURL := sseTarget(baseURL, agentNamespace, serverIDs[0])
-	sseCfg := base
-	sseCfg.Target = sseTargetURL
-	sseCfg.WakeAt = suspendedProbeWakeAt
-	t.Logf("== SSE 挂起探测：Held=%d Duration=%s ==", held, sseProbeDuration)
-	sseRes, err := runSSEProbe(context.Background(), sseCfg)
-	if err != nil {
-		t.Fatalf("SSE 挂起探测失败：%v", err)
-	}
-	out = append(out, toSuspendedReport("SSE", sseTargetURL, sseRes))
-	return out
-}
-
-// toSuspendedReport 把探测结果转成报告结构（探测里保留的注释差异在这里丢弃，只留可结论的数字）。
-func toSuspendedReport(kind, url string, res *suspendedResult) suspendedReport {
-	return suspendedReport{
-		Kind: kind, URL: url,
-		Held: res.Held, Connected: res.Connected,
-		CompletedByWake: res.CompletedByWake, CompletedByTimeout: res.CompletedByTimeout,
-		Errors: res.Errors, ErrorKinds: res.ErrorKinds,
-		HoldLatencyMs: res.HoldLatency, WakeLatencyMs: res.WakeLatency,
-		SuspendedObserved: res.SuspendedObserved,
-	}
 }
 
 // requireEnv 读必需环境变量，缺失即跳过（与既有 e2e 用例一致：只在显式注入密钥时运行）。
@@ -936,4 +872,28 @@ func topRoutes(byRoute map[string]int, limit int) string {
 		parts = append(parts, route+"="+strconv.Itoa(byRoute[route]))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// parseUniqueIntList 解析逗号分隔的正整数列表（去重 + 升序）。
+func parseUniqueIntList(t *testing.T, raw, key string) []int {
+	t.Helper()
+	seen := map[int]struct{}{}
+	out := make([]int, 0, 8)
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		v, err := strconv.Atoi(part)
+		if err != nil || v < 1 {
+			t.Fatalf("%s 含非法数值 %q（应为 ≥1 的整数）", key, part)
+		}
+		if _, dup := seen[v]; dup {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	slices.Sort(out)
+	return out
 }

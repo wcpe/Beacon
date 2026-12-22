@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 )
 
@@ -99,4 +101,18 @@ func clampClientIP(ip string) string {
 		return string(r[:64])
 	}
 	return ip
+}
+
+// parseID 解析路径参数 {id}。
+func parseID(r *http.Request) (uint, error) {
+	n, err := strconv.ParseUint(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		return 0, apperr.ErrInvalidParam
+	}
+	return uint(n), nil
+}
+
+// wantsEventStream 判客户端是否请求 SSE（Accept 含 text/event-stream）。
+func wantsEventStream(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "text/event-stream")
 }

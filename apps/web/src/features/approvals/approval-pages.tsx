@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 
-import Pager from '../delivery/pager'
+import Pager from '../observability/pager'
 
 const PAGE_SIZE = 20
 
@@ -13,7 +13,7 @@ export default function ApprovalPages<T>({ items, children }: { items: T[]; chil
   return (
     <>
       <div data-slot="approval-detail-pager" className="mb-1 min-w-0 [&>div]:flex-wrap [&>div]:gap-1 [&>div]:text-xs [&_button]:h-6 [&_button]:px-1.5 [&_button]:text-xs">
-        <Pager page={page} total={items.length} pageSize={PAGE_SIZE} onPageChange={setSelected} />
+        <Pager page={page} pageCount={Math.ceil(items.length / PAGE_SIZE)} total={items.length} onPageChange={setSelected} />
       </div>
       {children(items.slice(start, start + PAGE_SIZE))}
     </>

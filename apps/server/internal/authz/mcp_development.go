@@ -34,7 +34,7 @@ func (r *ApprovalRegistry) CheckMCPDevelopment(operation string) error {
 		return errors.New("MCP 开发免审已关闭，未执行的请求已终止")
 	}
 	descriptor, ok := r.Descriptor(operation)
-	if !ok || descriptor.Capability != auth.CapabilityApprovalRequest || !r.featureGateOpen(descriptor) || !allowed(operation) {
+	if !ok || descriptor.Capability != auth.CapabilityApprovalRequest || !allowed(operation) {
 		return apperr.ErrForbidden
 	}
 	return nil
@@ -53,7 +53,7 @@ func (r *ApprovalRegistry) MCPDevelopmentBinding(tx *gorm.DB, req ApprovalReques
 // 具体工具仍须经注册和生产模式门禁；这里再查领域开关、当前身份和原绑定，防止缓存工具越界。
 func (r *ApprovalRegistry) VerifyMCPDevelopmentReplay(db *gorm.DB, req ApprovalRequest) error {
 	descriptor, ok := r.Descriptor(req.Operation.Kind)
-	if !ok || descriptor.Capability != auth.CapabilityApprovalRequest || !r.featureGateOpen(descriptor) ||
+	if !ok || descriptor.Capability != auth.CapabilityApprovalRequest ||
 		(auth.MCPProductionModeEnabled() && descriptor.RiskLevel == "critical") ||
 		req.DeciderType != model.ApprovalDeciderMCPDevelopment || req.DecisionReason != model.ApprovalPolicyMCPDevelopment {
 		return apperr.ErrForbidden

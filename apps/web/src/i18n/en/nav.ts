@@ -5,7 +5,6 @@ export const nav = {
     ops: 'Ops',
     cluster: 'Cluster',
     observability: 'Observability',
-    delivery: 'Delivery',
     // 任务：无分组标题的顶层项（运维总览 / 全局审批）在命令面板里的副标题
     task: 'Tasks',
     accessAutomation: 'Access & automation',
@@ -24,12 +23,6 @@ export const nav = {
   commands: 'Commands',
   audits: 'Audits',
   alertEvents: 'Alert events',
-  assets: 'File assets',
-  configs: 'Config center',
-  changes: 'Change orders',
-  changesHistory: 'Delivery history',
-  // Read-only history when config delivery is off (FR-285)
-  configHistory: 'Config history',
   settings: 'Ops settings',
   system: 'Control plane health',
   systemVersion: 'Version & updates',

@@ -8,46 +8,6 @@ import (
 	"testing"
 )
 
-// TestServerPageResyncCommandVisible 服务器页重同步闭环：
-// admin 下发 resync → agent 拉命令并回传结果 → 命令记录端点可按 serverId 查到 done，且不带瞬态载荷。
-func TestServerPageResyncCommandVisible(t *testing.T) {
-	ts := newTestServer(t)
-	defer ts.Close()
-	registerOnline(t, ts.URL, "prod", "srv-resync-1", "area1")
-
-	requestAndApplyApproval(t, ts, http.MethodPost, "/admin/v1/instances/srv-resync-1/resync?namespace=prod", t.Name()+"-resync", map[string]any{"reason": "集成测试重同步"})
-
-	code, pulled := doAgentAuto(t, ts, http.MethodGet, ts.URL+"/beacon/v1/agent/commands?namespace=prod&serverId=srv-resync-1", nil)
-	if code != http.StatusOK || pulled["type"] != "resync-config" {
-		t.Fatalf("agent 应拉到 resync-config 命令，实际 %d：%v", code, pulled)
-	}
-	cmdID := int(pulled["id"].(float64))
-
-	code, _ = doAgentAuto(t, ts, http.MethodPost, ts.URL+"/beacon/v1/agent/commands/result", map[string]any{
-		"commandId": cmdID,
-		"ok":        true,
-	})
-	if code != http.StatusOK {
-		t.Fatalf("回传重同步结果应 200，实际 %d", code)
-	}
-
-	code, page := doJSON(t, http.MethodGet, ts.URL+"/admin/v1/commands?namespace=prod&serverId=srv-resync-1&type=resync-config", nil)
-	if code != http.StatusOK {
-		t.Fatalf("命令记录查询应 200，实际 %d：%v", code, page)
-	}
-	items := asSlice(page["items"])
-	if len(items) != 1 {
-		t.Fatalf("命令记录应有 1 条，实际 %v", page["items"])
-	}
-	first := items[0].(map[string]any)
-	if first["status"] != "done" || first["type"] != "resync-config" {
-		t.Fatalf("命令记录应显示 done resync-config，实际 %v", first)
-	}
-	if _, ok := first["payload"]; ok {
-		t.Fatalf("命令记录不得带 payload：%v", first)
-	}
-}
-
 // TestServerPageBrowseFullChain 验证 direct 浏览对人工与只读机器主体开放，并写入专项审计。
 func TestServerPageBrowseFullChain(t *testing.T) {
 	ts := newTestServer(t)

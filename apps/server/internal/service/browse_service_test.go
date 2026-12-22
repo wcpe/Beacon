@@ -112,9 +112,11 @@ func TestReceiveBrowseResultGuards(t *testing.T) {
 	if err := svc.ReceiveBrowseResult(agentauth.Identity{Namespace: "prod", ServerID: "s", IdentityID: "identity"}, 99999, true, "{}", ""); !errors.Is(err, apperr.ErrCommandNotFound) {
 		t.Fatalf("不存在命令应 ErrCommandNotFound，实际 %v", err)
 	}
-	_, _ = applyRequestReverseFetchForTest(svc, "prod", "lobby-1", model.ScopeGroup, "g", "", "alice", "")
-	ingest, _ := svc.FetchPending("prod", "lobby-1")
-	if err := svc.ReceiveBrowseResult(agentauth.Identity{Namespace: "prod", ServerID: "lobby-1", IdentityID: "identity"}, ingest.ID, true, "{}", ""); !errors.Is(err, apperr.ErrCommandNotFound) {
+	other := &model.AgentCommand{NamespaceCode: "prod", ServerID: "lobby-1", Type: model.CommandTypeTailLogs, Status: model.CommandStatusFetched, Operator: "alice"}
+	if err := db.Create(other).Error; err != nil {
+		t.Fatalf("创建非浏览命令失败: %v", err)
+	}
+	if err := svc.ReceiveBrowseResult(agentauth.Identity{Namespace: "prod", ServerID: "lobby-1", IdentityID: "identity"}, other.ID, true, "{}", ""); !errors.Is(err, apperr.ErrCommandNotFound) {
 		t.Fatalf("非 fs-browse 类型回传应被拒，实际 %v", err)
 	}
 }
@@ -567,7 +569,7 @@ func TestReadBrowseResultRejectsUnavailableResult(t *testing.T) {
 		want   error
 		absent bool
 	}{
-		{name: "类型不符", cmd: &model.AgentCommand{NamespaceCode: "prod", ServerID: "lobby-1", Type: model.CommandTypeIngestPlugins, Status: model.CommandStatusDone, BrowseResult: `{"content":"x"}`}, want: apperr.ErrCommandNotFound},
+		{name: "类型不符", cmd: &model.AgentCommand{NamespaceCode: "prod", ServerID: "lobby-1", Type: model.CommandTypeTailLogs, Status: model.CommandStatusDone, BrowseResult: `{"content":"x"}`}, want: apperr.ErrCommandNotFound},
 		{name: "尚未完成", cmd: &model.AgentCommand{NamespaceCode: "prod", ServerID: "lobby-1", Type: model.CommandTypeFsBrowse, Status: model.CommandStatusPending, Payload: `{"op":"file","path":"a.yml"}`, BrowseResult: `{"content":"x"}`}, want: apperr.ErrCommandNotFound},
 		{name: "正文已消费", cmd: &model.AgentCommand{NamespaceCode: "prod", ServerID: "lobby-1", Type: model.CommandTypeFsBrowse, Status: model.CommandStatusDone, Payload: `{"op":"file","path":"a.yml"}`, BrowseResult: "", Operator: "alice"}, want: apperr.ErrSensitiveAccessConsumed},
 	}

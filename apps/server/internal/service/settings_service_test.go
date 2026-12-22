@@ -34,7 +34,6 @@ func TestUpdateValidatesValue(t *testing.T) {
 		{SettingHealthTTLSec, "999999999"},       // 高于上界
 		{SettingMetricEnabled, "yesno"},          // bool 解析失败
 		{SettingLogLevel, "TRACE"},               // 枚举外
-		{SettingReverseFetchMaxFileBytes, "0"},   // 低于下界（1KB）
 		{SettingUpdateChannel, "beta"},           // 渠道枚举外（仅 stable）
 		{SettingUpdateChannel, "prerelease"},     // 历史值仅可启动迁移，运行期不得再写入
 		{SettingUpdateAutoCheckEnabled, "on"},    // bool 解析失败
@@ -234,9 +233,9 @@ func TestListCoversAllHotKeys(t *testing.T) {
 	// + 新增 archive.retention-days.alert-event（告警事件表纳入归档域，仅归档 resolved 行）。
 	// + FR-264 新增 delivery.min-agent-version（交付能力最低 agent 版本守卫下限）。
 	// + P0 死锁防回归新增 debug.lock-db-guard-enabled（锁内 DB 访问运行时守卫开关）。
-	// + FR-302 新增失联重复提醒间隔与连接钟差告警阈值。
-	if len(views) != 44 {
-		t.Fatalf("热改白名单应为 44 项，实际 %d", len(views))
+	// + FR-302 新增失联重复提醒间隔与连接钟差告警阈值；配置交付相关设置已随功能移除。
+	if len(views) != 35 {
+		t.Fatalf("热改白名单应为 35 项，实际 %d", len(views))
 	}
 	for _, v := range views {
 		if v.IsStartup {

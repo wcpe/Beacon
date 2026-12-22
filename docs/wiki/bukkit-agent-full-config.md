@@ -57,19 +57,19 @@ delivery:
 | `timing` | 如示例 | 仅在受控网络的超时策略需要调整时修改；服务端返回的心跳间隔仍是运行时权威。 |
 | `backoff` | 如示例 | 大规模重连或网络故障恢复需要调整退避节奏时修改。 |
 | `snapshot` | 启用 | 已确认 Agent 的 fail-static 依赖该快照；除故障诊断外不要关闭或手工编辑快照文件。 |
-| `file-tree` | 启用 | 不使用受管文件交付时可关闭；`target-sub-dir` 必须是 plugins 目录下的相对路径。 |
-| `assets` | 启用、1800 秒 | 不需要文件资产盘点时可关闭；扫描间隔低于 300 秒会自动收口到 300 秒。 |
-| `override` | 空白名单 | 只有需要受控重载第三方插件时添加首命令词；空白名单表示拒绝全部重载命令。该名单可由控制面下发，但属高危项、必须走审批。 |
+| `file-tree` | 启用 | 受管文件树能力已随 Beacon 配置能力移除，控制面不再消费；`target-sub-dir` 必须是 plugins 目录下的相对路径。 |
+| `assets` | 启用、1800 秒 | 文件资产盘点已随 Beacon 配置能力移除，控制面不再消费；扫描间隔低于 300 秒会自动收口到 300 秒。 |
+| `override` | 空白名单 | 原覆盖集 / 受限重载链路已随 Beacon 配置能力移除；空白名单仍表示拒绝全部命令。 |
 | `messaging` | 关闭 | 需要业务插件使用 HTTP 跨服消息时显式设为 `true`；不要添加 Redis 地址、密码、消费组或其他旧中间件字段。 |
-| `delivery.config-reload-timeout-ms` | 30000，范围 0–3600000 | 单个业务插件的配置重载超时（毫秒）。填 0 = 不设超时（不建议：卡死的插件会一直占住派发线程）；须小于变更单的生效超时，否则控制面先判整体超时，回执里看不出是哪个插件卡住。 |
-| `delivery.reload-pool-size` | 64，范围 1–256 | 单服并发 reload 的插件数上限。改动会换线程池，但在途 reload 不中断，语义见[配置、文件与交付](configuration-and-delivery.md)。 |
+| `delivery.config-reload-timeout-ms` | 30000，范围 0–3600000 | 单个业务插件的配置重载超时（毫秒）。填 0 = 不设超时（不建议：卡死的插件会一直占住派发线程）。 |
+| `delivery.reload-pool-size` | 64，范围 1–256 | 单服并发 reload 的插件数上限。改动会换线程池，但在途 reload 不中断。 |
 
-以上两项与其他可调参数一样**以控制面下发为准**，本地值只是离线兜底；热重载的生效细节见[配置、文件与交付](configuration-and-delivery.md)。
+以上两项与其他可调参数一样**以控制面下发为准**，本地值只是离线兜底。
 
 ## 覆盖规则
 
 - `BEACON_AGENT_*` 环境变量可覆盖对应本地字段，适合通过受控部署系统注入 endpoint 与 token；不要把真实 token 写入版本库。
-- 控制面/Web 管理身份、拓扑、listener 地址覆盖、业务配置、受管文件与交付；这些字段不应出现在本地 Agent 配置。
+- 控制面/Web 管理身份、拓扑与 listener 地址覆盖；业务配置、受管文件与交付由 JianManager 或其他外部配置系统承担，不应出现在本地 Agent 配置。
 - 控制面暂时不可用时，已确认 Agent 使用最后有效快照 fail-static；控制面恢复后以控制面权威状态重新收敛。
 
 ## 零配置接入：先装好，再决定归属
@@ -98,7 +98,7 @@ delivery:
 - 入口是管理面的 agent 运行配置，作用域为 `namespace` 默认 + `server` 覆盖（server 级优先）。Agent 每 **30 秒**拉取一次 `GET /beacon/v2/agent/settings`。
 - 生效优先级：**下发值 > `BEACON_AGENT_*` 环境变量 > `config.yml` > 代码默认**；下发值格式非法时告警并回退到下一层。
 - 在下发里删掉某项 = 撤销该层覆盖，按「`config.yml` → 代码默认」逐级回退，日志写明「已被撤销，回落到本地配置」。
-- `delivery.config-reload-timeout-ms` 与 `delivery.reload-pool-size` 直接应用到运行中的重载派发器；其余参数在下一次完整重载时重新读取。
+- `delivery.config-reload-timeout-ms` 与 `delivery.reload-pool-size` 直接应用到运行中的插件配置重载派发器（仅本地插件配置回调，不涉及已移除的 Beacon 配置交付）；其余参数在下一次完整重载时重新读取。
 
 **断连仍生效**：拉取到的值落到本地 `pushed-config.json`（带格式版本）。控制面不可达、Agent 重启或网络抖动时沿用缓存，**不退回代码默认**——下发过的重载超时若回退，等于悄悄关掉保护。缓存不可读 / 内容损坏 / 格式版本不受支持会降级到本地配置并告警：三种原因分别归类、同一原因只报一次（原因变化才再报），Agent 照常启动。
 
@@ -114,4 +114,4 @@ delivery:
 
 > 这些键的权威只能来自本机。拉取侧对库内残留的禁区键另有一道剔除与告警，即使控制面版本较旧也不会让 Agent 被改指向。
 
-配置、文件与变更单的操作流程见[配置、文件与交付](configuration-and-delivery.md)，本地安全边界与备份见[安全与维护](security-and-maintenance.md)。
+原「配置、文件与交付」能力已从 Beacon 移除（见[退役说明](configuration-and-delivery.md)），配置 / 文件 / 交付由 JianManager 或其他外部配置系统承担；本地安全边界与备份见[安全与维护](security-and-maintenance.md)。

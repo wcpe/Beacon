@@ -57,7 +57,7 @@ func newSpaceMCPFixture(t *testing.T) *spaceMCPFixture {
 	f.registry.v2.SetLegacySchedulingService(scheduling)
 	f.registry.SetManagementServices(MCPManagementServices{
 		Env:        service.NewEnvService(f.db, repository.NewEnvRepository(f.db), nsRepo, f.audits),
-		Namespace:  service.NewNamespaceService(f.db, nsRepo, nil, nil, nil, nil, f.runtime, f.audits),
+		Namespace:  service.NewNamespaceService(f.db, nsRepo, nil, nil, f.audits),
 		Scheduling: scheduling,
 	})
 	f.srv = f.registry.NewMCPServer(f.principal)

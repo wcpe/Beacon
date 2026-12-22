@@ -142,7 +142,7 @@ make release-verify-ga \
 ## 3. 健康与观测
 - 健康探针：`GET /admin/v1/namespaces`（只读、无副作用）。
 - 日志：beacon 容器内中文分级日志（ERROR/WARN/INFO/DEBUG）。
-- 重点关注：实例失联告警、重复 serverId 告警、配置漂移告警。
+- 重点关注：实例失联告警、重复 serverId 告警。
 - 健康分级：`health.degraded-after-sec` / `health.ttl-sec` / `health.offline-grace-sec` 都从**最后一次心跳**起算。默认超过 15 秒提示、30 秒失联、120 秒离线，按扫描周期检查，恢复以实际心跳或重新注册为准。排查频繁掉线先对照对应实例的停服、启动和 Agent 注册时间，不要只调大 TTL。
 - 失联提醒：`lost` 和 `offline` 都更新告警事件。`alert.health-repeat-interval-sec` 只合并同一次失联在站内信和 webhook 的重复提醒；默认 300 秒，首次直接离线或恢复后再次失联都立即报。设为 0 恢复逐次变更提醒，不会定时重发。排查时以告警事件的最新状态和发生次数为准。
 - 连接时间：`connection.clock-skew-warn-sec` 默认 300 秒。告警比较代理批次发送时刻与控制面接收时刻，包含传输延迟，不是会话时长，也不能单凭它断定主机时钟不准。升级控制面后再更新代理 Agent，老代理不提供批时刻。
@@ -150,7 +150,7 @@ make release-verify-ga \
 - 告警自动消解：实例**恢复 `online`**、被**归档 / 永久删除**，以及实例被**外部删除**（压测实例用完即删等，控制面收不到删除信号）三类情况都会把未处理告警置为 `resolved` 并记 `handled_by=system`，管理台据此区分系统自动消解与人工处理，无需人工清待办。外部删除这一类由后台清理器兜底，**四项判据同时成立**才关闭：有未处理告警、不在运行时注册表、**不在 `server` 表活动目录（`lifecycle = active`）**、且最近触发已超 `alert.orphan-timeout-hours`（默认 24h，可在设置页热改）。**在册实例即使离线很久也不会被自动关闭**（运维必须看到）；排查「告警凭空变成已处理」时先看 `handle_note`（自动消解文案）与控制面日志「失联孤儿告警已自动消解」。
 ### 3.1 SSE 推送流经反向代理 / Docker
 
-agent↔控制面用单条 SSE 流 `GET /beacon/v1/agent/stream` 做 server→agent 推送（配置、文件树、覆盖集等变更通知统一走这一条流，agent 收到通知后仍用原有 HTTP 端点取内容）。若在 beacon 前放反向代理（nginx 等），须保证流不被缓冲、不被空闲超时切断：
+agent↔控制面用单条 SSE 流 `GET /beacon/v1/agent/stream` 做 server→agent 推送（拓扑变更、命令待办与文件同步等通知统一走这一条流，agent 收到通知后仍用原有 HTTP 端点取内容；原配置 / 文件树 / 覆盖集通知通道已随配置能力移除）。若在 beacon 前放反向代理（nginx 等），须保证流不被缓冲、不被空闲超时切断：
 - **关闭响应缓冲**：beacon 已对该响应输出 `X-Accel-Buffering: no`（nginx 据此关 proxy buffering）；其它代理请按等价方式关闭对 `text/event-stream` 的缓冲。nginx 还需 `proxy_http_version 1.1;` + `proxy_set_header Connection "";`。
 - **调长读超时**：把代理对 agent stream 路径的读超时（nginx `proxy_read_timeout`）调到显著大于 beacon 的保活间隔（默认取长轮询挂起上限），避免空闲被误判断流。beacon 无变更时按间隔发 SSE 注释行（`: ping`）保活。
 - **Docker 网络**：沿用现有"agent 能直连 beacon 地址"的可达约束，**SSE 与业务主 API 无新增端口**；SSE 走与 API 同一端口（默认 8848）。**例外**：抓取端点已独立监听（默认 `127.0.0.1:8849`，见 §3.2），容器形态下若要让容器外抓取，需额外映射该端口。
@@ -188,7 +188,7 @@ metrics-endpoint:
 >
 > **抓取端点 bind 失败 = 控制面启动失败**：不静默降级（「以为在抓、实际没在抓」会一直持续到有人发现看板没数据，比直接失败更难排查）。启动日志里出现抓取端点的 bind 错误时，先查端口占用与 `listen-addr` 是否与 `http-addr` 撞车。
 
-**加鉴权（可选，默认关闭）**：把环境变量 `BEACON_METRICS_ENDPOINT_BEARER_TOKEN` 设为一段强随机串即启用——端点此后校验标准 `Authorization: Bearer <token>` 头（方案名大小写不敏感），**缺失或不匹配一律回 `401`**（不返回 `WWW-Authenticate`，不向外透露期望的凭据方案）。该值**只从环境变量读、不写入 `config.yml` 也不入 DB 设置 store**（沿用 `git-export.remote-token` 的既有敏感项范式，避免凭据随配置文件扩散与入库）；留空 = 不鉴权，此时安全性完全取决于监听地址收敛到哪一层（回环最紧、内网次之、`:8849` 最松）。端点**不额外做限流**，保护手段就是「监听地址 + 可选 Bearer」这两层。
+**加鉴权（可选，默认关闭）**：把环境变量 `BEACON_METRICS_ENDPOINT_BEARER_TOKEN` 设为一段强随机串即启用——端点此后校验标准 `Authorization: Bearer <token>` 头（方案名大小写不敏感），**缺失或不匹配一律回 `401`**（不返回 `WWW-Authenticate`，不向外透露期望的凭据方案）。该值**只从环境变量读、不写入 `config.yml` 也不入 DB 设置 store**（沿用敏感项只从环境变量读取的既有范式，避免凭据随配置文件扩散与入库）；留空 = 不鉴权，此时安全性完全取决于监听地址收敛到哪一层（回环最紧、内网次之、`:8849` 最松）。端点**不额外做限流**，保护手段就是「监听地址 + 可选 Bearer」这两层。
 
 > **监听在非回环地址且未设凭据时，控制面启动会记一条 WARN**（不阻断启动）——内网可信域部署是正当场景，但运维应明确知道：任何可达该地址者都能匿名读取运行指标。
 
@@ -198,7 +198,6 @@ metrics-endpoint:
 |---|---|---|---|
 | `beacon_instances_registered` | gauge | `namespace`、`role` | 当前注册实例数（抓取时读内存注册表现算，非埋点计数） |
 | `beacon_instances_status` | gauge | `status`（online / degraded / lost / offline） | 健康状态分布 |
-| `beacon_config_publish_total` | counter | — | 配置发布累计次数 |
 | `beacon_push_notify_total` | counter | — | 推送（长轮询唤醒）累计次数 |
 | `beacon_http_requests_total` | counter | `method`、`route`、`status` | HTTP 请求累计数（接口红字口径） |
 | `beacon_http_request_duration_seconds` | histogram | `method`、`route` | HTTP 请求耗时分布（单位秒），显式分桶 1ms → 60s |
@@ -212,7 +211,7 @@ metrics-endpoint:
 | `beacon_self_db_pool_connections` | gauge | `state`（max_open / open / in_use / idle） | 数据库连接池各状态连接数 |
 | `beacon_self_db_pool_wait_total` | counter | — | 累计等待数据库连接的次数。**持续增长即池正在枯竭**，是 2026-10-10 那类"所有需 DB 端点挂起"事故的直接前兆 |
 | `beacon_self_db_pool_wait_duration_seconds_total` | counter | — | 累计等待连接的总时长（秒） |
-| `beacon_self_longpoll_waiters` | gauge | `channel`（config / file / topology / command） | 长轮询各通道当前挂起 waiter 数 |
+| `beacon_self_longpoll_waiters` | gauge | `channel`（topology / command / 其他保留通道） | 长轮询各通道当前挂起 waiter 数（原 config / file 通道已随配置能力移除） |
 | `beacon_self_commands` | gauge | `status`（pending / fetched / ready / done / failed / expired） | 命令队列深度。**429 背压出现之前唯一的积压信号** |
 | `beacon_self_metric_write_discarded_total` | counter | — | 指标异步写入累计丢弃行数（多次重试仍失败）。**非零即代表数据已丢失**，最该告警的一类 |
 | `beacon_self_commands_snapshot_timestamp_seconds` | gauge | — | 命令队列计数缓存最后一次成功刷新的 Unix 秒（0 = 从未成功） |
@@ -227,7 +226,7 @@ metrics-endpoint:
 
 | 行为 | 实测结论 |
 |---|---|
-| 命令如何产生 | 由运维主动操作触发（强制重同步 / 文件浏览 / 取日志 / 拓印确认），**不随 agent 常规流量增长**。触发时先进**统一审批**（`202` + `approvalRequestId`），**批准后才建命令入队**——故 `pending` 上升前必有一次审批动作，排查时先看审批是否卡住 |
+| 命令如何产生 | 由运维主动操作触发（强制重同步 / 文件浏览 / 取日志），**不随 agent 常规流量增长**。触发时先进**统一审批**（`202` + `approvalRequestId`），**批准后才建命令入队**——故 `pending` 上升前必有一次审批动作，排查时先看审批是否卡住 |
 | 下发路径 | agent 按 `GET /beacon/v1/agent/commands?namespace=&serverId=` 拉取，**一次拉一条**，`pending → fetched` 用 CAS 原子占用（并发拉取不会重复领取同一条） |
 | 队列是否按服务器隔离 | **是**。待办查询按 `namespace AND server_id` 过滤，每台服务器各有独立队列 |
 | 一台堵塞会不会拖累其他服务器 | **不会**（实测）。持有一条未终结的 `fetched` 命令时，该台**仍能立即拉到新命令**；新注册的服务器队列为空、完全不受既有积压影响 |
@@ -286,9 +285,9 @@ histogram_quantile(0.99,
 
 **读法提醒**（不按这些口径读，数字会误导）：
 
-- `route` 是**路由模板**（如 `/admin/v2/config-files/{id}`）而非真实请求路径——同一端点下不同 id 聚合成一条 series，正是为了不让时序数随业务数据膨胀。未命中任何路由的请求（404、单页应用回退）统一落在 `route="unmatched"`。
+- `route` 是**路由模板**（如 `/admin/v2/servers/{id}`）而非真实请求路径——同一端点下不同 id 聚合成一条 series，正是为了不让时序数随业务数据膨胀。未命中任何路由的请求（404、单页应用回退）统一落在 `route="unmatched"`。
 - **鉴权失败 / 只读拒写**的请求，`route` 停在**组级通配模板**（`/admin/v2/*`、`/beacon/v1/agent/*` 一类）：组内中间件短路时路由尚未匹配完。看到这类 series 属正常表现，不是模板漂移。
-- **长轮询 / 流式端点的耗时是真时长**（`/beacon/v1/agent/config/effective`、`/files/manifest`、`/override-sets` 最长挂起 30s；`/beacon/v1/agent/stream` 与管理台 SSE 更长），它们会把整体分位数明显抬高——做接口 SLA 时**按 route 过滤掉这些端点**，只统计请求-响应型端点。
+- **长轮询 / 流式端点的耗时是真时长**（`/beacon/v1/agent/registration`、`/beacon/v1/agent/commands` 等长轮询端点最长挂起 30s；`/beacon/v1/agent/stream` 与管理台 SSE 更长），它们会把整体分位数明显抬高——做接口 SLA 时**按 route 过滤掉这些端点**，只统计请求-响应型端点。
 - **抓取本身不再算一次请求**：抓取端点迁到独立监听后不经过主路由的全局中间件链，Prometheus 每次 scrape **不会**记进 `beacon_http_requests_total`（迁移前会自记一条 `route="/metrics"`，该 series 随迁移消失且不再产生）。因此：算业务 QPS 时**无需再排除抓取**；反过来，看到历史数据里存在 `route="/metrics"` 的 series 属迁移前的旧数据，**不要把它的中断读成业务流量骤降**（新旧同图上会发现该 series 归零）。
 - 进程刚启动、还没有任何请求时，两个 HTTP 指标**不会出现在 `/metrics` 里**（产生第一个请求后才出现），不是采集失败。
 
@@ -314,7 +313,7 @@ groups:
         annotations: { summary: "控制面 5xx 错误率 >5%（route={{ $labels.route }}）" }
       # p99 抬头（窗口取 1h 以免抖动；排除天然长时间挂起的端点）
       - alert: BeaconHttpLatencyP99High
-        expr: histogram_quantile(0.99, sum by (le, route) (rate(beacon_http_request_duration_seconds_bucket{route!~"/beacon/v1/agent/(config/effective|files/manifest|override-sets|stream)"}[1h]))) > 2
+        expr: histogram_quantile(0.99, sum by (le, route) (rate(beacon_http_request_duration_seconds_bucket{route!~"/beacon/v1/agent/(registration|commands|stream)"}[1h]))) > 2
         for: 15m
         labels: { severity: warning }
         annotations: { summary: "控制面 p99 > 2s（route={{ $labels.route }}）" }
@@ -345,7 +344,7 @@ groups:
       # 命令队列积压：429 背压出现之前唯一的信号（此前运维在指标上看不到任何积压）。
       #
       # 阈值 100 是**未经实测校准的保守起点**，按自身规模与 agent 拉取间隔调整。
-      # 未校准的原因：命令由**运维主动操作**产生（文件浏览 / 强制重同步 / 取日志 / 拓印确认），
+      # 未校准的原因：命令由**运维主动操作**产生（文件浏览 / 强制重同步 / 取日志），
       # 不随常规 agent 流量增长，故 60 服规模压测里该值恒为 0——压测覆盖不到这条路径。
       # 调参方向：先观察正常运维节奏下的峰值，取其数倍作为阈值；持续超过即说明 agent 拉取跟不上。
       - alert: BeaconCommandQueueBacklog
@@ -386,10 +385,10 @@ groups:
 |---|---|---|
 | 请求-响应（只读） | `/admin/v1/system/status`、`/admin/v1/topology`、`/admin/v2/servers`、`/admin/v2/zone-tree`、`/beacon/v1/agent/heartbeat`、`/metrics`（**独立监听**，harness 需按其地址抓，见 §3.2） | 并发 → RPS / 分位数 / 错误率 |
 | 请求-响应（v2 数据面） | `/beacon/v2/agent/metrics/report`（成功码 **202**）、`/schedule/candidates`、`/schedule/decide` | 生产请求量最大的一面（1000 服每 5s 一批 ≈ 200 req/s，是心跳的 2 倍）；需真实建 namespace 并审批身份成 active |
-| 挂起型 | 长轮询 `/beacon/v1/agent/config/effective`、SSE `/beacon/v1/agent/stream` | **不用 RPS**（一挂 30s 是设计如此）：看服务端观测到的并发挂起数、唤醒时延、连接是否稳 |
-| 背压 | `/beacon/v2/agent/connections/batch`、交付 blob 上传 / 下载 | 429 是否真的可达（触到 429 才算验证了背压路径） |
+| 挂起型 | 长轮询 `/beacon/v1/agent/registration` 等、SSE `/beacon/v1/agent/stream` | **不用 RPS**（一挂 30s 是设计如此）：看服务端观测到的并发挂起数、唤醒时延、连接是否稳 |
+| 背压 | `/beacon/v2/agent/connections/batch`、file-sync 下载 | 429 是否真的可达（触到 429 才算验证了背压路径） |
 | 规模 | 同上，配合 `LOADTEST_AGENT_SERVERS` / `LOADTEST_REGISTER_CONCURRENCY` | 实例数增长时哪些端点退化、瓶颈在控制面还是在宿主机 |
-| 大文件 / 鉴权 / 慢客户端 | 交付 blob 下载、`/admin/v1/auth/login`、慢读客户端 | 流式性（RSS 是否随文件增长）、各鉴权路径的每请求成本、慢客户端是否占死 goroutine |
+| 大文件 / 鉴权 / 慢客户端 | file-sync 下载、`/admin/v1/auth/login`、慢读客户端 | 流式性（RSS 是否随文件增长）、各鉴权路径的每请求成本、慢客户端是否占死 goroutine |
 
 **默认不压管理面写端点**：写操作逐条落审计，压出来的会是审计写入能力而非接口能力。确认要测写争用时设 `LOADTEST_ENABLE_WRITE_SCENARIOS=1`（会逐条落 `audit_log`，且用的是 `PUT /admin/v2/servers/{serverId}/tags`——admin 侧没有别的合适的幂等写端点）。
 
@@ -410,9 +409,9 @@ go test -tags "e2e loadtest" -timeout=40m -v -run '^TestLoad' ./apps/server/test
 | `LOADTEST_ENABLE_WRITE_SCENARIOS` | 空 | 置 `1` 才纳入写路径场景（默认不纳入，理由见上） |
 | `LOADTEST_INGEST_ROUNDS` / `_BATCH` / `_CONCURRENCY` | `200` / `200` / `16` | 上报通道背压探测规模；**默认值触不到 429**，理由见下「队列按批计」 |
 
-冒烟可缩短档位与时长（`LOADTEST_LEVELS=1,4 LOADTEST_LEVEL_DURATION=5s LOADTEST_SOAK_DURATION=5s`）；跑完读 `.tmp/loadtest/` 下的报告，那是过程产物、不入库。压测结论与 §3.2 的 `beacon_http_request_duration_seconds` 同口径读（同样的路由模板口径、同样的「长轮询单列」原则）。Go 层热点另可用微基准量：`go test -run '^$' -bench=. ./apps/server/internal/merge/ ./apps/server/internal/service/`。
+冒烟可缩短档位与时长（`LOADTEST_LEVELS=1,4 LOADTEST_LEVEL_DURATION=5s LOADTEST_SOAK_DURATION=5s`）；跑完读 `.tmp/loadtest/` 下的报告，那是过程产物、不入库。压测结论与 §3.2 的 `beacon_http_request_duration_seconds` 同口径读（同样的路由模板口径、同样的「长轮询单列」原则）。Go 层热点另可用微基准量：`go test -run '^$' -bench=. ./apps/server/internal/service/`。
 
-**背压（429）怎么读**：控制面共 4 处返回 429，四类全部可达。最容易**确定性复现**的是交付数据面并发上限——热改 `delivery.upload-concurrency=1`（或 `download-concurrency=1`）后，一个请求占住额度、第二个即回 429，归还后立即恢复。上报队列则**极易误判**：
+**背压（429）怎么读**：控制面共 4 处返回 429，四类全部可达。原交付数据面并发上限（`delivery.*-concurrency`）已随配置能力移除，不再作为复现入口；当前背压按保留的 file-sync 与上报写入队列路径观察。上报队列则**极易误判**：
 
 - **队列按「批」计槽位，不按行**。`AsyncDailyWriter` 的 4096 有界队列，一个请求无论带 1 条还是 500 条事件都只占 **1 个槽位**。故「200 请求 × 200 事件」对队列的压力是 **4.9%** 而非 977%——差 200 倍。实测要填满需 **4000+ 个请求（约 200 万条事件）**，第 4339~4554 个请求首次回 429（略高于裸容量是因为 worker 一直在消费）。**没触到 429 不等于背压不存在。**
 - **上报写入队列的深度已有指标**（`beacon_self_write_queue_depth{route}`，见 §3.2 指标表）：429 出现前即可看到积压水位，不必再等「多次重试仍失败而丢弃」的计数（那时数据已经丢了）。注意别与 `beacon_self_commands` 混淆——那一条是**命令队列**（控制面下发给 agent 的命令），与本处的**指标上报写入队列**是两个不同的队列。
@@ -420,7 +419,7 @@ go test -tags "e2e loadtest" -timeout=40m -v -run '^TestLoad' ./apps/server/test
 
 **规模怎么读**：1000 台规模下控制面**次线性**（无系统性拐点）——心跳与 v2 上报在 15.6 倍规模下保持率 **95%**，内存注册表扛得住；退化集中在 `GET /admin/v1/topology`，它**随实例数线性变贵**（实测 2.15µs/实例，64 台 p50 0.33ms / 8.9KB → 1000 台 2.35ms / 142KB）。**抬高 `max-open-conns` 不是吞吐的解法**：同二进制同规模 A/B（4 → 32）心跳 RPS 比值仅 **1.05x**，且池 32 时仍有 26.7 万次池等待——**池排队是现象不是根因**。容量数字与适用边界见内部文档 `PRD.md` §5「规模容量」（该文档不进文档站，故此处不写成链接）。
 
-**慢客户端怎么读**：`httpx.StallWriter` 提供「单次写 30s stall 上限」——持续在写不受限，仅当客户端彻底卡住（30s 内一次写都完不成）才中断连接。它依赖 `http.ResponseController.SetWriteDeadline` 沿 ResponseWriter 包装链下钻，故**中间件链上任何包装器都必须实现 `Unwrap() http.ResponseWriter`**，否则 deadline 设不上、防线静默失效（2026-10-12 实测发现并修复了 `statusWriter` 的这个缺口，见 CHANGELOG「修复」节；`stall.go` 现已在不支持时记 WARN，便于再次暴露）。覆盖三处下载端点：delivery blob、file-sync、embedweb；blob 下载另有 `delivery.download-concurrency`（默认 64）兜住并发，**file-sync 下载端点只有 stall 这一道防线**。
+**慢客户端怎么读**：`httpx.StallWriter` 提供「单次写 30s stall 上限」——持续在写不受限，仅当客户端彻底卡住（30s 内一次写都完不成）才中断连接。它依赖 `http.ResponseController.SetWriteDeadline` 沿 ResponseWriter 包装链下钻，故**中间件链上任何包装器都必须实现 `Unwrap() http.ResponseWriter`**，否则 deadline 设不上、防线静默失效（2026-10-12 实测发现并修复了 `statusWriter` 的这个缺口，见 CHANGELOG「修复」节；`stall.go` 现已在不支持时记 WARN，便于再次暴露）。覆盖下载端点：file-sync 与 embedweb；**file-sync 下载端点只有 stall 这一道防线**（原 delivery blob 下载已随配置能力移除）。
 
 **慢客户端探测怎么读**：判据取**服务端访问日志里该请求的耗时**，不要取客户端侧「是否读到 EOF/RST」——服务端在阻塞前已把约 16MiB 写进内核收发缓冲（`tcp_wmem`/`tcp_rmem` 上限各 16MiB），客户端要先排空才能读到 EOF/RST，而探测刻意只读 1 字节（否则会给服务端持续「腾地方」使 Write 永不阻塞满窗口）。两者叠加会让客户端侧在大 blob 下**结构性**观测不到中断，把「保护已生效」误判成「未生效」。修复后实测 8/8 条下载耗时 30011~30015ms（正是 30s 窗口）。
 
@@ -435,7 +434,7 @@ go test -tags "e2e loadtest" -timeout=26h -v -run '^TestMidnightRolloverRealCloc
 耗时 ≈ 距下一个 UTC 00:00 的时长 + 前后各 3 分钟（最长约 24 小时），报告落 `.tmp/loadtest/midnight-rollover-*.md`。`MIDNIGHT_TARGET` 注入仅供冒烟，正式运行**必须留空**（注入模式下报告会显式标注、不产出真实午夜证据）。**为什么必须真等**：已实测 `LD_PRELOAD` 时钟垫片对本项目二进制无效——Go 经 vDSO / raw syscall 取时间、绕过 libc 的 `clock_gettime`，无法伪造进程时钟。多连接下的写锁竞争另由 `go test -race ./apps/server/internal/store/ -run TestDailyTableRolloverMultiConn` 覆盖（真实文件库 + 池 > 1，含「池确实多连接」的前置断言）。
 
 ## 4. 数据库备份与恢复（关键）
-> 数据库是**配置权威库**——丢失会导致全集群配置不可恢复。务必定期备份，并在隔离环境演练恢复。
+> 数据库是**权威事实库**——丢失会导致全集群拓扑、身份、审计等事实不可恢复。务必定期备份，并在隔离环境演练恢复。
 
 - **Compose 默认 SQLite**：先正常停止 Beacon，再备份其持久卷中的 SQLite 数据库；恢复时保持 Beacon 停止，替换数据库后再启动。不要在运行中的 SQLite 文件上直接复制。
 - **外置 MySQL**：由数据库平台或受控的 `mysqldump`/恢复流程备份和恢复；命令通过安全的凭据注入方式执行，不在 shell 历史、文档或日志中拼接明文密码。
@@ -446,7 +445,6 @@ go test -tags "e2e loadtest" -timeout=26h -v -run '^TestMidnightRolloverRealCloc
 - **RC 回滚**：未晋级候选直接停止使用；不得覆盖原 RC 资产。修复后从新 commit 创建 `vX.Y.Z-rc.(N+1)`，重新构建并校验完整资产。
 - **GA 运行回滚**：使用上一版已核验的 GA 产品资产和升级前备份。若 schema 不兼容，必须先停写并恢复备份，禁止执行未经验证的 down migration。
 - **产品资产**：已发布版本的文件不得覆盖；发现缺陷必须发布新的 RC/GA 版本。
-- **业务配置回滚**：使用管理台配置版本回滚，不需重新部署。
 - **代码层回滚**：见 `sdd-rollback-change` 技能。
 
 ## 6. 排障
@@ -482,15 +480,15 @@ go test -tags "e2e loadtest" -timeout=26h -v -run '^TestMidnightRolloverRealCloc
   go tool pprof -top ./dist/beacon cpu.pprof   # 二进制路径按实际部署位置调整（构建产物在 dist/）
   ```
   读栈要点：先滤掉 Go 运行时内部帧（`runtime.*` / `src/internal/**`），再找**成对**的阻塞点——一侧卡在 `database/sql.(*DB).conn`（等连接）而另一侧卡在 `sync.(*Mutex).Lock`（等内锁），且两者都持有对方在等的资源，即为互等环。
-  > **安全**：`/debug/pprof/*` 暴露进程内部态（堆可能含内存中的配置明文与凭据），故**只在排障时临时使用**、用完即止；**绝不可在反向代理层放开为匿名可访问**。该端点已内置管理面鉴权与 full 角色门禁（readonly 角色与只读密钥一律 `403`），但鉴权不等于可以对外暴露——管理端口应保持在内网。
+  > **安全**：`/debug/pprof/*` 暴露进程内部态（堆可能含内存中的凭据与运行数据），故**只在排障时临时使用**、用完即止；**绝不可在反向代理层放开为匿名可访问**。该端点已内置管理面鉴权与 full 角色门禁（readonly 角色与只读密钥一律 `403`），但鉴权不等于可以对外暴露——管理端口应保持在内网。
 - agent 连不上：核对控制面地址、`X-Beacon-Token`、网络连通。
-- 配置不热更：看 agent 长轮询是否在连、控制面是否唤醒了受影响集合、有效配置 md5 是否真变。
+- agent 运行配置未生效：看 agent 是否按 30 秒周期拉取 `/beacon/v2/agent/settings`、控制面是否下发了对应作用域的值、本地 `pushed-config.json` 是否可读（原游戏服配置热更链路已随配置能力移除）。
 - **控制面短暂不可用时不要重启子服**：agent 会按本地快照 fail-static 继续，控制面恢复后自动重连。
 - **改过 `database.max-open-conns` 后须重启**（属启动项）：sqlite 部署的样例默认已为 4，**不要回退到 1**——单连接下上述锁序互等一旦出现就没有第三条连接可破环。若 sqlite 连的是外部 DSN，注意 `store` 层会为连接追加 `_txlock=immediate`（把 SQLITE_BUSY 从「写失败」转为「短暂的锁等待」）；**自行在 DSN 里写死 `_txlock=deferred` 会退回频繁写失败**，排障时可用 `/admin/v1/system/observability` 的 `dbPool.waitCount` 观察连接排队情况。
 - 连接池启动覆盖：`BEACON_DB_MAX_OPEN_CONNS`（正整数）与 `BEACON_DB_MAX_IDLE_CONNS`（非负整数）优先于 YAML；例如旧文件显式为 1/1，可在维护窗口设置为 4/2 并重启，回退时移除覆盖并重启。文件型 SQLite 仅一个连接时启动会提示，不自动改值。比较同一进程两次采样的 `ΔwaitDurationMs / ΔwaitCount`，没有新增等待时不计算；累计等待次数不是当前排队数。
 
 ## 7. 端到端验收（agent 真机接入联调）
-用仓库内 **agent 侧**的验收模块在真机 Bukkit/Bungee 上自检「首次接入 + 发布热更 + 审计可查」。Gradle 统一使用 `mc-testkit 0.5.0` 自动下载并编排 Paper 1.20.4 与原生 BungeeCord，无需手工准备 MC 服（也不再需要 jpenilla run-task 或 Waterfall 代验）。
+用仓库内 **agent 侧**的验收模块在真机 Bukkit/Bungee 上自检「首次接入 + 身份确认 + 调度可查」。Gradle 统一使用 `mc-testkit 0.5.0` 自动下载并编排 Paper 1.20.4 与原生 BungeeCord，无需手工准备 MC 服（也不再需要 jpenilla run-task 或 Waterfall 代验）。
 
 > **本地前置（工具链）**：下面各节的 E2E 都需在本机构建控制面二进制并经 Gradle 起真机服务端，跑前先就位：
 > - **JDK21**：运行 Gradle、Paper 与 BungeeCord。Windows 上若 `JAVA_HOME` 路径含 `!` 等特殊字符，`gradlew.bat` 可能回退到 PATH 上的旧 JDK；E2E 会调用 agent 构建目录下的 Gradle 包装器并继承当前环境，跑前把 `JAVA_HOME` 显式指向干净路径的 JDK21。
@@ -508,42 +506,9 @@ go test -tags "e2e loadtest" -timeout=26h -v -run '^TestMidnightRolloverRealCloc
 
 运行证据统一位于 mc-testkit 运行目录（Paper 为 `.../mc-testkit/run/`、BungeeCord 为 `.../mc-testkit/run-proxy/`、编排结果与 pid 为 `.../mc-testkit/results/`，均在 agent 构建目录的 `agent-e2e/build` 下）以及仓库根 `.tmp/` 下的控制面与 Gradle 标准输出 / 错误日志。**跑完请确认这些日志与产物中不含管理员口令、签名密钥、数据库 DSN、接入 token 等凭据**，涉密文件不要外发或上传。
 
-### 7.1 三方覆盖 + 受限重载命令真机 E2E（RCE 面，启用命令白名单前必跑）
+### 7.1 三方覆盖 + 受限重载命令真机 E2E（已移除）
 
-校验「三方插件文件覆盖 + 受限重载命令」整链与以下安全不变量在真机成立：命令只能是平台控制台命令、**物理上无法落到 OS shell**；命令首 token 白名单由 **agent 本地配置**持有、不由控制面下发，且**默认为空**（空白名单 = 一条都不派发）；单条命令禁含 `; & | > < $` 与换行等元字符；覆盖路径限定在该插件自身目录内，禁 `..`、绝对路径/盘符，且禁覆盖 `.jar` 与 `server.properties` 等服务器关键文件；回滚只还原文件与状态，**绝不重放重载命令**。验收插件 `BeaconE2E` 兼作被覆盖目标：种原文件 `managed.yml`、注册受限重载命令 `beacone2ereload`、轮询观测文件变更与命令收到（记到 `e2e-override-observations.log`）。
-
-入口为纯 Go 测试、**真跨平台**（Windows/Linux/macOS 一致），由测试自管控制面 + 真 Paper 生命周期，逐相位收口、无悬挂进程。
-
-前置：本机有 Go / JDK21 + 联网（首跑下载 Paper，约 12 分钟）。**默认 sqlite、无需 docker/MySQL**；如需切 MySQL，另起一次性库并经 `E2E_DB_DRIVER=mysql` + `E2E_DB_DSN` 指向它。
-
-必填环境变量：
-
-- `E2E_ADMIN_PASS`：管理员口令。
-- `E2E_AUTH_SECRET`：令牌签名密钥。
-
-可选环境变量：
-
-- `E2E_DB_DRIVER`：数据库驱动，`sqlite`（默认）或 `mysql`。
-- `E2E_DB_DSN`：`E2E_DB_DRIVER=mysql` 时必填，指向测试 MySQL。
-- `E2E_BEACON_URL`：控制面地址，默认 `http://localhost:8848`。
-
-运行（PowerShell；Bash 把赋值换成 `export` 即可，命令同）：
-
-```powershell
-$env:E2E_ADMIN_PASS='<管理员口令>'; $env:E2E_AUTH_SECRET='<令牌签名密钥>'
-go test -tags=e2e -timeout=30m ./... -run '^TestOverrideE2E$'
-```
-
-测试依次跑四相位（任一 FAIL 即测试失败）：
-
-- **inert（空白名单）**：覆盖集发布后文件被覆盖为新内容、但受限重载命令**一条不派发**（空白名单即 inert 默认行为）。
-- **filetree**：发布一个文件树文件 → agent 镜像落盘到插件真实数据目录 → 验收插件读到镜像内容。
-- **ordering（放行白名单）**：验「备份原文件 → 原子覆盖 → 落盘成功后才派发命令」次序（命令收到时磁盘已是覆盖后内容），再回滚到无命令版本验「只还原事实、不重放命令」。
-- **failstatic**：杀控制面后受管文件不动、命令不发。
-
-> 也可在控制面起着时用浏览器人工自检：登录管理台 →「文件树托管」看托管文件 →「文件覆盖集」详情看**发布前 dry-run 只读预览**（将覆盖哪些文件 / 执行什么命令 + 二次确认勾选门控发布）。
-
-**注意（当前边界）**：管理台尚未提供覆盖集成员的挂载入口——覆盖集只能先建空壳、成员需另行写入底层数据，属已知缺口（见 CHANGELOG 已知项）。因此上面的真机 E2E 是现阶段验证该能力的主要手段。
+原覆盖集、文件树托管与受限重载命令链路已随配置能力移除整体删除，对应真机 E2E 不再保留；此处仅留占位以保持后文章节编号稳定。
 
 ### 7.2 Proxy 目录注入真机 E2E（服务发现延伸出口）
 
@@ -576,7 +541,7 @@ go test -tags=e2e -timeout=30m ./... -run '^TestMetricsE2E$'
 
 ### 7.4 Bungee 注册确认真机 smoke/E2E
 
-校验 agent 身份、注册确认、namespace 隔离入口与区服权威首次分配链路在真实 BungeeCord 目录成立。**该用例会临时备份并替换目标目录中的 `plugins/BeaconAgentProxy*.jar`，同时备份 `plugins/BeaconAgentProxy/identity.yml`、`effective-config.snapshot.json`、`file-tree.applied.json`，结束后恢复**，因此只允许指向**专用隔离目录**（不能指向你日常使用的 Bungee 安装）：目录须为绝对路径、非符号链接，且内含隔离标记文件 `.beacon-e2e-isolated` 与 `BungeeCord.jar`，否则用例直接拒绝执行。该用例仅在 Windows 上执行，其他平台自动跳过。
+校验 agent 身份、注册确认、namespace 隔离入口与区服权威首次分配链路在真实 BungeeCord 目录成立。**该用例会临时备份并替换目标目录中的 `plugins/BeaconAgentProxy*.jar`，同时备份 `plugins/BeaconAgentProxy/identity.yml`、`effective-config.snapshot.json`，结束后恢复**，因此只允许指向**专用隔离目录**（不能指向你日常使用的 Bungee 安装）：目录须为绝对路径、非符号链接，且内含隔离标记文件 `.beacon-e2e-isolated` 与 `BungeeCord.jar`，否则用例直接拒绝执行。该用例仅在 Windows 上执行，其他平台自动跳过。
 
 必填环境变量：
 
@@ -632,28 +597,9 @@ go test -tags=e2e -timeout=30m ./... -run '^TestSchedAgentFailStaticE2E$'
 - **fail-static（杀控制面）**：控制面停掉后，真门面下一轮仍经本地快照返回候选 `source=LOCAL_FALLBACK` 选中该服、不阻断、无 `ACQUIRE_ERROR` 观测（探针持续产观测即 agent 未崩、玩家链路不阻断的活性证明）。
 - **恢复**：重启控制面（同库）后 agent 自动回 `source=CONTROL_PLANE`；降级期本地决策经 `report-local` 补报入库可查 `source=local_fallback`。
 
-### 7.7 `hot_reload` 真机 E2E（配置工件热更 / 回滚 / 失败回执）
+### 7.7 `hot_reload` 真机 E2E（已移除）
 
-本用例由纯 Go 测试自起隔离 SQLite 控制面与真实 Paper，加载真实 BeaconAgent 和 BeaconE2E 业务插件，经管理 API 驱动变更单状态机；不依赖固定服务器目录，也不以 mock 回调代替平台链路。
-
-前置同 §7.1：本机有 Go、JDK21 和已构建前端，首次运行需联网下载 Paper。必填 `E2E_ADMIN_PASS` / `E2E_AUTH_SECRET`；可选 `E2E_BEACON_URL` 覆盖默认控制面地址。
-
-运行：
-
-```powershell
-$env:E2E_ADMIN_PASS='<临时管理员口令>'; $env:E2E_AUTH_SECRET='<临时签名密钥>'
-go test -tags=e2e -timeout=30m ./... -run '^TestDeliveryHotReloadE2E$' -v -count=1
-```
-
-测试在同一真实 Paper 进程中依次断言：
-
-- **正向生效**：V2 配置冻结工件经数据面落盘，业务插件通过 `BeaconAgentProvider.config().onChange` 收到固定路径通知并读到新内容；控制面目标进入 `activated`，覆盖前备份存在。
-- **整单回滚**：先还原备份，再触发同一路径配置回调；目标与变更单均进入 `rolled_back`，磁盘内容恢复为交付前值。
-- **失败回执**：失败专用路径的业务插件监听器留证后抛出受控异常；Agent 回执失败、目标进入 `failed`，随后通过新的存活观测、Minecraft TCP 端口与 Agent online 状态共同证明没有误走重启。
-
-证据位置：控制面日志与 Paper 日志在仓库根 `.tmp/`，业务插件观测状态与交付备份在本次运行的 Paper 运行目录内对应插件的数据目录下（`plugins/BeaconE2E/`、`plugins/BeaconAgent/delivery-backups/<orderId>/`）。
-
-边界：本用例只证明 V2 配置工件免重启热更。普通文件与 JAR 在 `hot_reload` 下仅落盘，不触发插件框架重载；含 JAR 的变更必须依据管理台警告改用 `restart` 才能声明新 JAR 已生效。
+原变更单配置工件热更 / 回滚 / 失败回执真机 E2E 已随配置能力移除，对应测试不再保留；此处仅留占位以保持章节结构稳定。
 
 ## 8. 测试运行方式（单元 / 集成）
 

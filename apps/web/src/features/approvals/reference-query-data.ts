@@ -2,9 +2,8 @@ import type { ZoneTreeResponse } from '@beacon/contracts'
 
 import { fetchApprovalDetail } from '../../api/approvals'
 import { fetchServers } from '../../api/cluster'
-import { fetchChangeOrder } from '../../api/delivery-changes'
 import { fetchHealthDetail } from '../../api/metrics'
-import { positiveId, type ApprovalReferenceTarget } from './reference-model'
+import type { ApprovalReferenceTarget } from './reference-model'
 
 /** 不把不同范围、已换行的同名资产或歧义结果当成当前引用。 */
 export class ReferenceMismatch extends Error {}
@@ -21,18 +20,6 @@ export async function readApproval(requestId: string) {
   if (row.requestId !== requestId) throw new ReferenceMismatch()
   const { safeSummary, status, riskLevel, createdAt, updatedAt, expiresAt } = row
   return { safeSummary, status, riskLevel, createdAt, updatedAt, expiresAt }
-}
-
-export async function readOrder(id: number, namespaceId: number | null) {
-  const order = await fetchChangeOrder(id)
-  if (order.id !== id || positiveId(order.namespaceId) === null || (namespaceId !== null && order.namespaceId !== namespaceId)) {
-    throw new ReferenceMismatch()
-  }
-  return {
-    title: order.title, status: order.status, namespaceId: order.namespaceId, updatedAt: order.updatedAt,
-    batches: order.batches.length, items: order.items.length,
-    targets: Object.values(order.targetCounts).reduce((sum, count) => sum + count, 0),
-  }
 }
 
 export async function readAsset(namespaceId: number, serverId: string, rowId?: number) {

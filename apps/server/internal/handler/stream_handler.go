@@ -9,9 +9,9 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/sse"
 )
 
-// StreamHandler 处理 agent 单条 SSE 推送流（取代配置/文件树/覆盖集三条长轮询，见 ADR-0015）。
+// StreamHandler 处理 agent 单条 SSE 推送流（取代旧长轮询，见 ADR-0015）。
 //
-// 连接建立时 agent 上报各通道当前 md5（查询参数）；本处理器校验注册后挂起连接，
+// 连接建立时 agent 上报拓扑通道当前 md5（查询参数）；本处理器校验注册后挂起连接，
 // 委托 StreamService 完成"连接即对账补增量 + 转直播只发变更通知"。
 type StreamHandler struct {
 	svc       *service.InstanceService
@@ -32,9 +32,9 @@ func (h *StreamHandler) SetReportAuthenticator(authn agentReportAuthenticator) {
 
 // Stream 处理 GET /beacon/v1/agent/stream（held-open，text/event-stream）。
 //
-// 必须绑定身份：本流推送的是「该实例的配置 / 文件树 / 覆盖集 / 拓扑已变更」通知（含 md5 与变更范围），
+// 必须绑定身份：本流推送的是「该实例的拓扑已变更 / 命令待办」通知（含拓扑摘要），
 // 订阅归属仅由 query 自报。共享 token 下不绑定身份，任一 agent 都能订阅别人的变更流，
-// 从而旁路拿到他服的配置变动节奏与文件清单指纹。故连接建立前先取权威身份并收敛归属。
+// 从而旁路拿到他服的拓扑变动节奏。故连接建立前先取权威身份并收敛归属。
 func (h *StreamHandler) Stream(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	// 入参契约不变：namespace / serverId 必须显式给出（缺参仍是 400 INVALID_PARAM）。
@@ -68,9 +68,6 @@ func (h *StreamHandler) Stream(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	reported := service.ChannelMD5{
-		Config:   q.Get("configMd5"),
-		File:     q.Get("fileMd5"),
-		Override: q.Get("overrideMd5"),
 		Topology: q.Get("topologyMd5"),
 	}
 	sink := &flushSink{w: w, flusher: flusher}

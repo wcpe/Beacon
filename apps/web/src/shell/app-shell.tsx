@@ -5,7 +5,7 @@
 // 内容区按宽度自适应缩放（见 useFitToWidth）：内容超出可视宽度时整体等比缩小到刚好放下，
 // 因此 100% 浏览器缩放下只会有纵向滚动，绝不出现横向滚动条、也不会裁掉右侧内容。
 // 订阅 mock 场景切换（FR-159），场景变化时全量失效查询让所有页面重取数据。
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
@@ -29,7 +29,6 @@ import Sidebar, {
   SIDEBAR_WIDTH_COLLAPSED,
   SIDEBAR_WIDTH_EXPANDED,
 } from './sidebar'
-import { useFeatureGates, visiblePages } from './use-feature-gates'
 
 /** 内容再窄也不缩到看不清，缩放下限 */
 const MIN_FIT_ZOOM = 0.6
@@ -46,15 +45,15 @@ const DemoMockDevTools =
  * 路由入场动画与滚动归顶用的「导航页键」。
  *
  * 直接拿 `location.pathname` 当 key 会有一个副作用：详情子路由（如 `/approvals/:requestId`）
- * 与查询式选中（如 `/changes?order=1`）都只是**同一页内的面板切换**，却会改变 pathname，
+ * 只是**同一页内的面板切换**，却会改变 pathname，
  * 导致整棵子树重挂载——表现为打开详情时页面「闪一下」、入场动画重播，同时列表筛选、
  * 查询结果与滚动位置全部丢失。
  *
- * 因此这里把 pathname 归一到它所属的导航页路径（取最长前缀匹配，保证 `/changes/history`
- * 不会被误归到 `/changes`）。只有真正切换页面才触发动画与归顶。
+ * 因此这里把 pathname 归一到它所属的导航页路径（取最长前缀匹配）。
+ * 只有真正切换页面才触发动画与归顶。
  */
 function navPageKey(pathname: string): string {
-  // 取最长前缀匹配：`/changes/history` 不能被 `/changes` 抢走。
+  // 取最长前缀匹配，避免前缀相同的子路径被误归到父页。
   // 用 .at(0) 而非 [0]：`/license` 等不进 ALL_PAGES 的页面匹配不到，需安全退回完整 pathname。
   const matched = ALL_PAGES.filter(
     (page) => pathname === page.path || pathname.startsWith(`${page.path}/`),
@@ -145,12 +144,6 @@ export default function AppShell() {
   const mainRef = useRef<HTMLElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
 
-  // 功能门禁（FR-284）：配置下发能力关闭时，配置 / 资产 / 变更单的**路由也不注册**。
-  // 只隐藏菜单是不够的——直接输入 URL 仍能进页面，而页面背后的 API 已全部 404，
-  // 表现为一屏空白 + 红字报错，比「页面不存在」更让人困惑。
-  const gates = useFeatureGates()
-  const routes = useMemo(() => visiblePages(ALL_PAGES, gates), [gates])
-
   useFitToWidth(mainRef, contentRef, location.pathname)
 
   // 只在真正切换页面时归顶；打开详情子路由不应把列表滚回顶部
@@ -217,7 +210,7 @@ export default function AppShell() {
           className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
         >
           <div ref={contentRef} className="grid gap-5 p-4 sm:px-[22px] sm:py-[18px] md:flex md:h-full md:min-h-0 md:flex-col">
-            {/* key 用导航页而非完整 pathname：详情子路由（/:id）与 ?order= 选中属于同页内面板切换，
+            {/* key 用导航页而非完整 pathname：详情子路由（/:id）属于同页内面板切换，
                 不应触发整棵子树重挂载与入场动画，否则打开详情会闪一下并丢失页面状态 */}
             <div key={pageKey} data-slot="route-transition" className="min-w-0 md:min-h-0 md:flex-1">
               <Routes>
@@ -226,17 +219,12 @@ export default function AppShell() {
                 <Route element={<LicensePage />} path="/license" />
                 {/* 通知中心全量页：铃铛是唯一入口，不进侧栏导航（PR-C） */}
                 <Route element={<NotificationsPage />} path="/notifications" />
-                {routes.map((page) => (
+                {ALL_PAGES.map((page) => (
                   <Route element={<page.Component />} key={page.path} path={page.path} />
                 ))}
                 <Route element={<ApprovalsPage />} path="/approvals/:requestId" />
-                {/* FR-284：配置下发能力关闭时，配置 / 资产 / 变更单的路由不注册。
-                    落在兜底的 `*` 上重定向回总览——比留在原地展示一个取数全失败的空白页友好，
-                    也不虚构一个「已下线」提示（那等于承认这里曾有东西，与 404 的取向一致）。
-                    门禁尚未返回（isLoading）时**不重定向**：fail-closed 默认值会让书签 / 刷新
-                    直开的配置页在状态请求返回前就被替换掉 URL，能力实际开启也回不去——
-                    此时渲染空内容等一拍，门禁到达后路由注册、自然命中真实页面。 */}
-                <Route element={gates.isLoading ? null : <Navigate replace to="/dashboard" />} path="*" />
+                {/* 未注册路径回落到运维总览，避免直接输入旧配置页 URL 时停在一屏空白 */}
+                <Route element={<Navigate replace to="/dashboard" />} path="*" />
               </Routes>
             </div>
           </div>

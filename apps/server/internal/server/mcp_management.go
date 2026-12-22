@@ -15,30 +15,20 @@ import (
 
 // MCPManagementServices 只在启动时装配，复用管理面的领域服务，不向工具暴露路由或存储。
 type MCPManagementServices struct {
-	Inbox             *service.MCPObserveInbox
-	AgentLog          *service.AgentLogService
-	Namespace         *service.NamespaceService
-	Env               *service.EnvService
-	AgentSettings     *service.AgentSettingsService
-	Instances         *service.InstanceService
-	Scheduling        *service.SchedulingService
-	Metrics           *service.MetricService
-	Weights           *service.HealthWeightsService
-	Archive           *service.ArchiveService
-	System            *service.SystemService
-	Observability     *service.ObservabilityService
-	Invocations       *service.MCPInvocationService
-	ConfigCenter      *service.ConfigCenterService
-	Gray              *service.ConfigGrayService
-	Effective         *service.EffectiveService
-	Impact            *service.ImpactService
-	FileEffective     *service.FileEffectiveService
-	OverrideEffective *service.OverrideEffectiveService
-	Reversible        *service.ReversibleOperationService
-	AssetIndex        *service.AssetService
-	FileSync          *service.FileSyncService
-	ReverseFetch      *service.ReverseFetchTaskService
-	IgnoreRules       *service.ReverseFetchIgnoreRuleService
+	Inbox         *service.MCPObserveInbox
+	AgentLog      *service.AgentLogService
+	Namespace     *service.NamespaceService
+	Env           *service.EnvService
+	AgentSettings *service.AgentSettingsService
+	Instances     *service.InstanceService
+	Scheduling    *service.SchedulingService
+	Metrics       *service.MetricService
+	Weights       *service.HealthWeightsService
+	Archive       *service.ArchiveService
+	System        *service.SystemService
+	Observability *service.ObservabilityService
+	Invocations   *service.MCPInvocationService
+	FileSync      *service.FileSyncService
 }
 
 // SetManagementServices 在启动完成前一次注入跨域工具的附加服务。

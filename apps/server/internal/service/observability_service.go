@@ -46,11 +46,9 @@ type DBPoolStats struct {
 
 // LongpollStats 是长轮询四通道当前挂起 waiter 数快照（仅观测，FR-82）。
 type LongpollStats struct {
-	Config   int // 配置通道挂起数
-	File     int // 文件树通道挂起数
 	Topology int // 拓扑 watch 通道挂起数
 	Command  int // 命令待办通道挂起数
-	Total    int // 四通道合计
+	Total    int // 两通道合计
 }
 
 // Observability 是控制面内部运行态自观测快照（FR-82）：
@@ -72,8 +70,6 @@ type Observability struct {
 type ObservabilityService struct {
 	dbStats        dbStatsProvider
 	registry       *rt.Registry
-	configHub      waiterCounter
-	fileHub        waiterCounter
 	topologyHub    waiterCounter
 	commandHub     waiterCounter
 	commandCounter commandCounter
@@ -81,18 +77,16 @@ type ObservabilityService struct {
 	metricDiscard metricWriteDiscardCounter
 }
 
-// NewObservabilityService 构造服务（启动处装配同一连接池 / 注册表 / 四条长轮询 Hub / 命令仓库）。
+// NewObservabilityService 构造服务（启动处装配同一连接池 / 注册表 / 两条长轮询 Hub / 命令仓库）。
 func NewObservabilityService(
 	dbStats dbStatsProvider,
 	registry *rt.Registry,
-	configHub, fileHub, topologyHub, commandHub waiterCounter,
+	topologyHub, commandHub waiterCounter,
 	commandCounter commandCounter,
 ) *ObservabilityService {
 	return &ObservabilityService{
 		dbStats:        dbStats,
 		registry:       registry,
-		configHub:      configHub,
-		fileHub:        fileHub,
 		topologyHub:    topologyHub,
 		commandHub:     commandHub,
 		commandCounter: commandCounter,
@@ -144,8 +138,6 @@ type ScrapeSnapshot struct {
 func (s *ObservabilityService) SnapshotForScrape() ScrapeSnapshot {
 	st := s.dbStats.Stats()
 
-	configN := s.configHub.WaiterCount()
-	fileN := s.fileHub.WaiterCount()
 	topoN := s.topologyHub.WaiterCount()
 	cmdN := s.commandHub.WaiterCount()
 
@@ -164,11 +156,9 @@ func (s *ObservabilityService) SnapshotForScrape() ScrapeSnapshot {
 			WaitDurationMs:     st.WaitDuration.Milliseconds(),
 		},
 		Longpoll: LongpollStats{
-			Config:   configN,
-			File:     fileN,
 			Topology: topoN,
 			Command:  cmdN,
-			Total:    configN + fileN + topoN + cmdN,
+			Total:    topoN + cmdN,
 		},
 		MetricWriteDiscarded: metricDiscarded,
 	}

@@ -69,15 +69,6 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 	// instance 镜像表 MVP 不建（注册/健康运行态以内存为准）。
 	if err := bootDB.AutoMigrate(
 		&model.Namespace{},
-		&model.ConfigItem{},
-		&model.ConfigRevision{},
-		&model.ConfigPendingChange{},
-		&model.ConfigGray{},
-		&model.FileObject{},
-		&model.FileRevision{},
-		&model.FilePendingChange{},
-		&model.FileOverrideSet{},
-		&model.FileOverrideSetRevision{},
 		&model.ZoneAssignment{},
 		&model.ServerDrain{},
 		&model.ServerOffline{},
@@ -95,10 +86,7 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 		&model.MCPOAuthClientChange{},
 		&model.MCPAccessToken{},
 		&model.AgentCommand{},
-		&model.ReverseFetchTask{},
-		&model.ReverseFetchIgnoreRule{},
 		&model.Setting{},
-		&model.ReversibleOperation{},
 		&model.FileSyncTask{},
 		&model.FileSyncBatch{},
 		&model.FileSyncTarget{},
@@ -119,25 +107,6 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 		// 热冷归档任务表（FR-151，见 ADR-0066）：落热库、控制面事实，不随数据归档
 		&model.ArchiveJob{},
 		&model.ArchiveJobItem{},
-		// 配置中心 V2（FR-160/161）：文件 + 层版本不可变链，低频小表不分日表、不进归档（spec §3.4）
-		&model.ConfigFile{},
-		&model.ConfigLayerVersion{},
-		// 文件资产 V2（FR-163/164）：每服最新清单 + 扫描概要，只存最新快照，不分日表（spec §3.1/§3.2）
-		&model.FileAsset{},
-		&model.FileAssetScan{},
-		// 交付编排 V2（FR-162/165/166/167/168/171，spec v2-delivery-orchestration.md §3）：
-		// 变更单统一发布——单 / 项 / 批 / 目标四层编排事实 + 内容寻址中转 blob 元数据，全落 MySQL 可恢复
-		&model.ChangeOrder{},
-		&model.ChangeOrderItem{},
-		&model.ChangeBatch{},
-		&model.ChangeTarget{},
-		// 回滚动作记录（FR-270 / FR-271）：动作头 + 逐台结果快照，回答「发生过哪些回滚动作」。
-		&model.ChangeRollbackRecord{},
-		&model.ChangeRollbackRecordTarget{},
-		&model.DeliveryBlob{},
-		// 配置灰度冻结渲染工件（FR-171，见 ADR-0071）：config_change 项 per-(项, 目标) 渲染 sha 无法落
-		// change_order_item，单独冻结持久化，供 manifest / 下载授权 / 清理护栏读取，不再重渲染
-		&model.DeliveryConfigArtifact{},
 		// agent 运行配置下发（FR-277）：Web 下发层真源，两级作用域（namespace 默认 + server 覆盖）。
 		// 低频小表、控制面事实，不分日表、不进归档——agent 断连时用本地缓存，不依赖历史行。
 		&model.AgentSetting{},

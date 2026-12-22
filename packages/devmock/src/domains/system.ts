@@ -46,20 +46,11 @@ const SETTING_SEEDS: [string, string, SettingItem['valueType'], string][] = [
   ['alert.orphan-timeout-hours', '24', 'int', '失联孤儿告警自动关闭阈值（小时）'],
   ['log.level', 'INFO', 'string', '日志级别（ERROR|WARN|INFO|DEBUG）'],
   ['debug.lock-db-guard-enabled', 'false', 'bool', '检测持锁期间的数据库访问并记录错误日志'],
-  ['reverse-fetch.max-file-bytes', '1048576', 'int', '反向抓取单文件上限（字节）'],
   ['update.proxy-url', '', 'string', '更新出站代理（含凭据回显脱敏）'],
   ['update.channel', 'stable', 'string', '更新渠道（stable，仅合法 GA）'],
   ['update.auto-check-enabled', 'true', 'bool', '是否自动检查更新'],
   ['update.check-interval-hours', '6', 'int', '自动检查更新周期（小时）'],
-  ['undo.window-hours', '24', 'int', '配置操作可撤回时间窗（小时）'],
   ['identity.conflict-window-sec', '600', 'int', '并发身份冲突检测窗口（秒）'],
-  ['delivery.approver-separation-enabled', 'true', 'bool', '是否启用变更单审批职责分离'],
-  ['delivery.blob-retention-days', '7', 'int', '交付中转 blob 保留天数'],
-  ['delivery.blob-capacity-bytes', '21474836480', 'int', '交付中转存储容量上限（字节）'],
-  ['delivery.upload-concurrency', '4', 'int', '交付流式上传全局并发上限'],
-  ['delivery.download-concurrency', '64', 'int', '交付流式下载全局并发上限'],
-  ['delivery.cleanup-interval-minutes', '60', 'int', '交付中转 blob 后台清理周期（分钟）'],
-  ['delivery.min-agent-version', '', 'string', '交付命令要求的最低代理版本，留空不校验'],
   ['archive.retention-days.metric-sample', '14', 'int', '指标采样热库保留天数（超期归档，下限 7）'],
   ['archive.retention-days.health-snapshot', '30', 'int', '健康快照热库保留天数（下限 7）'],
   ['archive.retention-days.sched-decision', '60', 'int', '调度决策热库保留天数（下限 7）'],
@@ -170,12 +161,6 @@ export const systemHandlers: HttpHandler[] = [
       runtime: { goroutines: 42 + online, heapAlloc: 134_217_728, heapSys: 268_435_456 },
       cpuAvailable: true,
       cpuPercent: 23.4,
-      // 演示模式展示完整 IA（含配置 / 资产 / 交付三页），故门禁置为开启（FR-284）。
-      // 真实部署默认关闭，由控制面按 features.config-delivery.enabled 决定。
-      configDeliveryEnabled: true,
-      // 只读网关（FR-285）：能力开启时它恒 false（完整能力下「只读网关」是多余概念），
-      // 与后端 SystemService.Status 的取值口径一致。
-      configDeliveryReadOnly: false,
     }
     return HttpResponse.json(status)
   }),

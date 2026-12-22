@@ -42,8 +42,8 @@ func seedCommand(t *testing.T, db *gorm.DB, ns, serverID, cmdType, status string
 	if err := db.Create(&model.AgentCommand{
 		NamespaceCode: ns, ServerID: serverID, Type: cmdType, Status: status,
 		Payload: `{"scope":"group"}`, ResultDetail: "summary",
-		ImprintContent: "SECRET-IMPRINT", LogContent: "SECRET-LOG",
-		Operator: "admin", CreatedAt: at,
+		LogContent: "SECRET-LOG",
+		Operator:   "admin", CreatedAt: at,
 	}).Error; err != nil {
 		t.Fatalf("写命令失败: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestObserveListPagingDefaults(t *testing.T) {
 	svc, db := newCommandObserveTestService(t)
 	now := time.Now().UTC()
 	for i := 0; i < 25; i++ {
-		seedCommand(t, db, "prod", "lobby-1", model.CommandTypeIngestPlugins, model.CommandStatusDone, now.Add(time.Duration(-i)*time.Minute))
+		seedCommand(t, db, "prod", "lobby-1", model.CommandTypeFsBrowse, model.CommandStatusDone, now.Add(time.Duration(-i)*time.Minute))
 	}
 	// size=0 → 缺省 20；page=0 → 第 1 页。
 	items, total, err := svc.List(repository.CommandFilter{Namespace: "prod"})
@@ -87,12 +87,12 @@ func TestObserveAnalyticsAggregates(t *testing.T) {
 	d1 := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
 	d2 := time.Date(2026, 6, 2, 8, 0, 0, 0, time.UTC)
 	// d1：ingest done + tail-logs failed（lobby-1）
-	seedCommand(t, db, "prod", "lobby-1", model.CommandTypeIngestPlugins, model.CommandStatusDone, d1)
+	seedCommand(t, db, "prod", "lobby-1", model.CommandTypeFsBrowse, model.CommandStatusDone, d1)
 	seedCommand(t, db, "prod", "lobby-1", model.CommandTypeTailLogs, model.CommandStatusFailed, d1)
 	// d2：ingest done（lobby-2）+ resync expired（lobby-1）+ ingest pending（lobby-2）
-	seedCommand(t, db, "prod", "lobby-2", model.CommandTypeIngestPlugins, model.CommandStatusDone, d2)
-	seedCommand(t, db, "prod", "lobby-1", model.CommandTypeResyncConfig, model.CommandStatusExpired, d2)
-	seedCommand(t, db, "prod", "lobby-2", model.CommandTypeIngestPlugins, model.CommandStatusPending, d2)
+	seedCommand(t, db, "prod", "lobby-2", model.CommandTypeFsBrowse, model.CommandStatusDone, d2)
+	seedCommand(t, db, "prod", "lobby-1", model.CommandTypeBCDirectoryResync, model.CommandStatusExpired, d2)
+	seedCommand(t, db, "prod", "lobby-2", model.CommandTypeFsBrowse, model.CommandStatusPending, d2)
 
 	res, err := svc.Analytics(repository.CommandFilter{
 		From: time.Date(2026, 5, 25, 0, 0, 0, 0, time.UTC),
@@ -105,7 +105,7 @@ func TestObserveAnalyticsAggregates(t *testing.T) {
 		t.Fatalf("total 应 5，实际 %d", res.Total)
 	}
 	// byType 降序：ingest-plugins(3) 在前。
-	if res.ByType[0].Type != model.CommandTypeIngestPlugins || res.ByType[0].Count != 3 {
+	if res.ByType[0].Type != model.CommandTypeFsBrowse || res.ByType[0].Count != 3 {
 		t.Fatalf("byType 首项应 ingest-plugins=3，实际 %+v", res.ByType)
 	}
 	// byStatus：done=2、failed=1、expired=1、pending=1。
@@ -172,7 +172,7 @@ func TestObserveServerTopN(t *testing.T) {
 		count := 12 - i
 		server := string(rune('a'+i)) + "-srv"
 		for j := 0; j < count; j++ {
-			seedCommand(t, db, "prod", server, model.CommandTypeIngestPlugins, model.CommandStatusDone, at)
+			seedCommand(t, db, "prod", server, model.CommandTypeFsBrowse, model.CommandStatusDone, at)
 		}
 	}
 	res, err := svc.Analytics(repository.CommandFilter{From: at.Add(-time.Hour), To: at.Add(time.Hour)})

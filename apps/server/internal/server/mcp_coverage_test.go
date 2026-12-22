@@ -65,78 +65,57 @@ type mcpCoverageOperation struct {
 // 路由构造只取方法值，不调用零值处理器；Web 使用非空 404 处理器避免未命中路径 panic。
 func mcpCoverageTestHandlers() Handlers {
 	return Handlers{
-		Namespace:            &handler.NamespaceHandler{},
-		Env:                  &handler.EnvHandler{},
-		V2:                   &handler.V2ControlPlaneHandler{},
-		V2Metrics:            &handler.V2MetricsHandler{},
-		V2Health:             &handler.V2HealthHandler{},
-		V2Sched:              &handler.V2SchedHandler{},
-		V2Connection:         &handler.V2ConnectionHandler{},
-		V2Message:            &handler.V2MessageHandler{},
-		V2Roster:             &handler.V2RosterHandler{},
-		V2ConnectionAdmin:    &handler.V2ConnectionAdminHandler{},
-		V2MessageAdmin:       &handler.V2MessageAdminHandler{},
-		V2Archive:            &handler.V2ArchiveHandler{},
-		V2ConfigCenter:       &handler.V2ConfigCenterHandler{},
-		V2Assets:             &handler.V2AssetsHandler{},
-		V2AgentSettings:      &handler.V2AgentSettingsHandler{},
-		AgentSettings:        &handler.AgentSettingsHandler{},
-		Delivery:             &handler.DeliveryAdminHandler{},
-		DeliveryStream:       &handler.DeliveryStreamHandler{},
-		DeliveryAgent:        &handler.DeliveryAgentHandler{},
-		SchedDecision:        &handler.SchedDecisionAdminHandler{},
-		Config:               &handler.ConfigHandler{},
-		File:                 &handler.FileHandler{},
-		OverrideSet:          &handler.OverrideSetHandler{},
-		Agent:                &handler.AgentHandler{},
-		Stream:               &handler.StreamHandler{},
-		Instance:             &handler.InstanceHandler{},
-		Topology:             &handler.TopologyHandler{},
-		Zone:                 &handler.ZoneHandler{},
-		Scheduling:           &handler.SchedulingHandler{},
-		Audit:                &handler.AuditHandler{},
-		Alert:                &handler.AlertHandler{},
-		AlertEvent:           &handler.AlertEventHandler{},
-		Metric:               &handler.MetricHandler{},
-		System:               &handler.SystemHandler{},
-		Observability:        &handler.ObservabilityHandler{},
-		CommandObserve:       &handler.CommandObserveHandler{},
-		Update:               &handler.UpdateHandler{},
-		Auth:                 &handler.AuthHandler{},
-		APIKey:               &handler.APIKeyHandler{},
-		MCPOAuth:             &handler.MCPOAuthHandler{},
-		MCPConfig:            &handler.MCPConfigHandler{},
-		MCPProtocol:          &MCPProtocolHandler{},
-		MCPInvocation:        &handler.MCPInvocationHandler{},
-		Approval:             &handler.ApprovalHandler{},
-		Notification:         &handler.NotificationHandler{},
-		Command:              &handler.CommandHandler{},
-		Browse:               &handler.BrowseHandler{},
-		Asset:                &handler.AssetHandler{},
-		FileSync:             &handler.FileSyncHandler{},
-		AgentLog:             &handler.AgentLogHandler{},
-		ReverseFetchTask:     &handler.ReverseFetchTaskHandler{},
-		ReverseFetchRule:     &handler.ReverseFetchIgnoreRuleHandler{},
-		Settings:             &handler.SettingsHandler{},
-		ReversibleOp:         &handler.ReversibleOperationHandler{},
-		ConfigDeliveryExport: &handler.ConfigDeliveryExportHandler{},
+		Namespace:         &handler.NamespaceHandler{},
+		Env:               &handler.EnvHandler{},
+		V2:                &handler.V2ControlPlaneHandler{},
+		V2Metrics:         &handler.V2MetricsHandler{},
+		V2Health:          &handler.V2HealthHandler{},
+		V2Sched:           &handler.V2SchedHandler{},
+		V2Connection:      &handler.V2ConnectionHandler{},
+		V2Message:         &handler.V2MessageHandler{},
+		V2Roster:          &handler.V2RosterHandler{},
+		V2ConnectionAdmin: &handler.V2ConnectionAdminHandler{},
+		V2MessageAdmin:    &handler.V2MessageAdminHandler{},
+		V2Archive:         &handler.V2ArchiveHandler{},
+		V2AgentSettings:   &handler.V2AgentSettingsHandler{},
+		AgentSettings:     &handler.AgentSettingsHandler{},
+		SchedDecision:     &handler.SchedDecisionAdminHandler{},
+		Agent:             &handler.AgentHandler{},
+		Stream:            &handler.StreamHandler{},
+		Instance:          &handler.InstanceHandler{},
+		Topology:          &handler.TopologyHandler{},
+		Zone:              &handler.ZoneHandler{},
+		Scheduling:        &handler.SchedulingHandler{},
+		Audit:             &handler.AuditHandler{},
+		Alert:             &handler.AlertHandler{},
+		AlertEvent:        &handler.AlertEventHandler{},
+		Metric:            &handler.MetricHandler{},
+		System:            &handler.SystemHandler{},
+		Observability:     &handler.ObservabilityHandler{},
+		CommandObserve:    &handler.CommandObserveHandler{},
+		Update:            &handler.UpdateHandler{},
+		Auth:              &handler.AuthHandler{},
+		APIKey:            &handler.APIKeyHandler{},
+		MCPOAuth:          &handler.MCPOAuthHandler{},
+		MCPConfig:         &handler.MCPConfigHandler{},
+		MCPProtocol:       &MCPProtocolHandler{},
+		MCPInvocation:     &handler.MCPInvocationHandler{},
+		Approval:          &handler.ApprovalHandler{},
+		Notification:      &handler.NotificationHandler{},
+		Command:           &handler.CommandHandler{},
+		Browse:            &handler.BrowseHandler{},
+		FileSync:          &handler.FileSyncHandler{},
+		AgentLog:          &handler.AgentLogHandler{},
+		Settings:          &handler.SettingsHandler{},
 		Web: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 		}),
 	}
 }
 
-// mcpCoverageWalkRoutes 在配置下发开启的完整装配态执行真实 chi.Walk。
+// mcpCoverageWalkRoutes 在完整装配态执行真实 chi.Walk。
 func mcpCoverageWalkRoutes(t *testing.T) map[string]struct{} {
 	t.Helper()
-	oldDelivery := ConfigDeliveryFeatureEnabled()
-	oldReadOnly := ConfigDeliveryReadOnlyGatewayEnabled()
-	SetConfigDeliveryFeature(true)
-	SetConfigDeliveryReadOnlyGateway(false)
-	t.Cleanup(func() {
-		SetConfigDeliveryFeature(oldDelivery)
-		SetConfigDeliveryReadOnlyGateway(oldReadOnly)
-	})
 	routes, ok := NewRouter(mcpCoverageTestHandlers(), "coverage-agent-token", nil, nil, nil).(chi.Routes)
 	if !ok {
 		t.Fatal("NewRouter 未返回 chi.Routes，无法执行路由覆盖核对")
@@ -180,10 +159,6 @@ func mcpCoverageApprovalRegistry() *authz.ApprovalRegistry {
 }
 
 func mcpCoverageRouteMode(routeKey string) string {
-	// 校验与迁移导出虽然使用 POST，但不改变业务对象；退役接口在统计中单列。
-	if routeKey == "POST /admin/v2/config-files/{id}/validate" || routeKey == "POST /admin/v1/export/config-delivery" {
-		return "读"
-	}
 	descriptor, ok := adminRouteCatalog[routeKey]
 	if !ok {
 		return "未知"
@@ -255,7 +230,6 @@ func TestMCPManagementCoverageRoutes(t *testing.T) {
 	}
 	sort.Strings(catalogOnly)
 	wantCatalogOnly := []string{
-		"GET /admin/v1/reverse-fetch/tasks/{id}/conflicts/grants/{grantId}/consume",
 		"PATCH /admin/v1/namespaces/{code}",
 	}
 	if strings.Join(catalogOnly, "\n") != strings.Join(wantCatalogOnly, "\n") {
@@ -273,14 +247,11 @@ func TestMCPManagementCoverageRoutes(t *testing.T) {
 
 // TestMCPManagementCoverageTools 验证工具登记、主体配置可见性、真实注册路径和未登记注册痕迹。
 func TestMCPManagementCoverageTools(t *testing.T) {
-	oldDelivery := ConfigDeliveryFeatureEnabled()
 	oldProduction := auth.MCPProductionModeEnabled()
 	oldDecide := auth.MCPApprovalDecideEnabled()
-	SetConfigDeliveryFeature(true)
 	auth.SetMCPProductionMode(false)
 	auth.SetMCPApprovalDecide(true)
 	t.Cleanup(func() {
-		SetConfigDeliveryFeature(oldDelivery)
 		auth.SetMCPProductionMode(oldProduction)
 		auth.SetMCPApprovalDecide(oldDecide)
 	})
@@ -332,8 +303,8 @@ func TestMCPManagementCoverageTools(t *testing.T) {
 			t.Fatalf("profile=%s 存在未登记工具注册尝试：%v", profile, got)
 		}
 	}
-	if got := len(mcpToolCatalog); got != 259 {
-		t.Fatalf("登记工具数 %d 与逐项核实的工具数 259 不一致，请先核对业务映射", got)
+	if got := len(mcpToolCatalog); got != 151 {
+		t.Fatalf("登记工具数 %d 与逐项核实的工具数 151 不一致，请先核对业务映射", got)
 	}
 	t.Logf("FR-289 工具基线：%d 项；observer/automation 真实注册均与目录一致", len(mcpToolCatalog))
 }
@@ -410,12 +381,6 @@ func TestMCPManagementCoverageOperations(t *testing.T) {
 		if _, exists := seen[kind]; !exists {
 			t.Errorf("审批注册表中存在未分类的操作：%s", kind)
 		}
-	}
-	if authz.OperationAgentCommandDirectoryResync != authz.OperationAgentCommandResync {
-		t.Fatal("目录重同步别名必须与普通重同步共用 operation kind")
-	}
-	if _, registered := registry.Descriptor(authz.OperationSensitiveFileContentRead); registered {
-		t.Fatal("历史敏感文件 operation 不应凭测试装配被误报为生产已登记")
 	}
 	t.Logf("FR-289 operation 基线：%d 项，真实 registry 已核对；未覆盖项均有明确状态和理由", len(seen))
 }
@@ -575,18 +540,6 @@ func formatMCPCountMap(values map[string]int) string {
 
 var mcpCoverageOperations = []mcpCoverageOperation{
 	{Domain: "归档", Status: "covered", Kind: authz.OperationArchiveJobRetry, Tool: "beacon.archive.jobs.retry", Reason: "冻结失败作业，恢复前复核状态和并发约束。"},
-	{Domain: "文件资产", Status: "covered", Kind: authz.OperationAssetRescan, Tool: "beacon.assets.index.rescan", Reason: "审批冻结待重扫的服务器集合，执行前复核范围。"},
-	{Domain: "文件资产", Status: "covered", Kind: authz.OperationAssetSensitiveRulesUpdate, Tool: "beacon.assets.sensitive-rules.update", Reason: "以原策略版本和明确目标提交敏感路径规则更新。"},
-	{Domain: "配置中心", Status: "covered", Kind: authz.OperationConfigFileTrash, Tool: "beacon.config.files.trash", Reason: "仅将确定的文件移入回收站，冻结版本与范围。"},
-	{Domain: "配置中心", Status: "covered", Kind: authz.OperationConfigFileRestore, Tool: "beacon.config.files.restore", Reason: "审批后由配置中心校验同名冲突再恢复。"},
-	{Domain: "配置中心", Status: "covered", Kind: authz.OperationConfigFilePurge, Tool: "beacon.config.files.purge", Reason: "仅对回收站内已核对的文件执行不可逆清理。"},
-	{Domain: "配置中心", Status: "covered", Kind: authz.OperationConfigVersionRollback, Tool: "beacon.config.versions.rollback", Reason: "按版本主键申请回退，不使用展示名寻址。"},
-	{Domain: "delivery", Status: "covered", Kind: authz.OperationDeliveryApprove, Tool: "beacon.delivery.order.submit", Reason: "交付单提交审批申请已有显式 MCP 工具。"},
-	{Domain: "delivery", Status: "covered", Kind: authz.OperationDeliveryResume, Tool: "beacon.delivery.order.resume", Reason: "失败批次继续申请已有显式 MCP 工具。"},
-	{Domain: "delivery", Status: "covered", Kind: authz.OperationDeliveryConfirmBatch, Tool: "beacon.delivery.batch.confirm", Reason: "交付批次确认申请已有显式 MCP 工具。"},
-	{Domain: "delivery", Status: "covered", Kind: authz.OperationDeliveryRollback, Tool: "beacon.delivery.order.rollback", Reason: "整单或目标子集回滚申请已有显式 MCP 工具。"},
-	{Domain: "delivery", Status: "covered", Kind: authz.OperationDeliveryRollbackFinish, Tool: "beacon.delivery.rollback.finish", Reason: "回滚结束申请已有显式 MCP 工具。"},
-	{Domain: "delivery", Status: "covered", Kind: authz.OperationDeliveryDraftDelete, Tool: "beacon.delivery.order.delete", Reason: "草稿删除申请已有显式 MCP 工具。"},
 	{Domain: "身份", Status: "covered", Kind: authz.OperationIdentityApprove, Tool: "beacon.identity.agent.approve", Reason: "身份确认申请已有显式 MCP 工具。"},
 	{Domain: "身份", Status: "covered", Kind: authz.OperationIdentityUnbind, Tool: "beacon.identity.agent.unbind", Reason: "身份解绑申请已有显式 MCP 工具。"},
 	{Domain: "身份", Status: "covered", Kind: authz.OperationIdentityResolveConflict, Tool: "beacon.identity.agent.resolve-conflict", Reason: "身份冲突处置申请已有显式 MCP 工具。"},
@@ -613,34 +566,7 @@ var mcpCoverageOperations = []mcpCoverageOperation{
 	{Domain: "系统", Status: "covered", Kind: authz.OperationSystemUpdateRollback, Tool: "beacon.system.update.rollback", Reason: "控制面回滚申请已有显式 MCP 工具。"},
 	{Domain: "系统", Status: "covered", Kind: authz.OperationSettingsDangerous, Tool: "beacon.system.settings.update-dangerous", Reason: "高影响设置申请已有显式 MCP 工具。"},
 	{Domain: "Agent设置", Status: "covered", Kind: authz.OperationAgentSettingsDangerous, Tool: "beacon.agent.settings.update-dangerous", Reason: "含高危键的整批提交进入统一申请与执行流程。"},
-	{Domain: "配置", Status: "covered", Kind: authz.OperationConfigPublish, Tool: "beacon.config.publish", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "配置", Status: "covered", Kind: authz.OperationConfigRollback, Tool: "beacon.config.rollback", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "配置", Status: "covered", Kind: authz.OperationConfigGrayPublish, Tool: "beacon.config.gray.publish", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "配置", Status: "covered", Kind: authz.OperationConfigGrayPromote, Tool: "beacon.config.gray.promote", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "配置", Status: "covered", Kind: authz.OperationConfigDelete, Tool: "beacon.config.delete", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "配置", Status: "covered", Kind: authz.OperationConfigBatchDelete, Tool: "beacon.config.batch.delete", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "配置", Status: "covered", Kind: authz.OperationConfigBatchDisable, Tool: "beacon.config.batch.disable", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "配置", Status: "covered", Kind: authz.OperationConfigBatchEnable, Tool: "beacon.config.batch.enable", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "文件", Status: "covered", Kind: authz.OperationFilePublish, Tool: "beacon.files.publish", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "文件", Status: "covered", Kind: authz.OperationFileRollback, Tool: "beacon.files.rollback", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "文件", Status: "covered", Kind: authz.OperationFileDelete, Tool: "beacon.files.delete", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "文件", Status: "covered", Kind: authz.OperationFileCreate, Tool: "beacon.files.create", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "文件", Status: "covered", Kind: authz.OperationFileImport, Tool: "beacon.files.import", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "文件", Status: "covered", Kind: authz.OperationFileBatchDelete, Tool: "beacon.files.batch.delete", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "文件", Status: "covered", Kind: authz.OperationFileBatchDisable, Tool: "beacon.files.batch.disable", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "文件", Status: "covered", Kind: authz.OperationFileBatchEnable, Tool: "beacon.files.batch.enable", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "覆盖集", Status: "covered", Kind: authz.OperationOverrideSetPublish, Tool: "beacon.override-sets.publish", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "覆盖集", Status: "covered", Kind: authz.OperationOverrideSetRollback, Tool: "beacon.override-sets.rollback", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
-	{Domain: "覆盖集", Status: "covered", Kind: authz.OperationOverrideSetDelete, Tool: "beacon.override-sets.delete", Reason: "该 operation 已登记显式 MCP 工具并走对应审批申请服务。"},
 	{Domain: "Agent命令", Status: "historical", Kind: authz.OperationAgentCommandTailLogs, Tool: "", Reason: "仅保留旧票据执行；新请求按现有服务直读并强审计，MCP 只返回状态与统计。"},
-	{Domain: "Agent命令", Status: "covered", Kind: authz.OperationAgentCommandFSBrowse, Tool: "beacon.assets.preview.request", Reason: "文件资产预览申请使用该已登记 operation。"},
-	{Domain: "Agent命令", Status: "covered", Kind: authz.OperationAgentCommandResync, Tool: "beacon.agent.server.resync", Reason: "在线实例重同步申请已有显式 MCP 工具。"},
-	{Domain: "Agent命令", Status: "covered", Kind: authz.OperationAgentCommandReverseScan, Tool: "beacon.transfer.reverse-fetch.scan", Reason: "对明确目标发起受控扫描。"},
-	{Domain: "Agent命令", Status: "covered", Kind: authz.OperationAgentCommandReverseSubmit, Tool: "beacon.transfer.reverse-fetch.submit", Reason: "提交已核对的抓取任务，不回传敏感内容。"},
-	{Domain: "Agent命令", Status: "covered", Kind: authz.OperationAgentCommandReverseResolve, Tool: "beacon.transfer.reverse-fetch.resolve", Reason: "只对冻结目标处理冲突。"},
-	{Domain: "Agent命令", Status: "covered", Kind: authz.OperationAgentCommandImprint, Tool: "beacon.transfer.imprint.request", Reason: "申请受管配置的拓印，不读取任意文件。"},
-	{Domain: "Agent命令", Status: "covered", Kind: authz.OperationAgentCommandImprintConfirm, Tool: "beacon.transfer.imprint.confirm", Reason: "按已复核的差异确认拓印。"},
+	{Domain: "Agent命令", Status: "historical", Kind: authz.OperationAgentCommandFSBrowse, Tool: "", Reason: "仅保留旧票据回放；新的浏览请求走直读与专项审计。"},
 	{Domain: "历史/敏感内容", Status: "covered", Kind: authz.OperationMessagePayloadRead, Tool: "beacon.messages.payload.request", Reason: "消息正文申请使用该 operation；MCP 响应不返回正文。"},
-	{Domain: "历史/敏感内容", Status: "unregistered", Kind: authz.OperationSensitiveFileContentRead, Tool: "", Reason: "该历史 operation 没有生产 ApprovalRegistry 适配器，也没有 MCP 工具；显式记录为未登记，不得误报为已覆盖。"},
-	{Domain: "配置/敏感内容", Status: "restricted", Kind: authz.OperationSensitiveConfigPlaintextRead, Tool: "", Reason: "MCP 只提供受限元数据，敏感配置明文不进入工具响应。"},
 }

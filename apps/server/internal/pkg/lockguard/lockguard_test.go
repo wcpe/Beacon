@@ -35,7 +35,7 @@ func openGuardTestDB(t *testing.T) *gorm.DB {
 	}
 	db.Logger = db.Logger.LogMode(logger.Silent)
 	t.Cleanup(func() { store.Close(db) })
-	if err := db.AutoMigrate(&model.ChangeOrder{}); err != nil {
+	if err := db.AutoMigrate(&model.AuditLog{}); err != nil {
 		t.Fatalf("建表失败: %v", err)
 	}
 	return db
@@ -60,7 +60,7 @@ func TestGuardDetectsViolationAndStaysSilentWhenOutOfLock(t *testing.T) {
 
 	// ① 校准-反：不持锁的 DB 访问必须零违规，且探针确实被触发（判据非空洞）。
 	var n int64
-	if err := db.Model(&model.ChangeOrder{}).Count(&n).Error; err != nil {
+	if err := db.Model(&model.AuditLog{}).Count(&n).Error; err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}
 	if w.Accesses() == 0 {
@@ -72,7 +72,7 @@ func TestGuardDetectsViolationAndStaysSilentWhenOutOfLock(t *testing.T) {
 
 	// ② 校准-正：持锁期间发起 DB 访问必须被捕获。
 	mu.Lock()
-	if err := db.Model(&model.ChangeOrder{}).Count(&n).Error; err != nil {
+	if err := db.Model(&model.AuditLog{}).Count(&n).Error; err != nil {
 		mu.Unlock()
 		t.Fatalf("持锁查询失败: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestGuardDetectsViolationAndStaysSilentWhenOutOfLock(t *testing.T) {
 
 	// 锁已释放，违规计数不再增长（证明判据跟随持有状态而非粘滞）。
 	before := w.Violations()
-	_ = db.Model(&model.ChangeOrder{}).Count(&n).Error
+	_ = db.Model(&model.AuditLog{}).Count(&n).Error
 	if w.Violations() != before {
 		t.Fatalf("解锁后不应再有违规，实际从 %d 增至 %d", before, w.Violations())
 	}
@@ -94,7 +94,7 @@ func TestGuardDetectsViolationAndStaysSilentWhenOutOfLock(t *testing.T) {
 	// ③ 开关关闭：不计数、不判定（生产默认关，避免热路径开销与日志噪声）。
 	SetEnabled(false)
 	mu.Lock()
-	_ = db.Model(&model.ChangeOrder{}).Count(&n).Error
+	_ = db.Model(&model.AuditLog{}).Count(&n).Error
 	mu.Unlock()
 	if w.Violations() != before {
 		t.Fatalf("观测关闭时不应判定违规，实际 %d → %d", before, w.Violations())
@@ -132,7 +132,7 @@ func TestGuardAttributesViolationToOwningGoroutineOnly(t *testing.T) {
 		defer close(done)
 		// B：自身未持锁（锁在 A 手上），做 DB 访问必须**不被判违规**，且不被阻塞太久。
 		var n int64
-		if err := db.Model(&model.ChangeOrder{}).Count(&n).Error; err != nil {
+		if err := db.Model(&model.AuditLog{}).Count(&n).Error; err != nil {
 			t.Errorf("B 查询失败: %v", err)
 		}
 	}()
@@ -152,7 +152,7 @@ func TestGuardAttributesViolationToOwningGoroutineOnly(t *testing.T) {
 	// 反证：A 自己持锁做 DB 访问时仍必须被抓到（排除「归属判定恒假」导致上面零违规的原因）。
 	mu.Lock()
 	var n int64
-	_ = db.Model(&model.ChangeOrder{}).Count(&n).Error
+	_ = db.Model(&model.AuditLog{}).Count(&n).Error
 	mu.Unlock()
 	if w.Violations() == 0 {
 		t.Fatal("持锁者本人的 DB 访问必须被判违规（否则归属判定恒假、上面的零违规无意义）")
@@ -177,24 +177,24 @@ func TestGuardWrapsAllSixProcessors(t *testing.T) {
 		run  func() error
 	}{
 		{"Create", func() error {
-			return db.Create(&model.ChangeOrder{Title: "探针", Status: model.ChangeOrderStatusDraft}).Error
+			return db.Create(&model.AuditLog{NamespaceCode: "prod", Operator: "o", Action: "probe", TargetType: "probe", TargetRef: "r", Result: model.ResultOK}).Error
 		}},
 		{"Query", func() error {
-			var one model.ChangeOrder
+			var one model.AuditLog
 			return db.First(&one).Error
 		}},
 		{"Update", func() error {
-			return db.Model(&model.ChangeOrder{}).Where("1 = 1").Update("title", "改").Error
+			return db.Model(&model.AuditLog{}).Where("1 = 1").Update("operator", "改").Error
 		}},
 		{"Delete", func() error {
-			return db.Where("title = ?", "改").Delete(&model.ChangeOrder{}).Error
+			return db.Where("operator = ?", "改").Delete(&model.AuditLog{}).Error
 		}},
 		{"Raw", func() error {
 			var n int64
-			return db.Raw("SELECT count(*) FROM change_order").Scan(&n).Error
+			return db.Raw("SELECT count(*) FROM audit_log").Scan(&n).Error
 		}},
 		{"Row", func() error {
-			row := db.Model(&model.ChangeOrder{}).Limit(1).Row()
+			row := db.Model(&model.AuditLog{}).Limit(1).Row()
 			if row == nil {
 				return nil
 			}

@@ -189,7 +189,7 @@ func TestNotificationHookOnWorkerFinish(t *testing.T) {
 	}
 
 	// 失败路径：注册恒失败适配器覆盖默认成功适配器，领域错误一次即终态。
-	svc.registry.Register(authz.OperationDeliveryApprove, authz.TransactionalAdapterFunc(func(_ *gorm.DB, _ authz.ApprovalRequest, _ authz.Permit) (func(), error) {
+	svc.registry.Register(authz.OperationServerArchive, authz.TransactionalAdapterFunc(func(_ *gorm.DB, _ authz.ApprovalRequest, _ authz.Permit) (func(), error) {
 		return nil, errors.New("目标实例已离线")
 	}))
 	failReq, err := svc.Request(approvalOp("notif-finish-fail"), nil, auth.HumanPrincipal("alice"), "127.0.0.1")

@@ -118,8 +118,8 @@ func TestConnPoolTransactionFailsFastWhenPoolExhausted(t *testing.T) {
 
 	start := time.Now()
 	err := f.db.Transaction(func(tx *gorm.DB) error {
-		return tx.Create(&model.AuditLog{NamespaceCode: "ns", Operator: "o", Action: model.ActionConfigPublish,
-			TargetType: model.TargetTypeConfig, TargetRef: "r", Result: model.ResultOK}).Error
+		return tx.Create(&model.AuditLog{NamespaceCode: "ns", Operator: "o", Action: model.ActionServerArchive,
+			TargetType: model.TargetTypeServer, TargetRef: "r", Result: model.ResultOK}).Error
 	})
 	elapsed := time.Since(start)
 
@@ -150,8 +150,8 @@ func TestConnPoolLongTransactionNotKilled(t *testing.T) {
 	err := f.db.Transaction(func(tx *gorm.DB) error {
 		// 模拟长事务：睡足 1.2s，远超 200ms 的取连接预算。
 		time.Sleep(1200 * time.Millisecond)
-		return tx.Create(&model.AuditLog{NamespaceCode: "ns", Operator: "o", Action: model.ActionConfigPublish,
-			TargetType: model.TargetTypeConfig, TargetRef: "r", Result: model.ResultOK}).Error
+		return tx.Create(&model.AuditLog{NamespaceCode: "ns", Operator: "o", Action: model.ActionServerArchive,
+			TargetType: model.TargetTypeServer, TargetRef: "r", Result: model.ResultOK}).Error
 	})
 	if err != nil {
 		t.Fatalf("长事务在事务寿命预算内应成功，实际失败（疑似把取连接预算误用到事务寿命上）: %v", err)
@@ -205,8 +205,8 @@ func TestConnPoolDoesNotExtendCallerDeadlineForTransaction(t *testing.T) {
 
 	start := time.Now()
 	err := f.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return tx.Create(&model.AuditLog{NamespaceCode: "ns", Operator: "o", Action: model.ActionConfigPublish,
-			TargetType: model.TargetTypeConfig, TargetRef: "r", Result: model.ResultOK}).Error
+		return tx.Create(&model.AuditLog{NamespaceCode: "ns", Operator: "o", Action: model.ActionServerArchive,
+			TargetType: model.TargetTypeServer, TargetRef: "r", Result: model.ResultOK}).Error
 	})
 	elapsed := time.Since(start)
 
@@ -228,8 +228,8 @@ func TestConnPoolNoConnectionLeak(t *testing.T) {
 
 	for i := 0; i < 30; i++ {
 		if err := f.db.Transaction(func(tx *gorm.DB) error {
-			return tx.Create(&model.AuditLog{NamespaceCode: "ns", Operator: "o", Action: model.ActionConfigPublish,
-				TargetType: model.TargetTypeConfig, TargetRef: "r", Result: model.ResultOK}).Error
+			return tx.Create(&model.AuditLog{NamespaceCode: "ns", Operator: "o", Action: model.ActionServerArchive,
+				TargetType: model.TargetTypeServer, TargetRef: "r", Result: model.ResultOK}).Error
 		}); err != nil {
 			t.Fatalf("第 %d 轮事务失败: %v", i, err)
 		}
@@ -322,8 +322,8 @@ func TestConnPoolCoversAllGORMPaths(t *testing.T) {
 	if err := db.AutoMigrate(&model.AuditLog{}); err != nil {
 		t.Fatalf("AutoMigrate 失败: %v", err)
 	}
-	row := &model.AuditLog{NamespaceCode: "ns", Operator: "o", Action: model.ActionConfigPublish,
-		TargetType: model.TargetTypeConfig, TargetRef: "r", Result: model.ResultOK}
+	row := &model.AuditLog{NamespaceCode: "ns", Operator: "o", Action: model.ActionServerArchive,
+		TargetType: model.TargetTypeServer, TargetRef: "r", Result: model.ResultOK}
 	_ = db.Create(row).Error
 	var one model.AuditLog
 	_ = db.First(&one, row.ID).Error

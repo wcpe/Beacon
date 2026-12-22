@@ -50,16 +50,16 @@ func TestHTTPMetricsMiddlewareRecordsRouteTemplate(t *testing.T) {
 	obs := &recordingObserver{}
 	r := chi.NewRouter()
 	r.Use(httpMetricsMiddleware(obs))
-	r.Get("/admin/v2/config-files/{id}", func(w http.ResponseWriter, _ *http.Request) {
+	r.Get("/admin/v2/servers/{id}", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	if got := doGet(t, r, "/admin/v2/config-files/7f3a-real-uuid").Code; got != http.StatusOK {
+	if got := doGet(t, r, "/admin/v2/servers/7f3a-real-uuid").Code; got != http.StatusOK {
 		t.Fatalf("状态码 = %d，期望 200", got)
 	}
 	call := obs.onlyCall(t)
-	if call.route != "/admin/v2/config-files/{id}" {
-		t.Fatalf("route 标签 = %q，期望路由模板 %q", call.route, "/admin/v2/config-files/{id}")
+	if call.route != "/admin/v2/servers/{id}" {
+		t.Fatalf("route 标签 = %q，期望路由模板 %q", call.route, "/admin/v2/servers/{id}")
 	}
 	if call.method != http.MethodGet || call.status != http.StatusOK {
 		t.Fatalf("方法 / 状态 = %s / %d，期望 GET / 200", call.method, call.status)
@@ -74,7 +74,7 @@ func TestHTTPMetricsMiddlewareRecordsUnmatchedRoute(t *testing.T) {
 	r.Use(httpMetricsMiddleware(obs))
 	r.Get("/only", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 
-	if got := doGet(t, r, "/admin/v2/config-files/7f3a-real-uuid").Code; got != http.StatusNotFound {
+	if got := doGet(t, r, "/admin/v2/servers/7f3a-real-uuid").Code; got != http.StatusNotFound {
 		t.Fatalf("状态码 = %d，期望 404", got)
 	}
 	call := obs.onlyCall(t)
@@ -135,10 +135,10 @@ func TestHTTPMetricsMiddlewareRecordsNon2xx(t *testing.T) {
 				next.ServeHTTP(w, req)
 			})
 		})
-		r.Get("/config-files/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+		r.Get("/servers/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	})
 
-	if got := doGet(t, r, "/admin/v2/config-files/7f3a-real-uuid").Code; got != http.StatusUnauthorized {
+	if got := doGet(t, r, "/admin/v2/servers/7f3a-real-uuid").Code; got != http.StatusUnauthorized {
 		t.Fatalf("状态码 = %d，期望 401", got)
 	}
 	call := obs.onlyCall(t)

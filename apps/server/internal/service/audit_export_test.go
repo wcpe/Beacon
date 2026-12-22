@@ -20,8 +20,8 @@ import (
 func seedAuditDetail(t *testing.T, db *gorm.DB, operator, detail string, at time.Time) {
 	t.Helper()
 	if err := db.Create(&model.AuditLog{
-		NamespaceCode: "prod", Operator: operator, Action: model.ActionConfigPublish,
-		TargetType: model.TargetTypeConfig, TargetRef: "prod/__GLOBAL__/app.yml@global:",
+		NamespaceCode: "prod", Operator: operator, Action: model.ActionServerArchive,
+		TargetType: model.TargetTypeServer, TargetRef: "prod/__GLOBAL__/app.yml@global:",
 		Detail: detail, Result: model.ResultOK, CreatedAt: at,
 	}).Error; err != nil {
 		t.Fatalf("写审计失败: %v", err)

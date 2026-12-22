@@ -241,7 +241,7 @@ func TestReadCommandRejectsUnavailableCommand(t *testing.T) {
 		name string
 		cmd  *model.AgentCommand
 	}{
-		{name: "类型不符", cmd: &model.AgentCommand{NamespaceCode: "prod", ServerID: "lobby-1", Type: model.CommandTypeIngestPlugins, Status: model.CommandStatusDone, LogContent: `[]`}},
+		{name: "类型不符", cmd: &model.AgentCommand{NamespaceCode: "prod", ServerID: "lobby-1", Type: model.CommandTypeFsBrowse, Status: model.CommandStatusDone, LogContent: `[]`}},
 	}
 	for _, tc := range cases {
 		if err := db.Create(tc.cmd).Error; err != nil {
