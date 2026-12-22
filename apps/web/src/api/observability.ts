@@ -14,7 +14,8 @@ import type {
   Paged,
 } from '@beacon/contracts'
 
-import { buildQuery, fetchAllPagedItems, request, type ColdListResult } from './http'
+import { ApiClientError, buildQuery, fetchAllPagedItems, request, type ColdListResult } from './http'
+import { fetchAdmin } from './session'
 
 // ---- 命令观测（/commands）----
 
@@ -96,17 +97,8 @@ export async function exportAudits(format: 'csv' | 'json', query: AuditQuery = {
   filters.page = undefined
   filters.size = undefined
   const path = `/admin/v1/audits/export${buildQuery({ format, ...filters })}`
-  const { clearAuth, currentToken, notifyUnauthorized } = await import('../state/auth')
-  const { ApiClientError } = await import('./cluster')
-  const headers: Record<string, string> = {}
-  const token = currentToken()
-  if (token !== '') {
-    headers.Authorization = `Bearer ${token}`
-  }
-  const response = await fetch(path, { method: 'GET', headers })
+  const response = await fetchAdmin(path, { method: 'GET' })
   if (response.status === 401) {
-    clearAuth()
-    notifyUnauthorized()
     throw new ApiClientError(401, 'ADMIN_UNAUTHORIZED', '缺少或非法的登录令牌')
   }
   if (!response.ok) {

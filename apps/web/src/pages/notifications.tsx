@@ -37,6 +37,7 @@ import {
   notificationTitle,
 } from '../features/notifications/present'
 import { notifyError, notifySuccess } from '../lib/notify'
+import { retryQueryOnce } from '../lib/query-retry'
 
 const PAGE_SIZE = 15
 
@@ -64,7 +65,7 @@ export default function NotificationsPage() {
     queryKey: ['notifications', 'list', 'page', status, type, page],
     queryFn: () => fetchNotifications({ status, type, page, pageSize: PAGE_SIZE }),
     placeholderData: keepPreviousData,
-    retry: 1,
+    retry: retryQueryOnce,
   })
 
   const rows = useMemo(() => query.data?.items ?? [], [query.data])

@@ -1,6 +1,6 @@
 // 页眉用户菜单（FR-179 + FR-187）：头像触发下拉，展示名/角色与登出。
 // 登出 = POST /admin/v1/auth/logout（记审计）+ 清本地令牌 → 跳登录；令牌无状态，
-// 即便登出审计失败也照常清本地令牌，故用 onSettled 统一收尾。
+// 即便登出审计失败也照常清本地令牌，但不重复处理已失效或已更换的登录态。
 import { useTranslation } from 'react-i18next'
 import { useMutation } from '@tanstack/react-query'
 import { ChevronDown, LogOut } from 'lucide-react'
@@ -17,7 +17,7 @@ import {
 } from '@beacon/ui'
 
 import { logout } from '../api/auth'
-import { clearAuth, useAuth } from '../state/auth'
+import { clearAuth, currentAuth, useAuth } from '../state/auth'
 
 function avatarGlyph(name: string): string {
   const trimmed = name.trim()
@@ -34,10 +34,17 @@ export default function OperatorMenu() {
   const displayName = operator === '' ? 'admin' : operator
 
   const logoutMut = useMutation({
-    mutationFn: () => logout(),
-    onSettled: () => {
-      clearAuth()
-      void navigate('/login', { replace: true })
+    mutationFn: async () => {
+      const session = currentAuth()
+      try {
+        await logout()
+      } finally {
+        // 本次或其他请求的 401 可能已跳登录，甚至已经完成了下一次登录。
+        if (currentAuth() === session) {
+          clearAuth()
+          void navigate('/login', { replace: true })
+        }
+      }
     },
   })
 

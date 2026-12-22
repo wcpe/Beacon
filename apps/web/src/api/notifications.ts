@@ -12,7 +12,7 @@ import type {
 } from '@beacon/contracts'
 
 import { ApiClientError, buildQuery, request } from './http'
-import { clearAuth, currentToken, notifyUnauthorized } from '../state/auth'
+import { fetchAdmin } from './session'
 
 export type { NotificationChangedEvent, NotificationItem } from '@beacon/contracts'
 
@@ -80,17 +80,10 @@ async function readNotificationEventStream(
   signal: AbortSignal,
 ): Promise<void> {
   try {
-    const headers: Record<string, string> = { Accept: 'text/event-stream' }
-    const token = currentToken()
-    if (token !== '') {
-      headers.Authorization = `Bearer ${token}`
-    }
-    const response = await fetch('/admin/v2/notifications/events', { headers, signal })
-    if (response.status === 401) {
-      // 与统一请求层同口径：令牌失效即清登录态并通知跳登录
-      clearAuth()
-      notifyUnauthorized()
-    }
+    const response = await fetchAdmin('/admin/v2/notifications/events', {
+      headers: { Accept: 'text/event-stream' },
+      signal,
+    })
     if (!response.ok || response.body === null) {
       throw new ApiClientError(
         response.status,

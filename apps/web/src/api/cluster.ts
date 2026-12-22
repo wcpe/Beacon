@@ -17,7 +17,7 @@ import type {
   ZoneTreeResponse,
 } from '@beacon/contracts'
 
-import { clearAuth, currentToken, notifyUnauthorized } from '../state/auth'
+import { fetchAdmin } from './session'
 
 /** 携带后端错误码的 API 错误（message 已脱敏，可直接展示） */
 export class ApiClientError extends Error {
@@ -50,16 +50,16 @@ export function parseApiJson(text: string, status: number): unknown {
   if (head === '<') {
     throw new ApiClientError(status, 'mock_not_ready', '演示数据未就绪（请刷新页面重试）')
   }
-  return JSON.parse(text)
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    // 非标准的 401 响应仍按原状态码抛错，避免将其误判为可重试的解析错误。
+    if (status === 401) return null
+    throw error
+  }
 }
 
-/**
- * 全站统一请求封装（FR-179）：注入登录令牌 Authorization + 处理 401 + 非 2xx 抛脱敏 message。
- *
- * 交付 / 可观测 / 系统等域的请求封装均收敛委托到此实现（见 http.ts / request.ts / system.ts），
- * 保证鉴权注入与 401 行为四处一致。有令牌则带 `Authorization: Bearer <令牌>`；
- * 遇 401（令牌缺失 / 失效 / 过期，或登录端点凭据错）先清登录态并触发全局跳登录回调，再抛错供调用方提示。
- */
+/** 全站统一请求封装（FR-179）：鉴权交给 fetchAdmin，非成功响应抛脱敏错误。 */
 export interface RequestOptions {
   headers?: Record<string, string>
 }
@@ -69,20 +69,11 @@ export async function request<T>(method: string, path: string, body?: unknown, o
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
   }
-  const token = currentToken()
-  if (token !== '') {
-    headers.Authorization = `Bearer ${token}`
-  }
-  const response = await fetch(path, {
+  const response = await fetchAdmin(path, {
     method,
-    headers: Object.keys(headers).length === 0 ? undefined : headers,
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  if (response.status === 401) {
-    // 令牌失效：清登录态并触发全局跳登录（登录端点凭据错也 401，跳登录为幂等，错误仍抛给调用方提示）。
-    clearAuth()
-    notifyUnauthorized()
-  }
   const text = await response.text()
   const parsed: unknown = parseApiJson(text, response.status)
   if (!response.ok) {

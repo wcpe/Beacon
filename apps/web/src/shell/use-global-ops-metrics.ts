@@ -6,6 +6,7 @@ import { fetchIdentities, fetchServers } from '../api/cluster'
 import { fetchChangeOrders } from '../api/delivery-changes'
 import { fetchAlertEvents } from '../api/observability'
 import { fetchSystemStatus } from '../api/system'
+import { retryQueryOnce } from '../lib/query-retry'
 
 /** 指标条轮询间隔（ms） */
 export const GLOBAL_METRICS_REFETCH_MS = 20_000
@@ -47,31 +48,31 @@ export function useGlobalOpsMetrics(): {
         queryKey: ['shell', 'metrics', 'system-status'],
         queryFn: fetchSystemStatus,
         refetchInterval: GLOBAL_METRICS_REFETCH_MS,
-        retry: 1,
+        retry: retryQueryOnce,
       },
       {
         queryKey: ['shell', 'metrics', 'servers-online'],
         queryFn: () => fetchServers({ page: 1, pageSize: 100 }),
         refetchInterval: GLOBAL_METRICS_REFETCH_MS,
-        retry: 1,
+        retry: retryQueryOnce,
       },
       {
         queryKey: ['shell', 'metrics', 'pending-identities'],
         queryFn: () => fetchIdentities({ status: 'pending', page: 1, pageSize: 1 }),
         refetchInterval: GLOBAL_METRICS_REFETCH_MS,
-        retry: 1,
+        retry: retryQueryOnce,
       },
       {
         queryKey: ['shell', 'metrics', 'open-alerts'],
         queryFn: () => fetchAlertEvents({ page: 1, size: 100 }),
         refetchInterval: GLOBAL_METRICS_REFETCH_MS,
-        retry: 1,
+        retry: retryQueryOnce,
       },
       {
         queryKey: ['shell', 'metrics', 'active-changes'],
         queryFn: () => fetchChangeOrders({ page: 1, pageSize: 100 }),
         refetchInterval: GLOBAL_METRICS_REFETCH_MS,
-        retry: 1,
+        retry: retryQueryOnce,
       },
     ],
   })

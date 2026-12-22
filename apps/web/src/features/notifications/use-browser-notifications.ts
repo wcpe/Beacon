@@ -22,6 +22,7 @@ import type { AlertEventItem, NotificationItem } from '@beacon/contracts'
 
 import { fetchNotifications } from '../../api/notifications'
 import { fetchAlertEvents } from '../../api/observability'
+import { retryQueryOnce } from '../../lib/query-retry'
 import { useNotificationPrefs } from '../../state/notification-prefs'
 import { alertSubtitle } from '../observability/alert-transition'
 import { notificationDeepLink, notificationTitle } from './present'
@@ -145,7 +146,7 @@ export function useBrowserNotifications(): void {
     enabled: supported,
     refetchInterval: PUSH_FEED_POLL_MS,
     staleTime: 10_000,
-    retry: 1,
+    retry: retryQueryOnce,
   })
 
   // critical 告警源：alert-events 无 SSE，独立 20s 轮询
@@ -155,7 +156,7 @@ export function useBrowserNotifications(): void {
     enabled: supported,
     refetchInterval: PUSH_FEED_POLL_MS,
     staleTime: 10_000,
-    retry: 1,
+    retry: retryQueryOnce,
   })
 
   const items = notificationsQuery.data?.items
