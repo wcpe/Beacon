@@ -133,6 +133,16 @@ func configureMCPApprovalPolicy(cfg config.MCPConfig, developmentMode bool, regi
 	}
 }
 
+// 旧配置保留显式的单连接限制，仅在启动时提醒，不输出数据库路径或连接串。
+func logSQLitePoolHint(db config.DatabaseConfig) {
+	if !db.IsSingleConnectionSQLiteFile() {
+		return
+	}
+	defaults := config.Default().Database
+	slog.Warn("文件型 SQLite 仅配置一个连接，并发请求可能排队；请评估调整连接池并重启",
+		"建议最大连接数", defaults.MaxOpenConns, "建议最大空闲连接数", defaults.MaxIdleConns)
+}
+
 // logDevelopmentMode 在全局开发模式开启时打一行启动警示（启动项，运行时不可热改）。
 func logDevelopmentMode(enabled bool) {
 	if enabled {
@@ -197,6 +207,7 @@ func run() error {
 
 	log.Setup(cfg.Log.Level)
 	slog.Info("Beacon 控制面启动中", "版本", version.Version, "监听地址", cfg.HTTPAddr)
+	logSQLitePoolHint(cfg.Database)
 
 	// 管理面鉴权：单操作者认证器（凭据/密钥走配置，env 注入）
 	authn, err := auth.New(cfg.Auth.Username, cfg.Auth.Password, cfg.Auth.Secret,
@@ -327,10 +338,11 @@ func run() error {
 	envService := service.NewEnvService(db, repository.NewEnvRepository(db), nsRepo, auditRepo)
 	envHandler := handler.NewEnvHandler(envService)
 
-	// 心跳周期仍为启动期固定项（agent 注册时一次性下发，非热改白名单内）；
-	// ttl 供实例服务做注册期重复守卫，取设置 store 当前值（FR-61 健康阈值已移入 store）。
+	// 心跳周期为启动项；注册守卫和回包与健康扫描共用运行时阈值。
 	heartbeatInterval := time.Duration(cfg.Health.HeartbeatIntervalSec) * time.Second
-	ttl := time.Duration(settingsService.GetInt(service.SettingHealthTTLSec)) * time.Second
+	currentTTL := func() time.Duration {
+		return time.Duration(settingsService.GetInt(service.SettingHealthTTLSec)) * time.Second
+	}
 
 	// 告警事件留痕（FR-89，ADR-0041）：把每条告警额外落 alert_event 供管理台「事件」页历史信息流。
 	alertEventService := service.NewAlertEventService(db, repository.NewAlertEventRepository(db), auditRepo)
@@ -352,7 +364,8 @@ func run() error {
 	// 健康告警通道（FR-28，ADR-0019）：站内信常驻；webhook 通道恒挂载、靠设置 store 的 url 空与否动态启停（FR-61）；
 	// persist 通道把告警额外留痕（FR-89，落库失败仅 WARN、不阻断扫描，见 Dispatcher 兜错）。
 	inbox := alert.NewInboxAlerter(cfg.Alert.InboxCapacity)
-	alertChannels := []alert.Alerter{inbox, alert.NewWebhookAlerter(settingsService), alert.NewPersistAlerter(alertEventService)}
+	// 先留痕再请求外部通道，避免慢回调期间实例已恢复而事件还未写入。
+	alertChannels := []alert.Alerter{inbox, alert.NewPersistAlerter(alertEventService), alert.NewWebhookAlerter(settingsService)}
 	// 健康告警分发器提到变量：关停时要 drain，不能让它随进程退出静默吞掉最后一批告警。
 	healthAlertDispatcher := alert.NewDispatcher(alertChannels...)
 	// 健康阈值 / 扫描周期由健康扫描器每轮从设置 store 读、热生效（FR-61）。
@@ -362,7 +375,8 @@ func run() error {
 	// 可观测性指标（注册/健康 gauge 抓取时读内存注册表；发布/推送 counter 由事件处自增，见 ADR-0020）
 	metricsSet := metrics.New(registry)
 
-	instanceService := service.NewInstanceService(db, registry, placementRepo, offlineRepo, auditRepo, heartbeatInterval, ttl)
+	instanceService := service.NewInstanceService(db, registry, placementRepo, offlineRepo, auditRepo, heartbeatInterval, currentTTL())
+	instanceService.SetTTLProvider(currentTTL)
 	// 机器注册通道（FR-222，见 specs/internal-trust-channel.md）：默认关闭；仅显式开启时，受信内部调用方
 	// （命中 X-Beacon-Token 共享 token，由 agentTokenMiddleware 判定并透传）经 v1 数据面挂载端点
 	// /beacon/v1/agent/data-plane/attach（FR-233 更名后的规范路径，见 ADR-0084；旧名
@@ -829,6 +843,10 @@ func run() error {
 	service.RegisterFlusher(asyncDailyWriter, service.RouteKindConnEvent, connDetailRepo.FlushDaily)
 	playerRoster := roster.NewStore()
 	connIngestService := service.NewConnIngestService(service.ConnEventEnqueuer{Writer: asyncDailyWriter}, playerRoster, connDetailRepo)
+	connIngestService.SetTimingProvider(func() (time.Duration, int) {
+		return time.Duration(settingsService.GetInt(service.SettingConnectionClockSkewWarnSec)) * time.Second,
+			settingsService.GetInt(service.SettingArchiveRetentionConnDetail)
+	})
 	v2ConnectionHandler := handler.NewV2ConnectionHandler(connIngestService)
 
 	// P5a 装配点：跨服消息控制面中转（FR-149/150，见 v2-connection-message-storage.md §4.2、ADR-0063）。
