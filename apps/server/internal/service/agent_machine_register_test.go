@@ -155,9 +155,9 @@ func TestMachineRegisterEnabledActivatesAndBinds(t *testing.T) {
 		t.Fatalf("机器注册应恰好 1 条审计，实际 %d", len(audits))
 	}
 	assertMachineRegisterAudit(t, audits[0], machineRegisterOutcomeActive, "lobby-1", "10.0.0.7:25565", "203.0.113.9")
-	// 常规实例注册审计照旧（既有语义不变）。
+	// 常规运行时挂载审计仍保留，每次接入均留痕。
 	var instanceAudits int64
-	if err := db.Model(&model.AuditLog{}).Where("action = ?", model.ActionInstanceRegister).Count(&instanceAudits).Error; err != nil {
+	if err := db.Model(&model.AuditLog{}).Where("action = ?", model.ActionInstanceAttach).Count(&instanceAudits).Error; err != nil {
 		t.Fatalf("统计实例注册审计失败: %v", err)
 	}
 	if instanceAudits != 1 {

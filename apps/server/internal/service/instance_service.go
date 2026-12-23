@@ -171,7 +171,7 @@ func (s *InstanceService) notifyTopology(ns string) {
 	}
 }
 
-// Register 注册实例：按新真源 server.zone_id 解析回填 (group, zone)，写内存注册表，记审计。
+// Register 挂载运行时实例：按新真源 server.zone_id 解析回填 (group, zone)，写内存注册表，记挂载审计。
 // 受信内部调用方（FR-222 机器注册通道）的注册额外直落 active 身份并绑定 serverId，见 machineRegisterIfTrusted。
 func (s *InstanceService) Register(p RegisterParams) (*RegisterResult, error) {
 	if p.Namespace == "" || p.ServerID == "" {
@@ -194,7 +194,7 @@ func (s *InstanceService) Register(p RegisterParams) (*RegisterResult, error) {
 	}
 	if off != nil {
 		slog.Warn("实例已被主动下线，拒绝注册接入", "namespace", p.Namespace, "serverId", p.ServerID, "address", p.Address)
-		s.audit(p.Namespace, model.ActionInstanceRegister, p.ServerID, "agent", model.ResultFail, p.ClientIP)
+		s.audit(p.Namespace, model.ActionInstanceAttach, p.ServerID, "agent", model.ResultFail, p.ClientIP)
 		return nil, apperr.ErrInstanceOfflineRejected
 	}
 	// 归属解析（新真源 server.zone_id）：有归属则 Assigned=true 并回填权威大区/小区，
@@ -221,16 +221,16 @@ func (s *InstanceService) Register(p RegisterParams) (*RegisterResult, error) {
 	if err != nil {
 		if errors.Is(err, runtime.ErrDuplicateServerID) {
 			slog.Warn("重复 serverId 注册被拒", "namespace", p.Namespace, "serverId", p.ServerID, "address", p.Address)
-			s.audit(p.Namespace, model.ActionInstanceRegister, p.ServerID, "agent", model.ResultFail, p.ClientIP)
+			s.audit(p.Namespace, model.ActionInstanceAttach, p.ServerID, "agent", model.ResultFail, p.ClientIP)
 			return nil, apperr.ErrDuplicateServerID
 		}
 		return nil, err
 	}
-	s.audit(p.Namespace, model.ActionInstanceRegister, p.ServerID, "agent", model.ResultOK, p.ClientIP)
+	s.audit(p.Namespace, model.ActionInstanceAttach, p.ServerID, "agent", model.ResultOK, p.ClientIP)
 	// 实例进入/刷新可用集合 → 唤醒拓扑 watch（同址重连摘要不变，由 StreamService 去重不推）。
 	s.notifyTopology(p.Namespace)
 	s.maybeAutoResolve(p.Namespace, p.ServerID, saved.PrevStatus)
-	slog.Info("实例注册", "namespace", p.Namespace, "serverId", p.ServerID,
+	slog.Info("实例运行时挂载", "namespace", p.Namespace, "serverId", p.ServerID,
 		"group", saved.ResolvedGroup, "zone", saved.ResolvedZone, "assigned", assigned,
 		"machineRegister", machineRegistered.IdentityID != "")
 	res := &RegisterResult{

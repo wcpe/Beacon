@@ -111,7 +111,7 @@ func TestInstanceRegisterRejectsArchivedServer(t *testing.T) {
 
 // TestOfflineRejectsReregister 主动下线后该实例重注册被专门错误码拒绝，取消下线后可再注册。
 func TestOfflineRejectsReregister(t *testing.T) {
-	svc, reg, _ := newOfflineTestStack(t)
+	svc, reg, db := newOfflineTestStack(t)
 
 	// 首次注册成功并在册
 	if _, err := svc.Register(regParams("lobby-1")); err != nil {
@@ -136,6 +136,15 @@ func TestOfflineRejectsReregister(t *testing.T) {
 	}
 	if reg.Get("prod", "lobby-1") != nil {
 		t.Fatalf("被拒注册不得写入内存")
+	}
+	var attachFailures int64
+	if err := db.Model(&model.AuditLog{}).
+		Where("action = ? AND result = ?", model.ActionInstanceAttach, model.ResultFail).
+		Count(&attachFailures).Error; err != nil {
+		t.Fatalf("统计挂载失败审计失败: %v", err)
+	}
+	if attachFailures != 1 {
+		t.Fatalf("主动下线拒绝应写 1 条 instance.attach 失败审计，实际 %d", attachFailures)
 	}
 
 	// 下线标记可列出
