@@ -23,7 +23,7 @@ export const AUDIT_ACTION_SHORTCUTS = [
   'identity.unbound',
   'server.assign',
   'server.unassign',
-  'delivery.order.start',
+  'server.archive',
   'alert-event.resolve',
   'message.payload.view',
 ] as const
