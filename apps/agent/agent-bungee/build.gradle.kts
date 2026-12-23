@@ -16,6 +16,12 @@ evaluationDependsOn(":agent-adapters")
 evaluationDependsOn(":agent-api")
 evaluationDependsOn(":agent-kit")
 
+// 将同一份运行时编进独立平台壳，不把另一平台的插件入口或 API 带入成品。
+val proxySources = rootProject.file("agent-proxy/src/main/kotlin")
+kotlin.sourceSets.main { kotlin.srcDir(proxySources) }
+// detekt 的默认目录不包含额外 Kotlin 源集。
+tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach { source(proxySources) }
+
 // 打进插件 jar 的仅本工程模块（agent 自有 core/adapters/api）；第三方库不打包，运行期由主类 @RuntimeDependencies 下载。
 // 单独一条配置，便于在 jar 任务里精确 from(...)；显式排除 kotlin stdlib（TabooLib 运行期自带并重定位）。
 val shadowed: Configuration by configurations.creating {
