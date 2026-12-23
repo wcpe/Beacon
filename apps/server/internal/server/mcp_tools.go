@@ -352,8 +352,6 @@ func mcpCanShowDevelopmentGrant(req *model.ApprovalRequest, p auth.Principal) bo
 	switch req.OperationKind {
 	case authz.OperationMessagePayloadRead:
 		return mcpToolDiscoverable("beacon.messages.payload.consume")
-	case authz.OperationAgentCommandFSBrowse:
-		return mcpToolDiscoverable("beacon.assets.preview.consume")
 	default:
 		return false
 	}
