@@ -1,6 +1,6 @@
 # 功能规格：agent 调度门面暴露共享游戏池能力
 
-> 状态：开发中　·　关联 PRD：FR-281　·　分支：feature/fr-281-lobby-shared-pool-scheduling　·　依赖：FR-199（LobbyCluster 权威模型）/ FR-225（入口服作为大厅集群成员纳入统一调度）/ FR-244 + ADR-0087（准入作用域与三态结论）/ ADR-0004（zone 权威）/ ADR-0096（拆池决策）　·　纯后端（无 UX 段）
+> 状态：已完成　·　关联 PRD：FR-281　·　分支：feature/fr-281-lobby-shared-pool-scheduling　·　依赖：FR-199（LobbyCluster 权威模型）/ FR-225（入口服作为大厅集群成员纳入统一调度）/ FR-244 + ADR-0087（准入作用域与三态结论）/ ADR-0004（zone 权威）/ ADR-0096（拆池决策）　·　纯后端（无 UX 段）
 
 ## 1. 背景与目标
 

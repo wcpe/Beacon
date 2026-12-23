@@ -1,6 +1,6 @@
 # 功能规格：观测读链路复合身份贯穿
 
-> 状态：已实现 · 关联 PRD：FR-287 · 分支：feature/composite-identity-read-paths
+> 状态：已完成 · 关联 PRD：FR-287 · 分支：feature/composite-identity-read-paths
 
 ## 1. 背景与目标
 
@@ -59,14 +59,14 @@
 
 ## 5. 任务拆分
 
-- [ ] 契约与解析层（parseServerKeys + 四个 handler 接入 + 400 校验）
-- [ ] 指标/快照仓库逐键过滤 + sqlite 回归
-- [ ] messages 仓库复合匹配 + sqlite 回归
-- [ ] connections pinned 过滤 + 回归
-- [ ] ingest 唯一键升级 + 跨 namespace 同刻不覆盖回归
-- [ ] 前端选服复合化（持久化升级、四链路参数对接、深链兼容）
-- [ ] 同名服跨 namespace 全链路回归测试（后端 sqlite + 前端单测）
-- [ ] 文档同步：PRD 状态、ARCHITECTURE、API、CHANGELOG
+- [x] 契约与解析层（parseServerKeys + 四个 handler 接入 + 400 校验）
+- [x] 指标/快照仓库逐键过滤 + sqlite 回归
+- [x] messages 仓库复合匹配 + sqlite 回归
+- [x] connections pinned 过滤 + 回归
+- [x] ingest 唯一键升级 + 跨 namespace 同刻不覆盖回归
+- [x] 前端选服复合化（持久化升级、四链路参数对接、深链兼容）
+- [x] 同名服跨 namespace 全链路回归测试（后端 sqlite + 前端单测）
+- [x] 文档同步：PRD 状态、ARCHITECTURE、API、CHANGELOG
 
 ## 6. 验收标准
 
