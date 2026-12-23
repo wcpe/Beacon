@@ -83,26 +83,12 @@ func newDeliveryWriteMCPFixture(t *testing.T) *deliveryWriteMCPFixture {
 	}
 }
 
-func (f *deliveryWriteMCPFixture) seed(t *testing.T, rows ...any) {
-	t.Helper()
-	for _, row := range rows {
-		if err := f.db.Create(row).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func (f *deliveryWriteMCPFixture) server(t *testing.T) *mcp.Server {
 	t.Helper()
 	return f.registry.NewMCPServer(f.principal)
 }
 
 func (f *deliveryWriteMCPFixture) auditClientIPs(t *testing.T, action string) []string {
-	t.Helper()
-	return auditClientIPsFor(t, f.db, action)
-}
-
-func (f *alertMCPFixture) auditClientIPs(t *testing.T, action string) []string {
 	t.Helper()
 	return auditClientIPsFor(t, f.db, action)
 }
