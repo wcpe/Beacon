@@ -212,21 +212,21 @@ Beacon 的第一版围绕配置中心、文件树、服务发现、健康检查�
 | FR-285 | 配置能力整体禁用与数据导出（feat，需 spec，依赖 FR-284）：开关关闭时的**数据处置**——提供一次性导出接口，把 `config_file` / `config_layer_version` / `file_asset` / `change_order` 等存量数据导出为可迁移格式（JSON + 原始内容），供 JM 侧导入。导出后不自动删表（保留只读查询以便审计追溯），但所有写路径关闭。验收：导出包含完整版本链与审计引用；导出过程不修改数据；关闭状态下只读查询仍可用于历史追溯；导出格式在 JM 侧可无损导入。 | v1.7.0 分层收口 | 已完成 |
 | FR-286 | 分层边界文档化与入口收敛（docs，免 spec，依赖 FR-284）：在 `ARCHITECTURE.md` 与 `README.md` 明确 Beacon 的**唯一职责 = 集群路由控制面**（拓扑权威 / 调度决策 / 跨服消息 / 健康 / agent 身份 / 审计 / 告警），并写明「配置下发已迁出，由 JianManager 承担；Beacon 只保留可选开关且默认关闭」。同时收口前端 IA：关闭配置能力后，主导航不再出现配置/交付/资产入口。验收：文档明确两个系统的职责边界与数据流向；不熟悉项目的人读完能判断某功能该放哪；前端在默认配置下无配置相关入口。 | v1.7.0 分层收口 | 已完成 |
 | FR-287 | 观测读链路复合身份贯穿（fix，需 spec）：`serverId` 仅 namespace 内唯一，series/snapshots/messages/connections 四链路支持复合身份 `(namespaceId, serverId)` 精确选服——`serverIds` 列表元素接受复合字面量 `<namespaceId>:<serverId>`，connections/messages 新增伴随参数 `serverNamespaceId`；裸 serverId 语义不变（向后兼容）。ingest `metric_sample_v2` 唯一键升级为 `(namespace_id, server_id, bucket_start_ms)`，跨 namespace 同名服同刻样本不再互相覆盖。前端选服持久化升级复合键并修复 `namespaceId` 参数撞车（该参数回归纯观测范围语义）。验收：跨 namespace 同名服下四链路精确选中只含本 namespace 数据；裸 serverId 行为不变；同名服同刻上报都落库。规格见 [observability-composite-identity](specs/observability-composite-identity.md) | v1.7.0 分层收口 | 开发中 |
-| FR-288 | 全局开发模式与 MCP 开发免审：顶层 `development-mode` 默认关闭，支持 YAML 与环境变量覆盖且与 `mcp.production-mode` 互斥；当前 MCP 领域据此仅对合法 MCP 主体按 operation 免除人工审批，保留领域校验、幂等、审计与重启复核，复用既有执行器。规格见 [mcp-development-mode](specs/mcp-development-mode.md)，决策见 [ADR-0097](adr/0097-mcp-development-mode-and-approval-bypass.md) | GA 后迭代批 | 开发中 |
-| FR-289 | MCP 管理操作覆盖基线：按真实路由、业务操作、工具目录和注册集合建立读写覆盖清单，检测缺失、残留、无理由豁免与受限原因。规格见 [mcp-management-coverage](specs/mcp-management-coverage.md) | GA 后迭代批 | 开发中 |
-| FR-290 | MCP 空间与集群管理覆盖：补齐环境、namespace、信任、生命周期、目录同步、标签、排空、归属、大厅与共享池语义 | GA 后迭代批 | 开发中 |
-| FR-291 | MCP Agent 管理覆盖：补齐身份、接入地址、运行配置、实例、离线状态、命令进度、受限诊断与回执 | GA 后迭代批 | 开发中 |
-| FR-292 | MCP 观测与运维覆盖：补齐健康、指标、调度、连接、消息、命令、告警、审计、分析、归档、设置、更新、凭据与调用自查 | GA 后迭代批 | 开发中 |
-| FR-293 | MCP 配置与文件覆盖：分别核对 V2 配置文件、版本、作用域、校验、差异、回收站及 V1 兼容能力 | GA 后迭代批 | 开发中 |
-| FR-294 | MCP 资产与交付覆盖：补齐资产、比对、重扫、敏感规则、反向抓取、拓印、同步任务、交付编排、止损、回滚与历史 | GA 后迭代批 | 开发中 |
-| FR-295 | 接入与自动化页面：提供 MCP 客户端与调用流水的搜索、角色/工具、限制原因、脱敏详情、关联申请和真实结果 | GA 后迭代批 | 开发中 |
-| FR-296 | Agent 设置页面：按 namespace 默认与 server 覆盖展示来源、预览差异、批量确认、撤销覆盖和执行回执，身份凭据仍留本地 | GA 后迭代批 | 开发中 |
-| FR-297 | 环境与 namespace 管理页面：支持环境筛选、成员与信任关系、完整映射选择、影响预览、冲突重试及生命周期处置 | GA 后迭代批 | 开发中 |
-| FR-298 | 侧栏与命令面板：追加环境、namespace 与「接入与自动化」分组，保持原 URL 和开关不变 | GA 后迭代批 | 开发中 |
-| FR-299 | 失联提醒按同一故障合并，保留事件和恢复通知语义；[健康分级](specs/health-grading-and-alerting.md) | GA 后迭代批 | 开发中 |
-| FR-300 | 连接按批次发送时刻提示偏差，区分长会话与异常分片；[连接记录](specs/v2-connection-message-storage.md) | GA 后迭代批 | 开发中 |
-| FR-301 | MCP 近期诊断按时间窗口查询，区分拒绝、失败及累计统计；[管理工具](specs/mcp-management-coverage.md) | GA 后迭代批 | 开发中 |
-| FR-302 | 连接池启动覆盖及告警阈值热改；[运维设置](specs/ops-settings-store.md) | GA 后迭代批 | 开发中 |
+| FR-288 | 全局开发模式与 MCP 开发免审：顶层 `development-mode` 默认关闭，支持 YAML 与环境变量覆盖且与 `mcp.production-mode` 互斥；当前 MCP 领域据此仅对合法 MCP 主体按 operation 免除人工审批，保留领域校验、幂等、审计与重启复核，复用既有执行器。规格见 [mcp-development-mode](specs/mcp-development-mode.md)，决策见 [ADR-0097](adr/0097-mcp-development-mode-and-approval-bypass.md) | GA 后迭代批 | 已完成 |
+| FR-289 | MCP 管理操作覆盖基线：按真实路由、业务操作、工具目录和注册集合建立读写覆盖清单，检测缺失、残留、无理由豁免与受限原因。规格见 [mcp-management-coverage](specs/mcp-management-coverage.md) | GA 后迭代批 | 已完成 |
+| FR-290 | MCP 空间与集群管理覆盖：补齐环境、namespace、信任、生命周期、目录同步、标签、排空、归属、大厅与共享池语义 | GA 后迭代批 | 已完成 |
+| FR-291 | MCP Agent 管理覆盖：补齐身份、接入地址、运行配置、实例、离线状态、命令进度、受限诊断与回执 | GA 后迭代批 | 已完成 |
+| FR-292 | MCP 观测与运维覆盖：补齐健康、指标、调度、连接、消息、命令、告警、审计、分析、归档、设置、更新、凭据与调用自查 | GA 后迭代批 | 已完成 |
+| FR-293 | MCP 配置与文件覆盖：分别核对 V2 配置文件、版本、作用域、校验、差异、回收站及 V1 兼容能力 | GA 后迭代批 | 已完成 |
+| FR-294 | MCP 资产与交付覆盖：补齐资产、比对、重扫、敏感规则、反向抓取、拓印、同步任务、交付编排、止损、回滚与历史 | GA 后迭代批 | 已完成 |
+| FR-295 | 接入与自动化页面：提供 MCP 客户端与调用流水的搜索、角色/工具、限制原因、脱敏详情、关联申请和真实结果 | GA 后迭代批 | 已完成 |
+| FR-296 | Agent 设置页面：按 namespace 默认与 server 覆盖展示来源、预览差异、批量确认、撤销覆盖和执行回执，身份凭据仍留本地 | GA 后迭代批 | 已完成 |
+| FR-297 | 环境与 namespace 管理页面：支持环境筛选、成员与信任关系、完整映射选择、影响预览、冲突重试及生命周期处置 | GA 后迭代批 | 已完成 |
+| FR-298 | 侧栏与命令面板：追加环境、namespace 与「接入与自动化」分组，保持原 URL 和开关不变 | GA 后迭代批 | 已完成 |
+| FR-299 | 失联提醒按同一故障合并，保留事件和恢复通知语义；[健康分级](specs/health-grading-and-alerting.md) | GA 后迭代批 | 已完成 |
+| FR-300 | 连接按批次发送时刻提示偏差，区分长会话与异常分片；[连接记录](specs/v2-connection-message-storage.md) | GA 后迭代批 | 已完成 |
+| FR-301 | MCP 近期诊断按时间窗口查询，区分拒绝、失败及累计统计；[管理工具](specs/mcp-management-coverage.md) | GA 后迭代批 | 已完成 |
+| FR-302 | 连接池启动覆盖及告警阈值热改；[运维设置](specs/ops-settings-store.md) | GA 后迭代批 | 已完成 |
 
 ## 5. 非功能需求（NFR）
 
