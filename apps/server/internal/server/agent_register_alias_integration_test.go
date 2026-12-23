@@ -126,7 +126,7 @@ func TestFR233CanonicalAttachPathRegistersWithoutDeprecation(t *testing.T) {
 	if got := header.Get("Link"); got != "" {
 		t.Fatalf("规范路径不得回带 Link 后继版本头，实际 %q", got)
 	}
-	// 语义等价于注册：响应结构与旧路径一致，且副作用真实发生（registry + instance.register 审计）。
+	// 语义等价于注册：响应结构与旧路径一致，且副作用真实发生（registry + instance.attach 审计）。
 	if _, ok := res["instanceKey"].(string); !ok {
 		t.Fatalf("新路径响应应含 instanceKey，实际 %v", res)
 	}
@@ -135,12 +135,12 @@ func TestFR233CanonicalAttachPathRegistersWithoutDeprecation(t *testing.T) {
 	}
 	fr233DiscoveryHas(t, ts, "prod", "fr233-canonical")
 	code, audits := doJSON(t, http.MethodGet,
-		ts.URL+"/admin/v1/audits?action=instance.register&namespace=prod&keyword=fr233-canonical", nil)
+		ts.URL+"/admin/v1/audits?action=instance.attach&namespace=prod&keyword=fr233-canonical", nil)
 	if code != http.StatusOK {
-		t.Fatalf("查 instance.register 审计应 200，实际 %d", code)
+		t.Fatalf("查 instance.attach 审计应 200，实际 %d", code)
 	}
 	if items, _ := audits["items"].([]any); len(items) == 0 {
-		t.Fatalf("新路径应写 instance.register 审计（同 handler 证据），实际无")
+		t.Fatalf("新路径应写 instance.attach 审计（同 handler 证据），实际无")
 	}
 	// 共享 token 中间件覆盖：缺 token → 401（证明新端点留在 /beacon/v1/agent 组内）。
 	fr233SharedTokenAuth(t, ts, fr233CanonicalPath, "fr233-canonical-unt")
