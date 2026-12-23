@@ -9,6 +9,8 @@ import type { Paged } from './common'
 export interface EnvNamespaceRef {
   id: number
   name: string
+  code?: string
+  displayName?: string
 }
 
 /** env 列表项 / 单条视图：含映射的 namespace 摘要 */
@@ -21,6 +23,8 @@ export interface EnvItem {
   description: string
   namespaces: EnvNamespaceRef[]
   namespaceCount: number
+  /** 整体替换时回传当前映射版本，不能从展示字段或刷新时间推断。 */
+  mappingVersion?: string
   createdAt: string
   updatedAt: string
 }

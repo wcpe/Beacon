@@ -101,6 +101,29 @@ class ConnectionReportCoordinatorTest {
     }
 
     @Test
+    fun `429 后重试刷新发送时刻且不改变原始事件`() {
+        var now = 90_001_000L
+        val coord = ConnectionReportCoordinator(adapter, apiClient, identity(), buffer, bootId = "boot-1", now = { now })
+        buffer.add(openEvent("c1"))
+        buffer.add(openEvent("c2"))
+        transport.status = 429
+        coord.start()
+        adapter.drainOne()
+        val first = codec.lastEncoded.get()!!
+        assertEquals(now, first["agentTimeMs"])
+        assertEquals(2, buffer.size())
+
+        now += 5_000L
+        transport.status = 202
+        adapter.drainOne()
+        val retry = codec.lastEncoded.get()!!
+        assertEquals(now, retry["agentTimeMs"])
+        assertEquals(first - "agentTimeMs", retry - "agentTimeMs")
+        assertEquals(2, transport.calls.get())
+        assertEquals(0, buffer.size())
+    }
+
+    @Test
     fun `丢弃计数随批上报`() {
         val small = ConnectionEventBuffer(capacity = 1)
         small.add(openEvent("c1"))

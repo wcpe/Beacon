@@ -470,40 +470,57 @@ func (s *AssetService) Rescan(p RescanParams) (RescanResult, error) {
 	if err != nil {
 		return RescanResult{}, err
 	}
-	payload, _ := json.Marshal(assetRescanPayload{Force: p.Force})
-	results := make([]RescanServerResult, 0, len(p.ServerIDs))
-	dispatched := make([]string, 0, len(p.ServerIDs))
+	var results []RescanServerResult
+	var dispatched []string
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		cr := s.commandRepo.WithTx(tx)
-		results = results[:0]
-		dispatched = dispatched[:0]
-		for _, sid := range p.ServerIDs {
-			if _, online := onlineKeys[onlineKey{namespaceID: p.NamespaceID, serverID: sid}]; !online {
-				results = append(results, RescanServerResult{ServerID: sid, CommandID: nil, Offline: true})
-				continue
-			}
-			cmd := &model.AgentCommand{
-				NamespaceCode: nsCode, ServerID: sid,
-				Type: model.CommandTypeAssetRescan, Payload: string(payload),
-				Status: model.CommandStatusPending, Operator: p.Operator,
-			}
-			if e := cr.Create(cmd); e != nil {
-				return e
-			}
-			id := cmd.ID
-			results = append(results, RescanServerResult{ServerID: sid, CommandID: &id, Offline: false})
-			dispatched = append(dispatched, sid)
-		}
-		return s.auditRepo.WithTx(tx).Create(&model.AuditLog{
-			NamespaceCode: nsCode, Operator: p.Operator, Action: model.ActionAssetRescan,
-			TargetType: model.TargetTypeServer, TargetRef: rescanTargetRef(dispatched),
-			Detail: rescanAuditDetail(p.ServerIDs, dispatched, p.Force),
-			Result: model.ResultOK, ClientIP: p.ClientIP,
-		})
+		var applyErr error
+		results, dispatched, applyErr = s.rescanInTx(tx, p, nsCode, onlineKeys, "")
+		return applyErr
 	})
 	if err != nil {
 		return RescanResult{}, err
 	}
+	s.notifyRescan(p, nsCode, dispatched)
+	return RescanResult{Results: results}, nil
+}
+
+// rescanInTx 共用命令和审计事务；仅审批入口按申请号保存供原主体查询的逐服收据。
+func (s *AssetService) rescanInTx(tx *gorm.DB, p RescanParams, nsCode string, onlineKeys map[onlineKey]struct{}, requestID string) ([]RescanServerResult, []string, error) {
+	payload, _ := json.Marshal(assetRescanPayload{Force: p.Force})
+	results := make([]RescanServerResult, 0, len(p.ServerIDs))
+	dispatched := make([]string, 0, len(p.ServerIDs))
+	cr := s.commandRepo.WithTx(tx)
+	for _, sid := range p.ServerIDs {
+		if _, online := onlineKeys[onlineKey{namespaceID: p.NamespaceID, serverID: sid}]; !online {
+			results = append(results, RescanServerResult{ServerID: sid, Offline: true})
+			continue
+		}
+		cmd := &model.AgentCommand{
+			NamespaceCode: nsCode, ServerID: sid,
+			Type: model.CommandTypeAssetRescan, Payload: string(payload),
+			Status: model.CommandStatusPending, Operator: p.Operator,
+		}
+		if err := cr.Create(cmd); err != nil {
+			return nil, nil, err
+		}
+		id := cmd.ID
+		results = append(results, RescanServerResult{ServerID: sid, CommandID: &id})
+		dispatched = append(dispatched, sid)
+	}
+	ref, detail := rescanTargetRef(dispatched), rescanAuditDetail(p.ServerIDs, dispatched, p.Force)
+	if requestID != "" {
+		ref = "asset-rescan/" + requestID
+		detail = auditJSON(map[string]any{"results": results, "force": p.Force})
+	}
+	err := s.auditRepo.WithTx(tx).Create(&model.AuditLog{
+		NamespaceCode: nsCode, Operator: p.Operator, Action: model.ActionAssetRescan,
+		TargetType: model.TargetTypeServer, TargetRef: ref, Detail: detail,
+		Result: model.ResultOK, ClientIP: p.ClientIP,
+	})
+	return results, dispatched, err
+}
+
+func (s *AssetService) notifyRescan(p RescanParams, nsCode string, dispatched []string) {
 	if s.notifier != nil {
 		for _, sid := range dispatched {
 			s.notifier.NotifyCommand(nsCode, sid)
@@ -511,7 +528,6 @@ func (s *AssetService) Rescan(p RescanParams) (RescanResult, error) {
 	}
 	slog.Info("文件资产批量重扫下发", "namespace", nsCode, "目标数", len(p.ServerIDs),
 		"下发数", len(dispatched), "force", p.Force, "operator", p.Operator)
-	return RescanResult{Results: results}, nil
 }
 
 // ---- 内部辅助 ----

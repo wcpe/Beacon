@@ -396,8 +396,10 @@ func (s *DeliveryOrderService) RequestSubmit(id uint, reason string, principal a
 func (s *DeliveryOrderService) requestSubmitInTx(id uint, reason string, principal auth.Principal,
 	idempotencyKey, operator, clientIP string) (DeliveryApprovalTicketView, error) {
 	var ticket DeliveryApprovalTicketView
+	var wake bool
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		txOrders := s.withTx(tx)
+		txOrders.approval.deferredWake = &wake
 		// 第一步：draft → pending_approval（含前置校验）；死结自愈见 reconcilePendingApproval。
 		if err := txOrders.prepareSubmit(id, operator, clientIP); err != nil {
 			return err
@@ -412,6 +414,9 @@ func (s *DeliveryOrderService) requestSubmitInTx(id uint, reason string, princip
 	})
 	if err != nil {
 		return DeliveryApprovalTicketView{}, err
+	}
+	if wake {
+		s.approval.wakeWorker()
 	}
 	return ticket, nil
 }
@@ -590,7 +595,7 @@ func (s *DeliveryOrderService) requestApprovePending(id uint, reason string, pri
 		"orderId": id, "expectedStatus": order.Status, "snapshotHash": snapshotHash,
 		"operator": operator, "clientIP": clientIP,
 	}
-	created, err := s.approval.Request(authz.Operation{
+	created, err := s.approval.requestDeliveryApproval(summary, authz.Operation{
 		Kind: authz.OperationDeliveryApprove, Resource: model.TargetTypeChangeOrder,
 		NamespaceID: &order.NamespaceID,
 		ResourceID:  strconv.FormatUint(uint64(id), 10), IdempotencyKey: idempotencyKey,
@@ -627,7 +632,7 @@ func (s *DeliveryOrderService) RequestDelete(id uint, reason string, principal a
 		return DeliveryApprovalTicketView{}, err
 	}
 	payload := map[string]any{"orderId": order.ID, "expectedStatus": order.Status, "reason": reason, "operator": operator, "clientIP": clientIP}
-	created, err := s.approval.Request(authz.Operation{Kind: authz.OperationDeliveryDraftDelete,
+	created, err := s.approval.requestDeliveryApproval(summary, authz.Operation{Kind: authz.OperationDeliveryDraftDelete,
 		NamespaceID: &order.NamespaceID, Resource: model.TargetTypeChangeOrder,
 		ResourceID: strconv.FormatUint(uint64(order.ID), 10), IdempotencyKey: idempotencyKey, RiskLevel: "high", Reason: reason,
 		EvidenceSnapshot: []authz.ApprovalEvidenceLine{{Label: "变更单", Value: strconv.FormatUint(uint64(order.ID), 10)}, {Label: "当前状态", Value: order.Status}, {Label: "标题", Value: order.Title}}}, payload, principal, clientIP)

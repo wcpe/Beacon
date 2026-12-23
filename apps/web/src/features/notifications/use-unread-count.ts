@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { fetchUnreadNotificationCount, subscribeNotificationEvents } from '../../api/notifications'
+import { isUnauthorized, retryQueryOnce } from '../../lib/query-retry'
 
 /** 断流回退轮询间隔（ms）：角标是低频信号，20s 与全局指标条同节奏 */
 export const NOTIFICATION_COUNT_FALLBACK_POLL_MS = 20_000
@@ -18,28 +19,27 @@ export const NOTIFICATION_UNREAD_COUNT_KEY = ['notifications', 'unread-count'] a
 export interface UnreadNotificationCountState {
   /** 未读数；请求失败或尚未返回时为 null（角标按 0 处理，不误报） */
   count: number | null
-  /** true = SSE 实时推送中；false = 已回退 20s 轮询 */
+  /** 是否正在实时推送；普通断流回退 20 秒轮询，401 不回退。 */
   live: boolean
   isError: boolean
 }
 
 export function useUnreadNotificationCount(): UnreadNotificationCountState {
   const queryClient = useQueryClient()
-  const [live, setLive] = useState(false)
+  const [stream, setStream] = useState<'polling' | 'live' | 'unauthorized'>('polling')
 
   const query = useQuery({
     queryKey: NOTIFICATION_UNREAD_COUNT_KEY,
     queryFn: fetchUnreadNotificationCount,
-    // SSE 在线期间不轮询；断流（live=false）即按 20s 回退
-    refetchInterval: live ? false : NOTIFICATION_COUNT_FALLBACK_POLL_MS,
+    refetchInterval: stream === 'polling' ? NOTIFICATION_COUNT_FALLBACK_POLL_MS : false,
     staleTime: 10_000,
-    retry: 1,
+    retry: retryQueryOnce,
   })
 
   useEffect(() => {
     return subscribeNotificationEvents({
       onOpen: () => {
-        setLive(true)
+        setStream('live')
       },
       onEvent: (event) => {
         // 帧内计数直接写缓存：角标即时更新，省一次 unread-count 往返
@@ -47,16 +47,16 @@ export function useUnreadNotificationCount(): UnreadNotificationCountState {
         // 列表另算（含条目本体）：失效让已打开的铃铛 / 通知页重取
         void queryClient.invalidateQueries({ queryKey: ['notifications', 'list'] })
       },
-      // 失败或流结束都按断流处理：回退轮询
-      onClose: () => {
-        setLive(false)
+      // 401 不是临时断流，不用同一会话继续轮询。
+      onClose: (error) => {
+        setStream(isUnauthorized(error) ? 'unauthorized' : 'polling')
       },
     })
   }, [queryClient])
 
   return {
     count: query.data?.count ?? null,
-    live,
+    live: stream === 'live',
     isError: query.isError,
   }
 }

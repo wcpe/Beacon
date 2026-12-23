@@ -64,7 +64,9 @@ describe('/login 登录页真鉴权', () => {
     )
   })
 
-  it('凭据错：展示后端脱敏文案并清令牌', async () => {
+  it('凭据错：仅内联展示后端脱敏文案，不触发全局跳转', async () => {
+    const onUnauthorized = vi.fn()
+    setOnUnauthorized(onUnauthorized)
     const fetchMock = vi.fn().mockResolvedValue(
       fakeResponse(401, { code: 'BAD_CREDENTIALS', message: '用户名或口令错误' }),
     )
@@ -78,6 +80,7 @@ describe('/login 登录页真鉴权', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('用户名或口令错误')
     expect(currentToken()).toBe('')
+    expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
   it('用户名或口令为空时点登录提示必填，不发请求', async () => {

@@ -52,7 +52,7 @@ type Instance struct {
 	Weight        int
 	Metadata      map[string]string
 	Status        string // online / degraded / lost / offline
-	PrevStatus    string // SweepExpired 变更前的旧状态（仅变更快照填，供告警判定来源；不参与展示）
+	PrevStatus    string // 注册或扫描变更前的状态，仅填在返回快照中，不参与展示
 	LastHeartbeat time.Time
 	AppliedMD5    string  // agent 已 apply 的有效配置 md5（仅展示）
 	PlayerCount   int     // 仅展示，不参与决策
@@ -67,6 +67,8 @@ type Instance struct {
 	// 仅 bc 填、bukkit 恒空；供拓扑 bc→bukkit 连线消费（FR-37）。随注册/上报刷新，仅内存、不落 DB。
 	Backends     []string
 	RegisteredAt time.Time
+	// 仅记录本次失联的首次提醒时间，随心跳或重注册清零，移出注册表即释放。
+	lostReminderAt time.Time
 }
 
 // clone 返回深拷贝（含 Metadata map 与 Backends 切片），供读路径在锁外安全使用。
@@ -126,28 +128,55 @@ func (r *Registry) Register(in *Instance, ttl time.Duration, now time.Time) (*In
 	}
 
 	inst := in.clone()
-	inst.Status = StatusOnline
-	inst.LastHeartbeat = now
+	inst.PrevStatus = ""
+	inst.markOnline(now)
 	if existing != nil && existing.Address == in.Address {
 		inst.RegisteredAt = existing.RegisteredAt // 同址重连保留注册时间
 	} else {
 		inst.RegisteredAt = now
 	}
 	nsMap[in.ServerID] = inst
-	return inst.clone(), nil
+	saved := inst.clone()
+	if existing != nil {
+		saved.PrevStatus = existing.Status
+	}
+	return saved, nil
+}
+
+// markOnline 仅由注册或心跳调用。扫描不能结束本次失联。
+func (i *Instance) markOnline(now time.Time) {
+	i.LastHeartbeat = now
+	i.Status = StatusOnline
+	i.lostReminderAt = time.Time{}
 }
 
 // Heartbeat 刷新心跳并置 online；未注册返回 false。
 func (r *Registry) Heartbeat(ns, serverID string, now time.Time) bool {
+	_, ok := r.HeartbeatWithPreviousStatus(ns, serverID, now)
+	return ok
+}
+
+// HeartbeatWithPreviousStatus 同一写锁内取得旧状态并续约，避免并发扫描或重复心跳漏报、重复报告恢复。
+func (r *Registry) HeartbeatWithPreviousStatus(ns, serverID string, now time.Time) (string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	inst := r.lookup(ns, serverID)
 	if inst == nil {
-		return false
+		return "", false
 	}
-	inst.LastHeartbeat = now
-	inst.Status = StatusOnline
-	return true
+	prev := inst.Status
+	inst.markOnline(now)
+	return prev, true
+}
+
+// noteLostReminder 只为仍属同次失联的实例记下实际分发时间，不能让等待投递的旧快照污染新一轮。
+func (r *Registry) noteLostReminder(snapshot *Instance, at time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	inst := r.lookup(snapshot.Namespace, snapshot.ServerID)
+	if inst != nil && inst.Status == StatusLost && inst.LastHeartbeat.Equal(snapshot.LastHeartbeat) {
+		inst.lostReminderAt = at
+	}
 }
 
 // Report 写入 agent 上报的运行指标（人数 / TPS / 内存 / CPU，均仅展示不参与决策）；未注册返回 false。
@@ -421,12 +450,12 @@ func HealthReason(age, degradedAfter, ttl, offlineGrace time.Duration, status st
 	}
 }
 
-// healthByAge 按心跳年龄分档返回应处状态（纯函数）；未达 degradedAfter 维持原状态（含 online）。
+// healthByAge 只推进异常程度。即便放宽阈值或时钟回拨，也须等到心跳或重注册才恢复。
 func healthByAge(age, degradedAfter, ttl, offlineGrace time.Duration, current string) string {
 	switch {
-	case age > offlineGrace:
+	case current == StatusOffline || age > offlineGrace:
 		return StatusOffline
-	case age > ttl:
+	case current == StatusLost || age > ttl:
 		return StatusLost
 	case age > degradedAfter:
 		return StatusDegraded

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 )
@@ -75,6 +76,31 @@ func (r *ReverseFetchTaskRepository) List(ns, serverID, status string) ([]model.
 		return nil, err
 	}
 	return list, nil
+}
+
+// ListFailed 仅取诊断所需列，不加载清单、选定路径与暂存正文。终态迁移写入真实的
+// active_at，旧数据缺失、零值或互斥哨兵时以更新时间作为近似值；筛选、计数与排序共用此口径。
+func (r *ReverseFetchTaskRepository) ListFailed(from, to time.Time, limit int) ([]model.ReverseFetchTask, int64, error) {
+	const failureTime = "CASE WHEN active_at > ? THEN active_at ELSE updated_at END"
+	q := r.db.Model(&model.ReverseFetchTask{}).Where("status = ?", model.ReverseFetchTaskFailed)
+	if !from.IsZero() {
+		q = q.Where(failureTime+" >= ?", model.SoftDeleteSentinel, from)
+	}
+	if !to.IsZero() {
+		q = q.Where(failureTime+" <= ?", model.SoftDeleteSentinel, to)
+	}
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	order := clause.OrderBy{Expression: clause.Expr{SQL: failureTime + " DESC, id DESC", Vars: []any{model.SoftDeleteSentinel}}}
+	var tasks []model.ReverseFetchTask
+	err := q.Select("id", "namespace_code", "server_id", "scope", "group_code", "scope_target", "status", "last_error", "created_at", "updated_at", "active_at").
+		Order(order).Limit(min(max(limit, 1), 100)).Find(&tasks).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	return tasks, total, nil
 }
 
 // UpdateStatus 按期望前态做非终态间的状态迁移（CAS）：仅当当前 status=expect 才改为 next。

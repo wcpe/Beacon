@@ -1,5 +1,5 @@
 // 轮换 / 重新启用的申请确认弹窗：两者都是「提审」语义（202），
-// 需填写审批原因；轮换还会在批准后产出一次性明文 secret。
+// 需填写审批原因；轮换仅在申请首次响应展示新明文，批准执行后才生效。
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 

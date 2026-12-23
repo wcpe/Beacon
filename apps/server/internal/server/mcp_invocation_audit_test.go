@@ -18,6 +18,7 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/auth"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/render"
+	"github.com/wcpe/Beacon/apps/server/internal/repository"
 	"github.com/wcpe/Beacon/apps/server/internal/service"
 	"github.com/wcpe/Beacon/apps/server/internal/store"
 )
@@ -245,6 +246,7 @@ func assertNoCanaryInRow(t *testing.T, row model.MCPInvocation, canary string) {
 		"invocation_id": row.InvocationID, "client_id": row.ClientID, "profile": row.Profile,
 		"tool_name": row.ToolName, "risk_level": row.RiskLevel, "result": row.Result,
 		"reason": row.Reason, "target_digest": row.TargetDigest, "arg_keys": row.ArgKeys,
+		"approval_request_id": row.ApprovalRequestID, "execution_policy": row.ExecutionPolicy,
 		"trace_id": row.TraceID, "client_ip": row.ClientIP, "error_summary": row.ErrorSummary,
 	}
 	for column, value := range fields {
@@ -792,5 +794,99 @@ func TestMCPInvocationServiceRecorderContract(t *testing.T) {
 	rec.Record(model.MCPInvocation{ToolName: "beacon.audit.events.list"})
 	if got := svc.Dropped(); got != 1 {
 		t.Fatalf("未装配通道时应计一次丢弃，实际 %d", got)
+	}
+}
+
+// TestMCPInvocationSafeApprovalRelation 只从服务端结构化结果读取受控审批关联，
+// 其它结果字段即使含敏感正文也不得进入流水。
+func TestMCPInvocationSafeApprovalRelation(t *testing.T) {
+	const tool = "beacon.config.publish"
+	sink := &mcpInvocationSink{}
+	server := mcpAuditTestServer(t, sink, &mcp.Tool{Name: tool},
+		func(context.Context, *mcp.CallToolRequest, map[string]any) (*mcp.CallToolResult, map[string]any, error) {
+			return &mcp.CallToolResult{}, map[string]any{
+				"approvalRequestId": "apr_00112233445566778899aabb",
+				"executionPolicy":   model.MCPInvocationExecutionPolicyMCPDevelopment,
+				"status":            model.ApprovalStatusExecuting,
+				"output":            "SECRET-RESULT-CANARY",
+			}, nil
+		})
+
+	mustCallMCPTool(t, server, tool, map[string]any{})
+	row := sink.only(t)
+	if row.ApprovalRequestID != "apr_00112233445566778899aabb" || row.ExecutionPolicy != model.MCPInvocationExecutionPolicyMCPDevelopment {
+		t.Fatalf("审批关联应取受控字段，实际 id=%q policy=%q", row.ApprovalRequestID, row.ExecutionPolicy)
+	}
+	assertNoCanaryInRow(t, row, "SECRET-RESULT-CANARY")
+}
+
+// 开发免审的真实申请写入流水，执行前后读取同一条记录即可核对权威状态。
+func TestMCPInvocationSDKApprovalLifecycle(t *testing.T) {
+	f, _ := newDevelopmentMCPFixture(t)
+	sink := &mcpInvocationSink{}
+	f.registry.SetInvocationRecorder(sink)
+	srv := f.server(t)
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			return next(auth.WithPrincipal(ctx, f.principal), method, req)
+		}
+	})
+	const canary = "SECRET-INPUT-NEVER-PERSISTED"
+	out := mcpStructuredMap(t, mustCallMCPTool(t, srv, developmentSettingTool, map[string]any{
+		"key": service.SettingHealthTTLSec, "value": "45", "reason": canary, "idempotencyKey": "mcp-invoke-ttl",
+	}))
+	row := sink.only(t)
+	assertNoCanaryInRow(t, row, canary)
+	if row.ApprovalRequestID == "" || row.ApprovalRequestID != out["approvalRequestId"] || row.ExecutionPolicy != model.ApprovalPolicyMCPDevelopment {
+		t.Fatalf("工具受理票据未与流水关联：%+v", row)
+	}
+	repo := repository.NewMCPInvocationRepository(f.db)
+	if _, err := repo.FlushDaily([]model.MCPInvocation{row}); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.NewMCPInvocationService(nil, repo)
+	svc.SetApprovalReader(repository.NewApprovalRequestRepository(f.db))
+	check := func(status, result string) {
+		t.Helper()
+		view, err := svc.DetailWithPrincipal(row.InvocationID, auth.HumanPrincipal("operator"))
+		if err != nil || view.Approval == nil || view.Approval.ExecutionStatus != status || view.Approval.ResultRef != result {
+			t.Fatalf("审批状态或引用未同步：%+v，%v", view.Approval, err)
+		}
+		assertNoCanaryInRow(t, view.Row, canary)
+	}
+	check(model.ApprovalStatusExecuting, "")
+	if n, err := service.NewApprovalWorker(f.registry.approvals).RunOnce(); err != nil || n != 1 {
+		t.Fatalf("执行审批任务失败：%d，%v", n, err)
+	}
+	check(model.ApprovalStatusSucceeded, "setting-"+service.SettingHealthTTLSec)
+}
+
+// 只有申请类工具的成功票据能形成关联；审批自查返回的策略属于被查单，不属于本次查询。
+func TestMCPInvocationExecutionPolicySources(t *testing.T) {
+	const id = "apr_112233445566778899aabbcc"
+	const tool = "beacon.config.publish"
+	const pending = `{"approvalRequestId":"` + id + `","status":"pending"}`
+	for _, tc := range []struct {
+		name, tool, body, id, policy string
+		rejected                     bool
+	}{
+		{"人工待审", tool, pending, id, "approval", false},
+		{"重放来源未知", tool, `{"approvalRequestId":"` + id + `","status":"succeeded"}`, id, "", false},
+		{"无合法单号", tool, `{"approvalRequestId":"apr_SECRET-RESULT-CANARY","status":"pending"}`, "", "", false},
+		{"仅输出策略", tool, `{"executionPolicy":"mcp.development-mode"}`, "", "", false},
+		{"拒绝无关联", tool, pending, "", "", true},
+		{"直执不认回显", "beacon.alerts.events.handle", pending, "", "direct", false},
+		{"自查为直读", "beacon.approvals.own.get", `{"approvalRequestId":"` + id + `","executionPolicy":"mcp.development-mode"}`, "", "direct", false},
+		{"未知工具", "beacon.unknown", pending, "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := &mcp.CallToolResult{StructuredContent: json.RawMessage(tc.body), IsError: tc.rejected}
+			in := json.RawMessage(`{"approvalRequestId":"apr_112233445566778899aabbcc","executionPolicy":"direct"}`)
+			row := mcpClassifyInvocation(context.Background(), tc.tool, in, result, nil, 0)
+			assertNoCanaryInRow(t, row, "SECRET-RESULT-CANARY")
+			if row.ApprovalRequestID != tc.id || row.ExecutionPolicy != tc.policy {
+				t.Fatalf("错误关联：id=%q policy=%q", row.ApprovalRequestID, row.ExecutionPolicy)
+			}
+		})
 	}
 }

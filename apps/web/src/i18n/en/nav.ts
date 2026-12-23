@@ -1,5 +1,5 @@
-// English mirror — nav domain copy (sidebar group titles & page titles).
-// Source of truth: docs/UX.md §2; align with enNav in en-common.ts.
+// 导航域英文镜像：侧栏分组标题与页面标题。
+// 真源对照 docs/UX.md §2，并与 en-common.ts 中的 enNav 保持一致。
 export const nav = {
   groups: {
     ops: 'Ops',
@@ -8,6 +8,7 @@ export const nav = {
     delivery: 'Delivery',
     // 任务：无分组标题的顶层项（运维总览 / 全局审批）在命令面板里的副标题
     task: 'Tasks',
+    accessAutomation: 'Access & automation',
     system: 'System',
   },
   dashboard: 'Dashboard',

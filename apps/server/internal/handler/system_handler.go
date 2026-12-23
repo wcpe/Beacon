@@ -51,6 +51,8 @@ type systemStatusView struct {
 	// 仅当 configDeliveryEnabled=false 且 read-only-gateway=true 时为 true；
 	// 前端据此渲染「历史查看」只读入口，而不是把整组菜单藏起来。
 	ConfigDeliveryReadOnly bool `json:"configDeliveryReadOnly"`
+	// DevelopmentMode 报告项目级开发模式启动项是否开启。
+	DevelopmentMode bool `json:"developmentMode"`
 }
 
 // Status 处理 GET /admin/v1/system/status：返回控制面自身状态快照。
@@ -74,5 +76,6 @@ func (h *SystemHandler) Status(w http.ResponseWriter, _ *http.Request) {
 		ConfigDeliveryEnabled: st.ConfigDeliveryEnabled,
 		// 关闭态只读保留（FR-285）：前端据此渲染「历史查看」入口（只读历史视图）。
 		ConfigDeliveryReadOnly: st.ConfigDeliveryReadOnly,
+		DevelopmentMode:        st.DevelopmentMode,
 	})
 }

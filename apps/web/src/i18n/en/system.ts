@@ -1,5 +1,8 @@
 // English mirror — system domain copy (/settings /system /system/version /api-keys /namespaces).
+import { resources } from './resources'
+
 export const system = {
+  resources,
   // Cross-page system-domain common copy (self-contained; do not reuse common domain)
   common: {
     cancel: 'Cancel',
@@ -38,12 +41,12 @@ export const system = {
       startup: 'Requires restart',
     },
     saved: 'Saved; hot-reload applied',
-    // Setting key descriptions (mirror backend settings_metadata.go)
+    // 配置项英文说明，与后端设置元数据保持一致。
     descs: {
       'health.degraded-after-sec':
         'Seconds without heartbeat before degraded (online→degraded); must be < ttl-sec',
       'health.ttl-sec': 'Seconds without heartbeat before lost (degraded→lost)',
-      'health.offline-grace-sec': 'Seconds after lost before offline',
+      'health.offline-grace-sec': 'Seconds from the last heartbeat until offline, not from the start of the lost state',
       'health.scan-interval-sec': 'Background health scan interval (seconds)',
       'metric.enabled':
         'Enable load metric sampler; when false, no sampling/cleanup (live aggregations still work)',
@@ -52,6 +55,9 @@ export const system = {
       'longpoll.max-hold-ms': 'Server long-poll hold cap (ms)',
       'alert.webhook-url': 'Alert webhook POST URL; empty disables webhook',
       'alert.webhook-timeout-ms': 'Webhook request timeout (ms)',
+      'alert.orphan-timeout-hours': 'Hours since the last alert before closing unresolved alerts for instances absent from both the registry and the active server directory',
+      'alert.health-repeat-interval-sec': 'Minimum time between alerts for the same outage (0–86400 seconds). Set to 0 to notify on every transition to lost or offline. No scheduled reminders.',
+      'connection.clock-skew-warn-sec': 'Clock skew warning threshold for connection reports (1–86399 seconds). The difference between send and receive times includes network delay.',
       'log.level': 'Log level: ERROR / WARN / INFO / DEBUG',
       'debug.lock-db-guard-enabled':
         'Runtime guard for DB access while holding a lock: logs an ERROR (never panics) on violation, for deadlock triage and regression checks; off by default',
@@ -69,6 +75,7 @@ export const system = {
       'delivery.upload-concurrency': 'Global concurrent delivery uploads',
       'delivery.download-concurrency': 'Global concurrent delivery downloads',
       'delivery.cleanup-interval-minutes': 'Blob cleanup interval (minutes)',
+      'delivery.min-agent-version': 'Minimum agent version for delivery commands. Older agents and agents without a version are rejected. Leave blank to skip the check.',
       'archive.retention-days.metric-sample': 'Hot retention days for metric_sample',
       'archive.retention-days.health-snapshot': 'Hot retention days for health_snapshot',
       'archive.retention-days.sched-decision': 'Hot retention days for sched_decision',
@@ -414,10 +421,28 @@ export const system = {
     resetTitle: 'Key reset',
   },
   mcpClients: {
-    mission:
-      'External agent credentials: OAuth client inventory, profile capability notes, create / rotate / enable / revoke',
+    mission: 'Manage external credentials and inspect each client’s permissions and calls.',
+    scope: 'MCP only',
+    refresh: 'Refresh directory and deployment',
+    search: 'Search clients',
+    placeholder: 'Search name, ID or secret prefix',
+    noMatches: 'No clients found. Adjust the filters or return to the previous page.',
+    tools: 'Available tools',
+    toolCount: '{{count}} tools',
+    capability: 'Capabilities',
+    revokedLimit: 'Revoked clients cannot make new calls. Re-enabling requires approval.',
+    disabledLimit: 'The MCP endpoint is disabled. No clients can connect.',
+    productionLimit: 'Production mode hides critical-risk tools, including machine approval decisions.',
+    unknownTools: 'Tool counts are unavailable. Check the deployment configuration.',
+    boundary: 'Approval boundary',
+    boundaryHint: 'Development mode does not grant decision rights. Machine approvals require a separate setting and are subject to profile and production restrictions.',
+    trail: 'View invocation trail',
+    copyLabel: 'Copy {{label}}',
+    copyFailed: 'Copy failed. Select the value and copy it manually.',
+    dismiss: 'Dismiss notice',
+    writeFailed: 'Operation failed. Check the client status and try again.',
     columns: {
-      displayName: 'Name',
+      displayName: 'Client',
       profile: 'Profile',
       secretPrefix: 'Secret prefix',
       secretVersion: 'Version',
@@ -432,7 +457,7 @@ export const system = {
     profileHint: {
       observer: 'Can only call read-only observation tools; cannot file any change request.',
       automation:
-        'Read-only observation plus low-risk domain writes and submitting / querying / withdrawing its own approval requests; cannot decide approvals.',
+        'Can observe, run authorized domain operations, and submit, inspect or withdraw its own requests. Counts reflect the current tool catalog for this deployment.',
     },
     status: {
       active: 'Active',
@@ -441,14 +466,16 @@ export const system = {
     // Top summary
     summary: {
       total: 'Total clients',
-      active: 'Active',
-      revoked: 'Revoked',
+      matches: 'Total matches',
+      active: 'Active on page',
+      revoked: 'Revoked on page',
+      automation: 'Automation on page',
     },
     empty: 'No MCP clients yet. Click “Request client” to onboard the first external agent',
     loadFail: 'Failed to load MCP clients',
-    listTitle: 'MCP clients',
+    listTitle: 'Client directory',
     detailTitle: 'Client details',
-    selectHint: 'Select a client on the left for details and rotate / enable / revoke actions',
+    selectHint: 'Select a client to inspect its profile, capabilities and restrictions.',
     // Detail fields
     clientId: 'Client ID',
     createdBy: 'Created by',
@@ -489,10 +516,10 @@ export const system = {
     approvalSubmitted: 'Request submitted. It takes effect only after approval in the Approval Center.',
     viewApproval: 'View progress in Approval Center',
     // One-time plaintext
-    plaintextCreatedTitle: 'Client created — save the secret',
-    plaintextRotatedTitle: 'Secret rotated — save the new secret',
+    plaintextCreatedTitle: 'Creation requested — save the secret',
+    plaintextRotatedTitle: 'Rotation requested — save the new secret',
     plaintextDesc:
-      'This is the only time the plaintext secret is shown. Copy and store it securely; it cannot be viewed again after closing. If lost, request another rotation.',
+      'It takes effect only after approval and execution. Copy and store the secret now. Once closed, it cannot be viewed again. If lost, request another rotation.',
     plaintextMissing:
       'This was a duplicate submission, so the server did not generate a new plaintext secret. Request another rotation to obtain one.',
     // Shared actions of the one-time plaintext dialog (reused via plaintext-dialog)
@@ -502,6 +529,14 @@ export const system = {
     // Config card
     config: {
       title: 'MCP endpoint config',
+      expand: 'View deployment config',
+      collapse: 'Hide deployment config',
+      developmentMode: 'MCP development mode',
+      regularMode: 'Standard mode',
+      developmentOnly: 'Development bypass applies only to authorized MCP business calls.',
+      webBoundary: 'Web creation, rotation and re-enabling still require approval. Revocation is immediate.',
+      proxyCidrs: 'Trusted proxy networks',
+      internal: 'Allow internal plaintext connections',
       docsLink: 'Deployment docs',
       docsPathHint: 'Docs path: docs/OPERATIONS.md §9 MCP reverse-proxy acceptance',
       status: 'Status',
@@ -515,7 +550,8 @@ export const system = {
       allowedHosts: 'Host allowlist',
       approvalDecide: 'Approval decision',
       approvalDecideOn: 'automation may decide approvals',
-      approvalDecideOff: 'Only humans may decide approvals',
+      approvalDecideOff: 'Off (machine decisions require separate permission)',
+      approvalDecideInactive: 'Configured but unavailable with this endpoint or production mode.',
       machineRegister: 'Machine registration',
       machineRegisterOn: 'Enabled (registration skips manual approval)',
       machineRegisterOff: 'Disabled',
@@ -531,11 +567,29 @@ export const system = {
   },
   // MCP tool invocation audit trail (FR-241): list + detail; redacted summaries only, never argument bodies
   mcpInvocations: {
-    mission:
-      'Tool invocation trail of external agents: filter by tool / client / result / risk level / reason / time with cursor paging; rejections and critical risk are visible at a glance',
-    listTitle: 'Tool invocation trail',
+    mission: 'Trace calls and execution outcomes. Redacted summaries do not replace domain audits.',
+    listTitle: 'Invocation records',
     detailTitle: 'Invocation details',
-    selectHint: 'Select an invocation row on the left for the full field set and redacted summaries',
+    selectHint: 'Select a call to inspect acceptance and final execution.',
+    readonly: 'Read-only audit',
+    refresh: 'Refresh invocations and details',
+    advanced: 'Advanced',
+    quick: 'Quick view',
+    inspect: 'Inspect this client',
+    redaction: 'Redaction boundary',
+    revokedHistory: 'This client is currently revoked and cannot make new calls. Development mode does not restore access.',
+    acceptance: 'Invocation acceptance',
+    acceptanceHint: 'This is the result of the tool call only. It does not confirm that a change was applied.',
+    policy: 'Execution policy',
+    direct: 'Direct execution',
+    approval: 'Approval workflow',
+    development: 'Development bypass',
+    unknownPolicy: 'Not recorded',
+    request: 'Linked request',
+    final: 'Final execution result',
+    unknownResult: 'No execution result provided',
+    receipt: 'Receipt reference',
+    emptyHint: 'Broaden the filters or refresh after new calls have completed.',
     // Top summary: current page only — the backend returns no total (an exact cross-day count needs a full scan)
     summary: {
       rows: 'Rows on page',
@@ -554,7 +608,7 @@ export const system = {
       reason: 'Reason',
       window: 'Time range',
     },
-    // Time range presets ('all' = no time bound, from/to omitted)
+    // 全部时间不设下界；上界在一次翻页过程中保持不变。
     window: {
       all: 'All time',
       '1h': 'Last hour',
@@ -585,9 +639,8 @@ export const system = {
     },
     columns: {
       createdAt: 'Time',
-      toolName: 'Tool',
-      clientId: 'Client ID',
-      result: 'Result',
+      clientTool: 'Client / tool',
+      result: 'Call result',
       riskLevel: 'Risk level',
       reason: 'Reason',
       duration: 'Duration',
@@ -595,8 +648,9 @@ export const system = {
     // Danger view (hard requirement of FR-241): rejections or critical risk at a glance
     danger: {
       view: 'Dangerous calls only',
-      hint:
-        'Narrows the current result set to calls that were rejected or carry critical risk; dangerous rows are highlighted in red',
+      quick: 'Rejected or critical',
+      page: '{{count}} on page',
+      hint: 'The server selects rejected or critical-risk calls within the current filters before pagination.',
       empty: 'No rejected or critical-risk calls in the current result set',
     },
     empty: 'No tool invocations match the current filters',
@@ -629,7 +683,7 @@ export const system = {
   // Agent access & config (FR-279): runtime parameters pushed by scope after /beacon join
   agentSettings: {
     mission:
-      'Agents onboarded with /beacon join <address> <token> get their runtime parameters pushed from here by scope; changes hot-reload within ~30 seconds, and a disconnected agent keeps using the last cached push.',
+      'Agents join via /beacon join. The control plane stores settings by scope; disconnected agents keep their last cached configuration.',
     scope: {
       namespace: 'Namespace',
       namespacePlaceholder: 'Select a namespace',
@@ -687,7 +741,7 @@ export const system = {
     highRisk: {
       badge: 'High risk',
       title: 'High-risk setting: command whitelist',
-      body: 'override.command-whitelist decides which console commands the agent may execute — the only path from control plane to a real action on the managed end (ADR-0011). Command dispatch only stops when this layer override is revoked (falling back to the layer above); confirm the command has been reviewed on the plugin side before widening it, and note every change is audited with its author and reason.',
+      body: 'override.command-whitelist controls which console commands the agent may run. Removing an override falls back to the previous layer and may not stop command dispatch. Review plugin restrictions first. A batch containing this setting requires approval.',
       // Key name kept as jsonHint: the HighRiskNotice component rendering it is out of scope here
       jsonHint: 'Comma- or newline-separated command first tokens, e.g. reload, taboolib (not a JSON array)',
       // One actionable message per issue: a generic "invalid format" pushes people back to JSON
@@ -701,7 +755,7 @@ export const system = {
     // Hard constraint on the value itself (independent of the key)
     value: {
       empty:
-        'Clearing is not revoking: empty values are always rejected; revoking this layer override needs the "revoke override" action (not available in this UI yet)',
+        'Clearing is not revoking. Empty values are rejected. Use “Revoke override” to fall back to the parent layer.',
     },
     // Local-authority keys: the control plane may never push these
     localOnly: {
@@ -726,7 +780,7 @@ export const system = {
       noChange: 'No pending changes',
       submit: 'Save {{count}} change(s)',
       submitting: 'Pushing…',
-      saved: 'Pushed; the agent will hot-reload within about 30 seconds',
+      saved: 'Saved by the control plane. Online agents typically pull within about 30 seconds. Node application is not confirmed.',
       submitted: 'Submitted for approval (ticket {{id}}); it reaches the agent only after approval',
       // Ticket already finished: nothing was pushed this time and it can never be pushed as-is
       ticketTerminal:
@@ -743,6 +797,21 @@ export const system = {
         'Console commands allowed to run (comma- or newline-separated command first tokens, e.g. reload, taboolib)',
       'delivery.config-reload-timeout-ms': 'Config reload timeout (ms): a reload exceeding it is abandoned and reported',
       'timing.poll-timeout-ms': 'Long-poll hold ceiling (ms); effective value is min(server ceiling, this)',
+      'timing.heartbeat-fallback-ms': 'Heartbeat fallback interval when long polling is unavailable (ms)',
+      'backoff.initial-ms': 'Initial reconnect backoff (ms)',
+      'backoff.max-ms': 'Maximum reconnect backoff (ms)',
+      'backoff.multiplier': 'Reconnect backoff multiplier (1–10)',
+      'backoff.jitter-ratio': 'Reconnect jitter ratio (0–1)',
+      'snapshot.enabled': 'Persist a local snapshot of effective settings',
+      'snapshot.file-name': 'Snapshot filename without directory separators',
+      'file-tree.enabled': 'Synchronize managed file trees',
+      'file-tree.target-sub-dir': 'File tree destination relative to the server root',
+      'file-tree.applied-manifest-file-name': 'Applied file tree manifest filename',
+      'override.backup-dir-name': 'Backup directory name relative to the agent data directory',
+      'proxy.home-group': 'Home region of the BC proxy',
+      'proxy.home-zone': 'Home zone of the BC proxy',
+      'assets.manifest-file-name': 'Local asset manifest cache filename',
+      'delivery.reload-pool-size': 'Maximum concurrent plugin reloads on one server (1–256)',
       'timing.request-timeout-ms': 'Single HTTP request timeout (ms)',
       'messaging.enabled': 'Whether the cross-server message channel is enabled',
       'messaging.rpc-timeout-ms': 'Message RPC timeout (ms)',

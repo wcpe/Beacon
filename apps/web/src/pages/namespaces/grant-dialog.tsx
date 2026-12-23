@@ -1,161 +1,66 @@
-// 授予单向信任弹窗：来源 / 目标 namespace + 能力 + 原因必填。
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Textarea,
-} from '@beacon/ui'
-import type { NamespaceItem } from '@beacon/contracts'
-
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@beacon/ui'
 import type { GrantTrustBody } from '../../api/system'
+import { isActiveNamespace, resourceName, ResourcePicker, useNamespaceRef } from '../../features/env/resource-directory'
 
-type Capability = GrantTrustBody['capability']
+const capabilities = ['schedule', 'message', 'agent_ops'] as const
+const labels = { schedule: 'capabilitySchedule', message: 'capabilityMessage', agent_ops: 'capabilityAgentOps' }
 
-interface GrantDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  namespaces: NamespaceItem[]
+export default function GrantDialog({ sourceId, pending, errorText, onOpenChange, onSubmit }: {
+  sourceId: number
   pending: boolean
   errorText: string | null
+  onOpenChange: (open: boolean) => void
   onSubmit: (body: GrantTrustBody) => void
-}
-
-const CAPABILITIES: Capability[] = ['schedule', 'message', 'agent_ops']
-
-export default function GrantDialog({
-  open,
-  onOpenChange,
-  namespaces,
-  pending,
-  errorText,
-  onSubmit,
-}: GrantDialogProps) {
+}) {
   const { t } = useTranslation()
-  const [fromId, setFromId] = useState('')
+  const [fromId, setFromId] = useState(String(sourceId))
   const [toId, setToId] = useState('')
-  const [capability, setCapability] = useState<Capability>('schedule')
+  const [capability, setCapability] = useState<GrantTrustBody['capability']>('schedule')
   const [note, setNote] = useState('')
-
-  useEffect(() => {
-    if (open) {
-      setFromId('')
-      setToId('')
-      setCapability('schedule')
-      setNote('')
-    }
-  }, [open])
-
-  // 目标不能与来源相同、原因必填
-  const canSubmit = fromId !== '' && toId !== '' && fromId !== toId && note.trim() !== '' && !pending
-
-  const capabilityLabel = (cap: Capability): string => {
-    if (cap === 'schedule') {
-      return t('system.namespaces.trusts.capabilitySchedule')
-    }
-    if (cap === 'message') {
-      return t('system.namespaces.trusts.capabilityMessage')
-    }
-    return t('system.namespaces.trusts.capabilityAgentOps')
-  }
-
+  const from = useNamespaceRef(fromId || null)
+  const to = useNamespaceRef(toId || null)
+  const active = from.data && to.data && isActiveNamespace(from.data) && isActiveNamespace(to.data)
+  const canSubmit = active && !from.isError && !to.isError && fromId !== toId && note.trim() !== '' && !pending
+  const capLabel = (key: GrantTrustBody['capability']) => t(`system.namespaces.trusts.${labels[key]}`)
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+    <Dialog open onOpenChange={(open) => { if (!pending) onOpenChange(open) }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t('system.namespaces.trusts.grantTitle')}</DialogTitle>
           <DialogDescription>{t('system.namespaces.trusts.desc')}</DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
-          <div className="grid gap-1.5">
-            <Label>{t('system.namespaces.trusts.fromLabel')}</Label>
-            <Select value={fromId} onValueChange={setFromId}>
-              <SelectTrigger aria-label={t('system.namespaces.trusts.fromLabel')}>
-                <SelectValue placeholder={t('system.namespaces.trusts.selectNamespace')} />
-              </SelectTrigger>
-              <SelectContent>
-                {namespaces.map((ns) => (
-                  <SelectItem key={ns.id} value={String(ns.id)}>
-                    {ns.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid gap-1.5">
-            <Label>{t('system.namespaces.trusts.toLabel')}</Label>
-            <Select value={toId} onValueChange={setToId}>
-              <SelectTrigger aria-label={t('system.namespaces.trusts.toLabel')}>
-                <SelectValue placeholder={t('system.namespaces.trusts.selectNamespace')} />
-              </SelectTrigger>
-              <SelectContent>
-                {namespaces.map((ns) => (
-                  <SelectItem key={ns.id} value={String(ns.id)}>
-                    {ns.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          {([['fromLabel', fromId, setFromId], ['toLabel', toId, setToId]] as const).map(([field, value, setValue]) => (
+            <div className="grid gap-1.5" key={field}>
+              <Label>{t(`system.namespaces.trusts.${field}`)}</Label>
+              <ResourcePicker kind="namespaces" activeOnly value={value} onChange={setValue} disabled={pending}
+                label={t(`system.namespaces.trusts.${field}`)} placeholder={t('system.namespaces.trusts.selectNamespace')} />
+            </div>
+          ))}
           <div className="grid gap-1.5">
             <Label>{t('system.namespaces.trusts.capabilityLabel')}</Label>
-            <Select
-              value={capability}
-              onValueChange={(value) => {
-                setCapability(value as Capability)
-              }}
-            >
-              <SelectTrigger aria-label={t('system.namespaces.trusts.capabilityLabel')}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {CAPABILITIES.map((cap) => (
-                  <SelectItem key={cap} value={cap}>
-                    {capabilityLabel(cap)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
+            <Select value={capability} disabled={pending} onValueChange={(value) => { setCapability(value as GrantTrustBody['capability']) }}>
+              <SelectTrigger aria-label={t('system.namespaces.trusts.capabilityLabel')}><SelectValue /></SelectTrigger>
+              <SelectContent>{capabilities.map((key) => <SelectItem key={key} value={key}>{capLabel(key)}</SelectItem>)}</SelectContent>
             </Select>
           </div>
+          {from.data && to.data && <div className="grid gap-1 break-all rounded-lg bg-surface-2 p-3 text-sm text-ink-2">
+            <strong>{resourceName(from.data)} → {resourceName(to.data)} · {capLabel(capability)}</strong>
+            {t('system.resources.grantPreview')}
+          </div>}
+          {fromId && toId && !from.isLoading && !to.isLoading && !active && <p role="alert">{t('system.resources.unavailable')}</p>}
           <div className="grid gap-1.5">
             <Label htmlFor="trust-note">{t('system.namespaces.trusts.noteLabel')}</Label>
-            <Textarea
-              id="trust-note"
-              value={note}
-              onChange={(e) => {
-                setNote(e.target.value)
-              }}
-              placeholder={t('system.namespaces.trusts.notePlaceholder')}
-              rows={2}
-            />
+            <Textarea id="trust-note" value={note} disabled={pending} onChange={(event) => { setNote(event.target.value) }}
+              placeholder={t('system.namespaces.trusts.notePlaceholder')} rows={2} />
           </div>
-          {errorText && <p className="text-sm text-destructive">{errorText}</p>}
+          {errorText && <p role="alert" className="text-sm text-destructive">{errorText}</p>}
         </div>
         <DialogFooter>
-          <Button
-            disabled={!canSubmit}
-            onClick={() => {
-              onSubmit({
-                fromNamespaceId: Number.parseInt(fromId, 10),
-                toNamespaceId: Number.parseInt(toId, 10),
-                capability,
-                note: note.trim(),
-              })
-            }}
-          >
-            {pending ? t('system.namespaces.trusts.granting') : t('system.namespaces.trusts.grantConfirm')}
+          <Button disabled={!canSubmit} onClick={() => { onSubmit({ fromNamespaceId: Number(fromId), toNamespaceId: Number(toId), capability, note: note.trim() }) }}>
+            {t(pending ? 'system.namespaces.trusts.granting' : 'system.namespaces.trusts.grantConfirm')}
           </Button>
         </DialogFooter>
       </DialogContent>

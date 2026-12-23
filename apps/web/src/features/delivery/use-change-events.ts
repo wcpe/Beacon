@@ -11,6 +11,7 @@ import {
   subscribeChangeEvents,
   type ChangeOrderEvent,
 } from '../../api/delivery-changes'
+import { isUnauthorized } from '../../lib/query-retry'
 
 /** 断线回退轮询间隔（秒级：与进度推进节奏匹配，不额外加重控制面） */
 export const EVENTS_FALLBACK_POLL_MS = 5000
@@ -20,35 +21,34 @@ export interface ChangeEventsState {
   isLoading: boolean
   isError: boolean
   error: unknown
-  /** true = SSE 实时推送中；false = 已回退 5s 轮询 */
+  /** 是否正在实时推送；普通断流回退 5 秒轮询，401 不回退。 */
   live: boolean
 }
 
 export function useChangeEvents(orderId: number): ChangeEventsState {
   // SSE 实时事件：只累积本次订阅收到的（切换单据即清空）
   const [streamEvents, setStreamEvents] = useState<ChangeOrderEvent[]>([])
-  const [live, setLive] = useState(false)
+  const [stream, setStream] = useState<'polling' | 'live' | 'unauthorized'>('polling')
 
   const query = useQuery({
     queryKey: ['change-orders', 'events', orderId],
     queryFn: () => fetchChangeEvents(orderId),
-    // 实时推送期间不轮询；断流（live=false）即按 5s 回退
-    refetchInterval: live ? false : EVENTS_FALLBACK_POLL_MS,
+    refetchInterval: stream === 'polling' ? EVENTS_FALLBACK_POLL_MS : false,
   })
 
   useEffect(() => {
     setStreamEvents([])
-    setLive(false)
+    setStream('polling')
     return subscribeChangeEvents(orderId, {
       onOpen: () => {
-        setLive(true)
+        setStream('live')
       },
       onEvent: (event) => {
         setStreamEvents((prev) => mergeEvent(prev, event))
       },
-      // 失败或流结束都按断流处理：回退轮询（onClose 不带错误即服务端正常关流）
-      onClose: () => {
-        setLive(false)
+      // 401 不是临时断流，不用同一会话继续轮询。
+      onClose: (error) => {
+        setStream(isUnauthorized(error) ? 'unauthorized' : 'polling')
       },
     })
   }, [orderId])
@@ -64,7 +64,7 @@ export function useChangeEvents(orderId: number): ChangeEventsState {
     // 已经拿到实时事件就不算错误：控制面关流 / 轮询偶发失败都不该清掉已看到的进度
     isError: query.isError && query.data === undefined && streamEvents.length === 0,
     error: query.error,
-    live,
+    live: stream === 'live',
   }
 }
 

@@ -30,13 +30,15 @@ func (NamespaceTrust) TableName() string { return "namespace_trust" }
 
 // Env 是展示维度，不参与隔离与调度。
 type Env struct {
-	ID          uint      `gorm:"primaryKey;autoIncrement" json:"id"`
-	Code        string    `gorm:"column:code;size:64;uniqueIndex" json:"code"`
-	Name        string    `gorm:"column:name;size:128;not null" json:"name"`
-	DisplayName string    `gorm:"-" json:"displayName"`
-	Description string    `gorm:"column:description;size:255" json:"description"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	ID          uint   `gorm:"primaryKey;autoIncrement" json:"id"`
+	Code        string `gorm:"column:code;size:64;uniqueIndex" json:"code"`
+	Name        string `gorm:"column:name;size:128;not null" json:"name"`
+	DisplayName string `gorm:"-" json:"displayName"`
+	Description string `gorm:"column:description;size:255" json:"description"`
+	// 单独递增的映射版本，历史环境从 1 开始；展示名编辑不修改此列。
+	MappingVersion uint64    `gorm:"column:mapping_version;not null;default:1" json:"-"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
 }
 
 func (Env) TableName() string { return "env" }

@@ -36,6 +36,7 @@ import { jsonError, mockGet, mockPut, queryStr, readBody } from '../http'
 import { defineScenarioStore } from '../store'
 import type { MockScenario } from '../scenario'
 import { isoOffset } from '../support'
+import { createResourceApproval } from './approval'
 
 // 可下发键目录：与 agent 侧 AgentBootstrap 读取的键逐键对齐；desc 为控制面侧中文说明。
 // valueType / dangerous 与真后端元数据同形（string-list 的分隔约定是逗号或换行，不是 JSON 数组）。
@@ -167,7 +168,9 @@ function buildScopeView(namespaceId: number, serverId: string): AgentSettingsRes
     return { key, value: '', source: 'local-or-default' satisfies AgentSettingSource, desc, ...meta }
   })
 
-  return { items, updatedAt: state.updatedAt, scopeLabel: scopeLabelOf(namespaceId, serverId) }
+  return { items, namespaceId, namespaceCode: scopeLabelOf(namespaceId, ''), serverId,
+    updatedAt: items.some((item) => item.source === 'namespace' || item.source === 'server') ? state.updatedAt : null,
+    scopeLabel: scopeLabelOf(namespaceId, serverId) }
 }
 
 // GET /admin/v2/agent-settings?namespaceId=&serverId=
@@ -251,13 +254,24 @@ export const agentSettingsHandlers: HttpHandler[] = [
     }
 
     const state = getState()
-    const before = buildScopeView(namespaceId, serverId)
-    const beforeValueByKey = new Map(before.items.map((item) => [item.key, item.value]))
+    const layerKey = `${String(namespaceId)}:${serverId}`
+    const before = (serverId === '' ? state.namespaceValues.get(namespaceId) : state.serverValues.get(layerKey)) ?? {}
+    const apply = () => {
+      // 只更新当前层被提交的键，不把上层继承值算作本层已拥有的值。
+      const layer = (serverId === '' ? state.namespaceValues.get(namespaceId) : state.serverValues.get(layerKey)) ?? {}
+      const next = { ...Object.fromEntries(Object.entries(layer).filter(([key]) => !revoked.includes(key))), ...values }
+      if (serverId === '') state.namespaceValues.set(namespaceId, next)
+      else state.serverValues.set(layerKey, next)
+      state.updatedAt = isoOffset(0)
+    }
 
     // 白名单变更走审批：批准前不落库（真后端由审批执行器在批准后写入）。
     // 撤销白名单同样算能力边界变更，一并走审批。
     const needsApproval = 'override.command-whitelist' in values || revoked.includes('override.command-whitelist')
     if (needsApproval) {
+      if (getTicketState().status === 'pending') {
+        return createResourceApproval('agent_setting.dangerous', namespaceId, reason, `${expectedScope} · ${touchedKeys.join(', ')}`, apply)
+      }
       return HttpResponse.json(
         {
           approvalRequestId: `apr_agentset_${crypto.randomUUID().slice(0, 8)}`,
@@ -270,30 +284,10 @@ export const agentSettingsHandlers: HttpHandler[] = [
       )
     }
 
-    // 落库：写入新值 + 删除被撤销的键（真后端把 null 解释为删除该作用域的行）。
-    // 用重建成对过滤而不是动态 delete：后者被 lint 禁止，且重建更贴合「这一层整体替换」的语义。
-    const applyLayer = (layer: Record<string, string>): Record<string, string> => {
-      const revokedSet = new Set(revoked)
-      const next = Object.fromEntries(
-        Object.entries(layer).filter(([key]) => !revokedSet.has(key)),
-      )
-      return { ...next, ...values }
-    }
-    if (serverId === '') {
-      state.namespaceValues.set(namespaceId, applyLayer(state.namespaceValues.get(namespaceId) ?? {}))
-    } else {
-      const layerKey = `${String(namespaceId)}:${serverId}`
-      state.serverValues.set(layerKey, applyLayer(state.serverValues.get(layerKey) ?? {}))
-    }
-    state.updatedAt = isoOffset(0)
-
-    // 200 的真实形状：写入后的作用域视图 + 三类变更集（**没有** ok 字段）
-    const applied = Object.keys(values).filter((key) => beforeValueByKey.get(key) !== values[key])
-    const unchanged = Object.keys(values).filter((key) => beforeValueByKey.get(key) === values[key])
-    // removed 只记「本来真有这一层、撤销后才真的少了」的键：
-    // 撤销一个本就没有覆盖的键是无操作，不该出现在变更集里
-    const layerAfter = new Map(buildScopeView(namespaceId, serverId).items.map((item) => [item.key, item.value]))
-    const removed = revoked.filter((key) => layerAfter.get(key) === '' && beforeValueByKey.get(key) !== '')
+    apply()
+    const applied = Object.keys(values).filter((key) => before[key] !== values[key])
+    const removed = revoked.filter((key) => Object.hasOwn(before, key))
+    const unchanged = touchedKeys.filter((key) => !removed.includes(key) && !applied.includes(key))
     return HttpResponse.json({
       scope: buildScopeView(namespaceId, serverId),
       applied,

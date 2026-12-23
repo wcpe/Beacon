@@ -702,21 +702,23 @@ data: {}
 
 | 端点 | 说明 |
 |---|---|
-| `GET /admin/v1/settings` | 列全部热改项当前值 + 类型 + 默认 + 说明：`{ items: [{ key, value, valueType, default, desc, isStartup }] }`。`valueType ∈ {int,bool,string}`；`isStartup` 恒 `false`（白名单内皆热改项）。读对 full / readonly 都开。**含凭据项（`update.proxy-url`）的 `value` 回显脱敏**：userinfo 段掩为 `***`（如 `http://***:***@h:port`），落库存原值仅供运行（FR-98，见 [ADR-0047](adr/0047-update-outbound-proxy-and-secret-redaction.md)） |
-| `PUT /admin/v1/settings/{key}` | 改单个热改项：请求体 `{ "value": "<字符串化值>", "reason": "..." }`。低风险 key 直接返回 `{ ok: true }`；登记为高影响的 key 只创建审批申请并返回 `202` 审批票据。写方法 readonly→`403`；白名单外 `key` → `400 SETTING_KEY_NOT_ALLOWED`；类型 / 范围 / 枚举校验不过 → `400 SETTING_VALUE_INVALID`。高影响设置在批准时按冻结 version CAS，漂移即失败且不覆盖当前值。每次实际改动入审计 `settings.update`（detail 仅记 `key` + 新值，**绝不含任何密钥 / 口令**；含凭据项的新值脱敏后再记，FR-98）。**含凭据项「未改密码」语义**：若提交的 `value` 仍是当前值的脱敏占位（如原样回传 `http://***:***@h`），后端**保留原值不覆盖**、不入审计 |
+| `GET /admin/v1/settings` | 列全部热改项当前值 + 类型 + 默认 + 说明：`{ items: [{ key, value, valueType, default, desc, isStartup, dangerous }] }`。`valueType ∈ {int,bool,string}`；`isStartup` 恒 `false`（白名单内皆热改项）。读对 full / readonly 都开。**含凭据项（`update.proxy-url`）的 `value` 回显脱敏**：userinfo 段掩为 `***`（如 `http://***:***@h:port`），落库存原值仅供运行（FR-98，见 [ADR-0047](adr/0047-update-outbound-proxy-and-secret-redaction.md)） |
+| `PUT /admin/v1/settings/{key}` | 改单个热改项：请求体 `{ "value": "<字符串化值>", "reason": "..." }`。低风险 key 直接返回 `{ ok: true }`；登记为高影响（`dangerous=true`）的 key 必须提交非空 `reason` 和 `Idempotency-Key` 请求头，只创建审批申请并返回 `202` 审批票据。写方法 readonly→`403`；白名单外 `key` → `400 SETTING_KEY_NOT_ALLOWED`；类型 / 范围 / 枚举校验不过 → `400 SETTING_VALUE_INVALID`。高影响设置在批准时按冻结 version CAS，漂移即失败且不覆盖当前值。每次实际改动入审计 `settings.update`（detail 仅记 `key` + 新值，**绝不含任何密钥 / 口令**；含凭据项的新值脱敏后再记，FR-98）。**含凭据项「未改密码」语义**：若提交的 `value` 仍是当前值的脱敏占位（如原样回传 `http://***:***@h`），后端**保留原值不覆盖**、不入审计 |
 
-热改 key 白名单共 **40 项**，以服务端 `settingsWhitelist` 为契约真源，完整清单如下：
+热改 key 白名单共 **44 项**，以服务端 `settingsWhitelist` 为契约真源：
 
 - 健康判定（4）：`health.degraded-after-sec`、`health.ttl-sec`、`health.offline-grace-sec`、`health.scan-interval-sec`。
 - 指标采样（3）：`metric.enabled`、`metric.sample-interval-sec`、`metric.retention-hours`。
 - 长轮询（1）：`longpoll.max-hold-ms`。
-- 告警（3）：`alert.webhook-url`、`alert.webhook-timeout-ms`、`alert.orphan-timeout-hours`（失联孤儿告警自动关闭阈值，`int [1,8760]` 小时，默认 24；登记为高影响设置，改动走审批 + 审计）。
+- 告警（4）：`alert.health-repeat-interval-sec`（同次失联的提醒间隔，0～86400 秒，默认 300；0 恢复逐次提醒）、`alert.webhook-url`、`alert.webhook-timeout-ms`、`alert.orphan-timeout-hours`（失联孤儿告警自动关闭阈值，`int [1,8760]` 小时，默认 24；登记为高影响设置，改动走审批 + 审计）。
+- 连接（1）：`connection.clock-skew-warn-sec`（批次发送与接收时差的警告阈值，1～86399 秒，默认 300）。
+- 诊断（1）：`debug.lock-db-guard-enabled`（持锁访问数据库的诊断守卫）。
 - 日志（1）：`log.level`，枚举 `ERROR|WARN|INFO|DEBUG`。
 - 反向抓取（1）：`reverse-fetch.max-file-bytes`，默认 1 MiB；控制面据此结合 agent 上报 size 重算 `overThreshold`，不信任 agent 标记。
 - 在线更新（4）：`update.proxy-url`、`update.channel`、`update.auto-check-enabled`、`update.check-interval-hours`。`update.proxy-url` 接受含可选 `user:pass` 的 `http(s)://host:port`，空值表示直连，仅作用于控制面更新检查 / 下载出站，凭据在回显、审计和日志中脱敏（FR-98，见 [ADR-0047](adr/0047-update-outbound-proxy-and-secret-redaction.md)）；`update.channel` 为兼容保留字段，唯一合法值与响应值均为 `stable`，历史 `prerelease` / 非法旧值启动时自动持久化归一为 `stable`（FR-185，见 [ADR-0074](adr/0074-simple-rc-ga-release-flow.md)）；`update.auto-check-enabled` 默认 `true`；`update.check-interval-hours` 为 `int [1,168]`，默认 6。
 - 配置撤回（1）：`undo.window-hours`，默认 24 小时。
 - 身份冲突（1）：`identity.conflict-window-sec`，默认 600 秒。
-- 交付编排与数据面（6）：`delivery.approver-separation-enabled`、`delivery.blob-retention-days`、`delivery.blob-capacity-bytes`、`delivery.upload-concurrency`、`delivery.download-concurrency`、`delivery.cleanup-interval-minutes`。
+- 交付编排与数据面（7）：`delivery.min-agent-version`、`delivery.approver-separation-enabled`、`delivery.blob-retention-days`、`delivery.blob-capacity-bytes`、`delivery.upload-concurrency`、`delivery.download-concurrency`、`delivery.cleanup-interval-minutes`。
 - 热冷归档（15）：`archive.retention-days.metric-sample`、`archive.retention-days.health-snapshot`、`archive.retention-days.sched-decision`、`archive.retention-days.conn-detail`、`archive.retention-days.msg-trace`、`archive.retention-days.msg-payload`、`archive.retention-days.audit`、`archive.retention-days.mcp-invocation`、`archive.retention-days.alert-event`（告警事件表归档保留期，默认 180 天；**只归档已处理 `status=resolved` 的行**，未处理告警是运维待办、始终留在热库）、`archive.auto-enabled`、`archive.schedule-hour-utc`、`archive.batch-rows`、`archive.batch-interval-ms`、`archive.verify-sample-size`、`archive.cold-query-max-days`。
 
 `config.yml` 仅为有对应配置项的设置提供**首启种子**；纯 store 设置使用服务端默认值。store 缺 key 时才写入默认值，已 seed 后修改配置文件不影响运行值。

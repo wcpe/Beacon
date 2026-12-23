@@ -396,8 +396,13 @@ type legacyZoneAssignmentPayload struct {
 	ExpectedGroup string `json:"expectedGroup"`
 	ExpectedZone  string `json:"expectedZone"`
 	ExpectedFound bool   `json:"expectedFound"`
-	Operator      string `json:"operator"`
-	ClientIP      string `json:"clientIP"`
+	// 兼容旧单；新申请同时冻结标记行主键和修改时刻，避免撤销重新创建的标记。
+	ExpectedDrainID uint   `json:"expectedDrainId"`
+	DrainUpdatedAt  int64  `json:"drainUpdatedAt"`
+	ServerRowID     uint   `json:"serverRowId"`
+	NamespaceID     uint   `json:"namespaceId"`
+	Operator        string `json:"operator"`
+	ClientIP        string `json:"clientIP"`
 }
 
 func (s *V2ControlPlaneService) executeApprovedLegacyTopologyOperation(req authz.ApprovalRequest, permit authz.Permit) error {
@@ -409,6 +414,9 @@ func (s *V2ControlPlaneService) executeApprovedLegacyTopologyOperation(req authz
 		return err
 	}
 	if payload.Action == "undrain" {
+		if permit.Operation() != authz.OperationTopologyDrainingDisable {
+			return apperr.ErrInvalidParam
+		}
 		return s.executeApprovedLegacyUndrain(payload)
 	}
 	if s.legacyZone == nil || (permit.Operation() != authz.OperationTopologyServerAssign && permit.Operation() != authz.OperationTopologyServerRezone) {
@@ -453,12 +461,22 @@ func (s *V2ControlPlaneService) executeApprovedLegacyUndrain(payload legacyZoneA
 	if s.legacyScheduling == nil {
 		return apperr.ErrInternal
 	}
-	current, err := s.legacyScheduling.drainRepo.FindByServer(payload.Namespace, payload.ServerID)
+	current, err := s.legacyScheduling.drainRepo.WithTx(s.db).FindByServer(payload.Namespace, payload.ServerID)
 	if err != nil {
 		return err
 	}
-	if !payload.ExpectedFound || current == nil {
+	if !payload.ExpectedFound || current == nil || (payload.ExpectedDrainID != 0 &&
+		(current.ID != payload.ExpectedDrainID || current.UpdatedAt.UnixNano() != payload.DrainUpdatedAt)) {
 		return apperr.ErrApprovalTargetChanged
+	}
+	if payload.ServerRowID != 0 {
+		server, err := findManagementServer(s.db, payload.NamespaceID, payload.ServerID)
+		if err != nil {
+			return err
+		}
+		if server.ID != payload.ServerRowID {
+			return apperr.ErrApprovalTargetChanged
+		}
 	}
 	return s.legacyScheduling.applyUndrainInTx(s.db, payload.Namespace, payload.ServerID, payload.Operator, payload.ClientIP)
 }
@@ -704,10 +722,15 @@ func (s *V2ControlPlaneService) RequestLegacyUndrain(namespace, serverID, reason
 		return ApprovalTicketView{}, apperr.ErrInvalidParam
 	}
 	current, err := s.legacyScheduling.drainRepo.FindByServer(namespace, serverID)
-	if err != nil || current == nil {
+	if err != nil {
+		return ApprovalTicketView{}, err
+	}
+	if current == nil {
 		return ApprovalTicketView{}, apperr.ErrDrainNotFound
 	}
-	payload := map[string]any{"source": "v1", "action": "undrain", "namespace": namespace, "serverId": serverID, "expectedFound": true, "operator": operator, "clientIP": clientIP}
+	payload := map[string]any{"source": "v1", "action": "undrain", "namespace": namespace, "serverId": serverID,
+		"expectedFound": true, "expectedDrainId": current.ID, "drainUpdatedAt": current.UpdatedAt.UnixNano(),
+		"operator": operator, "clientIP": clientIP}
 	return s.requestLegacyTopologyApproval(authz.OperationTopologyDrainingDisable, namespace, serverID, idempotencyKey, reason, clientIP, payload, principal)
 }
 
@@ -718,6 +741,13 @@ func (s *V2ControlPlaneService) requestLegacyTopologyApproval(kind, namespace, s
 	var ns model.Namespace
 	if err := s.db.Where("code = ?", namespace).First(&ns).Error; err != nil {
 		return ApprovalTicketView{}, apperr.ErrApprovalTargetChanged
+	}
+	if principal.Kind == auth.PrincipalKindMCP && kind == authz.OperationTopologyDrainingDisable {
+		server, err := findManagementServer(s.db, ns.ID, serverID)
+		if err != nil {
+			return ApprovalTicketView{}, err
+		}
+		payload["serverRowId"], payload["namespaceId"] = server.ID, ns.ID
 	}
 	key := idempotencyKey
 	if key == "" {
@@ -754,23 +784,34 @@ func (s *V2ControlPlaneService) RequestTransferServerPlacement(p ServerPlacement
 	if !validPlacementTarget(p.TargetKind, p.TargetID) {
 		return ApprovalTicketView{}, apperr.ErrInvalidParam
 	}
+	server, err := findManagementServer(s.db, p.NamespaceID, p.ServerID)
+	if err != nil {
+		return ApprovalTicketView{}, err
+	}
+	if _, err := resolvePlacementTarget(s.db, p, server.NamespaceID); err != nil {
+		return ApprovalTicketView{}, err
+	}
 	payload := baseApprovalPayload(authz.OperationTopologyLobbyMemberMove, p.Operator, p.ClientIP)
-	payload["serverId"] = p.ServerID
+	payload["serverId"] = server.ServerID
 	payload["targetKind"] = p.TargetKind
 	payload["targetId"] = p.TargetID
-	payload["serverSnapshot"] = s.serverSnapshotByServerID(p.ServerID)
-	return s.requestApproval(authz.OperationTopologyLobbyMemberMove, model.TargetTypeServer, p.ServerID, idempotencyKey, p.Reason, p.ClientIP, payload, principal)
+	payload["serverSnapshot"] = serverSnapshotValue(server)
+	return s.requestApproval(authz.OperationTopologyLobbyMemberMove, model.TargetTypeServer, strconv.FormatUint(uint64(server.ID), 10), idempotencyKey, p.Reason, p.ClientIP, payload, principal)
 }
 
 func (s *V2ControlPlaneService) RequestDisableServerDraining(p SetServerDrainingParams, principal auth.Principal, idempotencyKey string) (ApprovalTicketView, error) {
 	if p.Draining {
 		return ApprovalTicketView{}, apperr.ErrInvalidParam
 	}
+	server, err := findManagementServer(s.db, p.NamespaceID, p.ServerID)
+	if err != nil {
+		return ApprovalTicketView{}, err
+	}
 	payload := baseApprovalPayload(authz.OperationTopologyDrainingDisable, p.Operator, p.ClientIP)
-	payload["serverId"] = p.ServerID
+	payload["serverId"] = server.ServerID
 	payload["draining"] = p.Draining
-	payload["serverSnapshot"] = s.serverSnapshotByServerID(p.ServerID)
-	return s.requestApproval(authz.OperationTopologyDrainingDisable, model.TargetTypeServer, p.ServerID, idempotencyKey, p.Reason, p.ClientIP, payload, principal)
+	payload["serverSnapshot"] = serverSnapshotValue(server)
+	return s.requestApproval(authz.OperationTopologyDrainingDisable, model.TargetTypeServer, strconv.FormatUint(uint64(server.ID), 10), idempotencyKey, p.Reason, p.ClientIP, payload, principal)
 }
 
 func (s *V2ControlPlaneService) identityStatus(identityID string) (string, error) {
@@ -800,6 +841,7 @@ type serverTopologySnapshot struct {
 	ZoneID             *uint  `json:"zoneId"`
 	BCClusterID        *uint  `json:"bcClusterId"`
 	LobbyClusterID     *uint  `json:"lobbyClusterId"`
+	SharedPoolID       *uint  `json:"sharedPoolId,omitempty"`
 	PendingZoneID      *uint  `json:"pendingZoneId"`
 	PendingBCClusterID *uint  `json:"pendingBCClusterId"`
 	IsDefaultEntry     bool   `json:"isDefaultEntry"`
@@ -821,18 +863,10 @@ func (s *V2ControlPlaneService) serverSnapshot(ids []uint) []serverTopologySnaps
 	return out
 }
 
-func (s *V2ControlPlaneService) serverSnapshotByServerID(serverID string) serverTopologySnapshot {
-	server, err := findServerByServerID(s.db, serverID)
-	if err != nil {
-		return serverTopologySnapshot{}
-	}
-	return serverSnapshotValue(server)
-}
-
 func serverSnapshotValue(server *model.Server) serverTopologySnapshot {
 	return serverTopologySnapshot{ID: server.ID, ServerID: server.ServerID, NamespaceID: server.NamespaceID,
 		ZoneID: copyUintPointer(server.ZoneID), BCClusterID: copyUintPointer(server.BCClusterID), LobbyClusterID: copyUintPointer(server.LobbyClusterID),
-		PendingZoneID: copyUintPointer(server.PendingZoneID), PendingBCClusterID: copyUintPointer(server.PendingBCClusterID),
+		SharedPoolID: copyUintPointer(server.SharedPoolID), PendingZoneID: copyUintPointer(server.PendingZoneID), PendingBCClusterID: copyUintPointer(server.PendingBCClusterID),
 		IsDefaultEntry: server.IsDefaultEntry, Draining: server.Draining}
 }
 
@@ -1033,7 +1067,10 @@ func (s *V2ControlPlaneService) defaultEntryApproved(p defaultEntryPayload, perm
 }
 
 func (s *V2ControlPlaneService) placementTransferApproved(p placementTransferPayload, permit authz.Permit) error {
-	_, err := s.TransferServerPlacementApproved(ServerPlacementTransferParams{ServerID: p.ServerID, TargetKind: p.TargetKind, TargetID: p.TargetID, Reason: "approved", Operator: p.Operator, ClientIP: p.ClientIP}, permit)
+	if p.ServerID != p.ServerSnapshot.ServerID || p.ServerSnapshot.NamespaceID == 0 {
+		return apperr.ErrApprovalTargetChanged
+	}
+	_, err := s.TransferServerPlacementApproved(ServerPlacementTransferParams{NamespaceID: p.ServerSnapshot.NamespaceID, ServerID: p.ServerID, TargetKind: p.TargetKind, TargetID: p.TargetID, Reason: "approved", Operator: p.Operator, ClientIP: p.ClientIP}, permit)
 	return err
 }
 
@@ -1041,7 +1078,10 @@ func (s *V2ControlPlaneService) drainingDisableApproved(p drainingPayload, permi
 	if p.Draining {
 		return apperr.ErrInvalidParam
 	}
-	_, err := s.SetServerDrainingApproved(SetServerDrainingParams{ServerID: p.ServerID, Draining: false, Reason: "approved", Operator: p.Operator, ClientIP: p.ClientIP}, permit)
+	if p.ServerID != p.ServerSnapshot.ServerID || p.ServerSnapshot.NamespaceID == 0 {
+		return apperr.ErrApprovalTargetChanged
+	}
+	_, err := s.SetServerDrainingApproved(SetServerDrainingParams{NamespaceID: p.ServerSnapshot.NamespaceID, ServerID: p.ServerID, Draining: false, Reason: "approved", Operator: p.Operator, ClientIP: p.ClientIP}, permit)
 	return err
 }
 

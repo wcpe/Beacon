@@ -1,9 +1,13 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/wcpe/Beacon/apps/server/internal/runtime/alert"
@@ -91,6 +95,125 @@ func TestScannerDoesNotAlertOnDegradedOnly(t *testing.T) {
 	// isAbnormal 语义不得被收窄：它仍是「健康判定异常集合」，别处的健康判定复用不受影响。
 	if !isAbnormal(StatusDegraded) {
 		t.Fatal("isAbnormal 的语义是健康判定而非告警范围，不应随告警降噪一起收窄")
+	}
+}
+
+// 使用虚拟时间驱动真实扫描循环，避免用最后心跳时间或配置阈值差冒充提醒间隔。
+func TestScannerRepeatIntervalHotReload(t *testing.T) {
+	const key = "alert.health-repeat-interval-sec"
+	for _, tc := range []struct {
+		name     string
+		interval int
+		want     int
+	}{
+		{"升级距提醒不足间隔", 91, 1},
+		{"恰好达到间隔", 90, 2},
+		{"零值不合并", 0, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				reg := NewRegistry()
+				if _, err := reg.Register(sample("prod", "a", "addr"), ttl, time.Now().UTC()); err != nil {
+					t.Fatal(err)
+				}
+				// 两个阈值相差 94 秒，但实际提醒发生在第 40 和 130 秒。
+				settings := newFakeHealthSettings(map[string]int{
+					keyHealthDegradedAfterSec: 15, keyHealthTTLSec: 31,
+					keyHealthOfflineGraceSec: 125, keyHealthScanIntervalSec: 10, key: 300,
+				})
+				inbox := alert.NewInboxAlerter(5)
+				s := NewHealthScanner(reg, settings, alert.NewDispatcher(inbox))
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				go s.Run(ctx)
+				time.Sleep(40 * time.Second)
+				synctest.Wait()
+				if got := inbox.List(); len(got) != 1 || got[0].Status != StatusLost {
+					t.Fatalf("首次失联应立即提醒，实际 %+v", got)
+				}
+				settings.set(key, tc.interval)
+				time.Sleep(90 * time.Second)
+				synctest.Wait()
+				if reg.Get("prod", "a").Status != StatusOffline || len(inbox.List()) != tc.want {
+					t.Fatalf("升级离线后应有 %d 条提醒，实际 %+v", tc.want, inbox.List())
+				}
+			})
+		})
+	}
+}
+
+// 同名实例互不抑制，直接离线、心跳或重注册恢复后再次失联都要立即提醒。
+func TestScannerReminderScopeAndRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg := NewRegistry()
+		settings := newFakeHealthSettings(map[string]int{
+			keyHealthDegradedAfterSec: 15, keyHealthTTLSec: 30,
+			keyHealthOfflineGraceSec: 120, keyHealthScanIntervalSec: 10, "alert.health-repeat-interval-sec": 300,
+		})
+		inbox := alert.NewInboxAlerter(10)
+		s := NewHealthScanner(reg, settings, alert.NewDispatcher(inbox))
+		register := func(ns string, age time.Duration) {
+			t.Helper()
+			if _, err := reg.Register(sample(ns, "a", "addr"), ttl, time.Now().UTC().Add(-age)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		register("prod", 0)
+		register("dev", 120*time.Second)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go s.Run(ctx)
+		time.Sleep(40 * time.Second)
+		synctest.Wait()
+		if got := inbox.List(); len(got) != 2 || got[0].Namespace != "prod" || got[0].Status != StatusLost || got[1].Namespace != "dev" || got[1].Status != StatusOffline {
+			t.Fatalf("同名跨空间失联或直接离线未独立提醒：%+v", got)
+		}
+		if !reg.Heartbeat("prod", "a", time.Now().UTC()) {
+			t.Fatal("心跳恢复失败")
+		}
+		register("dev", 0)
+		time.Sleep(40 * time.Second)
+		synctest.Wait()
+		if got := inbox.List(); len(got) != 4 || got[0].Namespace == got[1].Namespace || got[0].Status != StatusLost || got[1].Status != StatusLost {
+			t.Fatalf("恢复后再次失联应各自立即提醒：%+v", got)
+		}
+	})
+}
+
+func TestScannerLogsAgeThresholdAndSeverity(t *testing.T) {
+	var buf bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(previous)
+	synctest.Test(t, func(t *testing.T) {
+		reg := NewRegistry()
+		if _, err := reg.Register(sample("prod", "a", "addr"), ttl, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		settings := newFakeHealthSettings(map[string]int{
+			keyHealthDegradedAfterSec: 15, keyHealthTTLSec: 30, keyHealthOfflineGraceSec: 120, keyHealthScanIntervalSec: 10,
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go NewHealthScanner(reg, settings, alert.NewDispatcher()).Run(ctx)
+		time.Sleep(130 * time.Second)
+		synctest.Wait()
+	})
+	for _, want := range []struct{ status, level, age, threshold string }{
+		{StatusDegraded, "INFO", "20s", "degradedAfter=15s"},
+		{StatusLost, "WARN", "40s", "ttl=30s"},
+		{StatusOffline, "WARN", "2m10s", "offlineGrace=2m0s"},
+	} {
+		found := false
+		for _, line := range strings.Split(buf.String(), "\n") {
+			if strings.Contains(line, " 状态="+want.status) && strings.Contains(line, "level="+want.level) &&
+				strings.Contains(line, "心跳年龄="+want.age) && strings.Contains(line, want.threshold) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("未找到符合 %+v 的日志：%s", want, buf.String())
+		}
 	}
 }
 

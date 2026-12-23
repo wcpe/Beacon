@@ -69,6 +69,8 @@ type ApprovalService struct {
 	preparer      ApprovalRequestPreparer
 	notifications approvalNotificationPort
 	workerWake    chan struct{}
+	// 外层领域事务持有的服务副本只登记唤醒意图，由事务拥有者在最终提交后发送。
+	deferredWake *bool
 }
 
 // NewApprovalService 构造审批服务。
@@ -85,6 +87,10 @@ func NewApprovalService(db *gorm.DB, repo *repository.ApprovalRequestRepository,
 func (s *ApprovalService) WorkerWake() <-chan struct{} { return s.workerWake }
 
 func (s *ApprovalService) wakeWorker() {
+	if s.deferredWake != nil {
+		*s.deferredWake = true
+		return
+	}
 	select {
 	case s.workerWake <- struct{}{}:
 	default:
@@ -154,26 +160,17 @@ func (s *ApprovalService) request(op authz.Operation, payload map[string]any, pr
 	}
 	principal = authNormalize(principal)
 	operationKey := normalizeOperationKey(op.Kind)
+	toolOperation, digest, traceID := principal.MCPTool()
+	if toolOperation != "" {
+		if err := s.checkDevelopmentCaller(principal, operationKey); err != nil {
+			return model.ApprovalRequest{}, err
+		}
+	}
 	var out model.ApprovalRequest
-	notified := false
+	notified, wake := false, false
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		repo := s.repo.WithTx(tx)
-		existing, e := repo.FindByPrincipalOperationIdempotency(principal.StableKind(), principal.StableID(), operationKey, op.IdempotencyKey)
-		if e != nil {
-			return e
-		}
-		if existing != nil {
-			if existing.FrozenPayloadSHA256 != hash {
-				return apperr.ErrIdempotencyKeyReused
-			}
-			out = *existing
-			return nil
-		}
 		expiresAt := time.Now().UTC().Add(approvalTTL)
-		riskLevel := descriptor.RiskLevel
-		if riskLevel == "" {
-			riskLevel = normalizeRiskLevel(op.RiskLevel)
-		}
+		riskLevel := approvalRequestRiskLevel(descriptor, op)
 		req := model.ApprovalRequest{
 			RequestID: newApprovalRequestID(), OperationKey: operationKey, OperationKind: op.Kind,
 			SchemaVersion: descriptor.SchemaVersion, RequiredCapability: descriptor.Capability,
@@ -184,8 +181,19 @@ func (s *ApprovalService) request(op authz.Operation, payload map[string]any, pr
 			RequesterType: principal.StableKind(), RequesterID: principal.StableID(), RequestedBy: principal.AuditRef(),
 			ExpiresAt: &expiresAt, Version: 1,
 		}
-		if e := repo.Create(&req); e != nil {
+		if toolOperation != "" {
+			req.MCPInputSHA256 = &digest
+		}
+		stored, e := reserveApproval(s.repo.WithTx(tx), &req)
+		if e != nil {
 			return e
+		}
+		if stored.RequestID != req.RequestID {
+			if approvalReplayConflict(stored, hash, digest, toolOperation != "") {
+				return apperr.ErrIdempotencyKeyReused
+			}
+			out = *stored
+			return nil
 		}
 		if e := s.registry.PrepareApprovalRequestInTx(tx, toAuthzRequest(&req)); e != nil {
 			return e
@@ -195,19 +203,50 @@ func (s *ApprovalService) request(op authz.Operation, payload map[string]any, pr
 				return e
 			}
 		}
+		if e := s.audit.WithTx(tx).Create(approvalAudit(&req, principal.AuditRef(), model.ActionApprovalRequest, model.ResultOK, clientIP, reason)); e != nil {
+			return e
+		}
+		if req.MCPInputSHA256 != nil {
+			if e := s.acceptMCPDevelopment(tx, &req, traceID, clientIP); e != nil {
+				return e
+			}
+			wake = true
+		}
 		out = req
-		// 通知中心挂钩（approval.requested）：同事务写入，快照含风险等级供前端分级显示；
-		// 幂等复用路径（上方 existing 命中）不产生通知——没有新申请就没有新事件。
-		notified = emitApprovalNotification(tx, s.notifications, approvalNotificationInput(&req,
-			model.NotificationTypeApprovalRequested, model.NotificationLevelInfo, reason,
-			map[string]any{"risk": riskLevel, "operationKey": operationKey}))
-		return s.audit.WithTx(tx).Create(approvalAudit(&req, principal.AuditRef(), model.ActionApprovalRequest, model.ResultOK, clientIP, reason))
+		// 开发免审申请直接进入可执行状态，不生成等待人工裁决的通知；保持普通申请的通知行为。
+		if req.DeciderType != model.ApprovalDeciderMCPDevelopment {
+			notified = emitApprovalNotification(tx, s.notifications, approvalNotificationInput(&req,
+				model.NotificationTypeApprovalRequested, model.NotificationLevelInfo, reason,
+				map[string]any{"risk": riskLevel, "operationKey": operationKey}))
+		}
+		return nil
 	})
-	// 变更帧只在事务提交成功后发布（事务内发布会把未提交状态推给 SSE 订阅者）。
-	if err == nil && notified {
+	if err != nil {
+		return model.ApprovalRequest{}, err
+	}
+	if wake {
+		s.wakeWorker()
+	}
+	if notified {
 		s.notifications.PublishChanged()
 	}
-	return out, err
+	return out, nil
+}
+
+// approvalRequestRiskLevel 优先采用操作描述符声明的风险等级，缺失时回退到操作自带等级。
+func approvalRequestRiskLevel(descriptor authz.OperationDescriptor, op authz.Operation) string {
+	if descriptor.RiskLevel != "" {
+		return descriptor.RiskLevel
+	}
+	return normalizeRiskLevel(op.RiskLevel)
+}
+
+// approvalReplayConflict 判断同幂等键重放时已存申请是否与本次请求冲突。
+func approvalReplayConflict(stored *model.ApprovalRequest, hash, digest string, hasTool bool) bool {
+	if stored.FrozenPayloadSHA256 != hash {
+		return true
+	}
+	return stored.MCPInputSHA256 != nil && hasTool && *stored.MCPInputSHA256 != digest
 }
 
 // List 查询审批请求列表，保留旧接口并返回默认第一页。
@@ -237,6 +276,28 @@ func (s *ApprovalService) ListPage(filter ApprovalListFilter, principal auth.Pri
 	})
 }
 
+// ListPageForOperator 供受控 MCP 排障视图读取全局审批队列（不按机器主体收窄）。
+// 调用方必须在 MCP 工具入口完成角色、必填理由与审计留痕，本方法只负责冻结条件分页查询。
+func (s *ApprovalService) ListPageForOperator(filter ApprovalListFilter) ([]model.ApprovalRequest, int64, error) {
+	return s.repo.ListPage(repository.ApprovalRequestListFilter{
+		Status: filter.Status, OperationKey: filter.OperationKey, RiskLevel: filter.RiskLevel,
+		RequesterType: filter.RequesterType, RequesterID: filter.RequesterID,
+		NamespaceID: filter.NamespaceID, GlobalOnly: filter.GlobalOnly, Keyword: filter.Keyword,
+		CreatedFrom: filter.CreatedFrom, CreatedTo: filter.CreatedTo,
+		ExpiresFrom: filter.ExpiresFrom, ExpiresTo: filter.ExpiresTo,
+		Page: filter.Page, PageSize: filter.PageSize,
+	})
+}
+
+// DetailForOperator 供受控 MCP 排障视图按公开 ID 或内部 ID 读取审批详情，不限制发起主体。
+func (s *ApprovalService) DetailForOperator(ref string) (model.ApprovalRequest, error) {
+	req, err := s.findByRef(ref)
+	if err != nil {
+		return model.ApprovalRequest{}, err
+	}
+	return *req, nil
+}
+
 // Detail 查询审批请求详情。
 func (s *ApprovalService) Detail(ref string, principal auth.Principal) (model.ApprovalRequest, error) {
 	principal = authNormalize(principal)
@@ -262,6 +323,9 @@ func (s *ApprovalService) DetailSensitiveAccessGrant(ref string, principal auth.
 	grant, err := s.grants.FindByApprovalRequestID(req.RequestID)
 	if err != nil || grant == nil || grant.Status != model.SensitiveAccessGrantStatusActive || grant.Operation != req.OperationKind {
 		return nil, err
+	}
+	if req.DeciderType == model.ApprovalDeciderMCPDevelopment && !grantActiveFor(grant, req) {
+		return nil, nil
 	}
 	return &SensitiveAccessGrantReference{GrantID: grant.GrantID}, nil
 }
@@ -546,8 +610,10 @@ func sameRequester(req *model.ApprovalRequest, principal auth.Principal) bool {
 func toAuthzRequest(req *model.ApprovalRequest) authz.ApprovalRequest {
 	return authz.ApprovalRequest{
 		ID: req.ID, RequestID: req.RequestID, OperationKey: req.OperationKey,
-		Operation:     authz.Operation{Kind: req.OperationKind, Resource: req.ResourceType, ResourceID: req.ResourceID, IdempotencyKey: req.IdempotencyKey, RiskLevel: req.RiskLevel, Reason: req.RequestReason},
-		SchemaVersion: req.SchemaVersion, RequiredCapability: req.RequiredCapability,
+		Operation: authz.Operation{Kind: req.OperationKind, NamespaceID: req.NamespaceID, Resource: req.ResourceType, ResourceID: req.ResourceID,
+			IdempotencyKey: req.IdempotencyKey, RiskLevel: req.RiskLevel, Reason: req.RequestReason},
+		MCPInputSHA256: req.MCPInputSHA256,
+		SchemaVersion:  req.SchemaVersion, RequiredCapability: req.RequiredCapability,
 		Payload: []byte(req.Payload), PayloadHash: req.FrozenPayloadSHA256, Status: req.Status,
 		LeaseOwner: req.LeaseOwner, LeaseUntil: req.LeaseUntil, DeciderType: req.DeciderType,
 		DeciderID: req.DeciderID, ApprovedAt: req.ApprovedAt, DecisionReason: req.DecisionReason,

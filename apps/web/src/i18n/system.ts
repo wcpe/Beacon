@@ -1,5 +1,8 @@
 // 系统域文案（/settings /system /system/version /api-keys /namespaces）：由系统域页面 agent 维护，其他域勿改
+import { resources } from './resources'
+
 export const system = {
+  resources,
   // 系统域跨页通用文案（不复用 common 域，保持本域自洽）
   common: {
     cancel: '取消',
@@ -41,7 +44,7 @@ export const system = {
     descs: {
       'health.degraded-after-sec': '超过多少秒未收到心跳即判亚健康（online→degraded），须小于 ttl-sec',
       'health.ttl-sec': '超过多少秒未收到心跳即判失联（degraded→lost）',
-      'health.offline-grace-sec': 'lost 后多久转 offline（秒）',
+      'health.offline-grace-sec': '从最后一次心跳起算，超过多少秒判定离线（不是从失联时起算）',
       'health.scan-interval-sec': '后台健康扫描周期（秒）',
       'metric.enabled': '是否启用负载指标采样器；false 时不采样、不清理（实时聚合端点仍可用）',
       'metric.sample-interval-sec': '采样间隔（秒）：每隔多少秒对在线实例采一次样落库',
@@ -49,6 +52,9 @@ export const system = {
       'longpoll.max-hold-ms': '服务端长轮询挂起上限（毫秒）；实际取 min(客户端 timeoutMs, 此值)',
       'alert.webhook-url': '告警 POST 目标 URL；留空则不启用 webhook 通道（仅站内信）',
       'alert.webhook-timeout-ms': '单次 webhook 请求超时（毫秒）',
+      'alert.orphan-timeout-hours': '实例已从注册表和活动目录消失时，距最近触发多少小时后自动关闭其未处理告警',
+      'alert.health-repeat-interval-sec': '同一次失联的提醒间隔（0～86400 秒）。0 表示每次进入失联或离线都提醒，不定时重发。',
+      'connection.clock-skew-warn-sec': '连接上报的钟差告警阈值（1～86399 秒）。发送与接收的时间差包含传输延迟。',
       'log.level': '日志级别：ERROR / WARN / INFO / DEBUG',
       'debug.lock-db-guard-enabled':
         '「持锁期间 DB 访问」运行时守卫：开启时命中即记 ERROR 日志（不 panic），用于排查死锁与回归验证；默认关',
@@ -68,6 +74,7 @@ export const system = {
       'delivery.upload-concurrency': '交付流式上传全局并发上限（同时进行的 PUT 流数），超限新上传返回 429',
       'delivery.download-concurrency': '交付流式下载全局并发上限（同时进行的 GET 流数），超限新下载返回 429',
       'delivery.cleanup-interval-minutes': '交付中转 blob 后台清理周期（分钟）',
+      'delivery.min-agent-version': '交付命令要求的最低 Agent 版本。低于此版本或未上报版本时拒绝下发；留空不校验。',
       'archive.retention-days.metric-sample': '指标批（metric_sample）热库保留天数；到期后归档并从热库删除',
       'archive.retention-days.health-snapshot': '健康快照（health_snapshot）热库保留天数；到期后归档并从热库删除',
       'archive.retention-days.sched-decision': '调度决策（sched_decision）热库保留天数；到期后归档并从热库删除',
@@ -404,10 +411,29 @@ export const system = {
     resetTitle: '密钥已重置',
   },
   mcpClients: {
-    mission: '外部 Agent 接入凭据：OAuth 客户端清单、profile 能力说明、创建 / 轮换 / 启用 / 吊销',
+    mission: '管理外部调用方的凭据，查看每个客户端的权限和调用记录。',
+    scope: '仅作用于 MCP',
+    refresh: '刷新目录和接入配置',
+    search: '搜索客户端',
+    placeholder: '搜索名称、ID 或 secret 前缀',
+    noMatches: '未找到匹配的客户端，请调整筛选或返回上一页。',
+    tools: '可用工具',
+    toolCount: '{{count}} 个',
+    capability: '能力说明',
+    revokedLimit: '已吊销，无法发起新调用。重新启用需审批。',
+    disabledLimit: 'MCP 入口未启用，所有客户端均不可连接。',
+    productionLimit: '生产模式隐藏关键风险工具，包括机器审批决定。',
+    unknownTools: '未取得当前部署的工具数。请检查接入配置。',
+    boundary: '审批边界',
+    boundaryHint: '开发模式不授予审批决定权限。机器审批由独立开关控制，仍受角色与生产模式限制。',
+    trail: '查看调用流水',
+    copyLabel: '复制{{label}}',
+    copyFailed: '复制失败，请手动选择并复制。',
+    dismiss: '关闭提示',
+    writeFailed: '操作失败，请核对客户端状态并重试。',
     columns: {
-      displayName: '名称',
-      profile: 'profile',
+      displayName: '客户端',
+      profile: '角色',
       secretPrefix: 'Secret 前缀',
       secretVersion: '版本',
       status: '状态',
@@ -420,7 +446,7 @@ export const system = {
     // profile 能力说明（详情面板）：与后端 capability bundle 一一对应
     profileHint: {
       observer: '只能调用只读观测工具，不能发起任何变更申请。',
-      automation: '含只读观测 + 低风险领域写入 + 提交/查询/撤回本人审批申请；不能执行审批决定。',
+      automation: '可使用观测工具、执行已授权的领域操作，并提交、查询或撤回自己的申请。工具数按当前部署的可发现目录计算。',
     },
     status: {
       active: '生效',
@@ -429,14 +455,16 @@ export const system = {
     // 顶部汇总
     summary: {
       total: '客户端总数',
-      active: '生效',
-      revoked: '已吊销',
+      matches: '筛选总数',
+      active: '本页生效',
+      revoked: '本页已吊销',
+      automation: '本页自动化',
     },
     empty: '暂无 MCP 客户端，点击「申请创建客户端」接入第一个外部 Agent',
     loadFail: 'MCP 客户端列表加载失败',
-    listTitle: 'MCP 客户端',
+    listTitle: '客户端目录',
     detailTitle: '客户端详情',
-    selectHint: '点击左侧客户端查看详情与轮换 / 启用 / 吊销操作',
+    selectHint: '选择一个客户端查看角色、能力与边界。',
     // 详情字段
     clientId: 'Client ID',
     createdBy: '创建人',
@@ -474,9 +502,9 @@ export const system = {
     approvalSubmitted: '申请已提交，需在审批中心批准后才会生效。',
     viewApproval: '前往审批中心查看进度',
     // 一次性明文
-    plaintextCreatedTitle: '客户端已创建，请保存 secret',
-    plaintextRotatedTitle: 'secret 已轮换，请保存新 secret',
-    plaintextDesc: '这是唯一一次显示明文 secret，请立即复制妥善保存，关闭后无法再次查看；遗失只能重新申请轮换。',
+    plaintextCreatedTitle: '创建申请已提交，请保存 secret',
+    plaintextRotatedTitle: '轮换申请已提交，请保存新 secret',
+    plaintextDesc: '审批通过并执行后才会生效。明文 secret 仅显示这一次，请立即复制妥善保存，关闭后无法再次查看；遗失只能重新申请轮换。',
     plaintextMissing: '该申请为重复提交，服务端未生成新的明文 secret。请重新申请轮换以获取新明文。',
     // 一次性明文弹窗的通用动作（与 plaintext-dialog 共用）
     copy: '复制',
@@ -485,6 +513,14 @@ export const system = {
     // 配置卡
     config: {
       title: 'MCP 入口配置',
+      expand: '查看接入配置',
+      collapse: '收起接入配置',
+      developmentMode: 'MCP 开发模式',
+      regularMode: '常规模式',
+      developmentOnly: '开发免审仅作用于 MCP 业务调用。',
+      webBoundary: 'Web 创建、轮换与启用仍需人工审批，吊销立即生效。',
+      proxyCidrs: '可信反向代理网段',
+      internal: '允许内网明文直连',
       docsLink: '查看部署文档',
       docsPathHint: '文档路径：docs/OPERATIONS.md §9 MCP 反向代理验收',
       status: '状态',
@@ -498,7 +534,8 @@ export const system = {
       allowedHosts: 'Host 白名单',
       approvalDecide: '审批决定',
       approvalDecideOn: 'automation 可执行审批决定',
-      approvalDecideOff: '仅人类可执行审批决定',
+      approvalDecideOff: '已关闭（机器审批为独立权限）',
+      approvalDecideInactive: '已配置开启，当前入口或生产模式限制其使用。',
       machineRegister: '机器注册',
       machineRegisterOn: '已开启（注册跳过人工审批）',
       machineRegisterOff: '已关闭',
@@ -512,11 +549,29 @@ export const system = {
   },
   // MCP 工具调用流水（FR-241）：列表 + 详情；只读脱敏摘要，参数正文不入库也不可见
   mcpInvocations: {
-    mission:
-      '外部 Agent 的工具调用流水：按工具 / 客户端 / 结果 / 风险等级 / 原因 / 时间筛选，游标分页；被拒与关键风险一眼可见',
-    listTitle: '工具调用流水',
+    mission: '追踪调用受理与最终执行结果。这里只显示脱敏摘要，不替代业务审计。',
+    listTitle: '调用记录',
     detailTitle: '调用详情',
-    selectHint: '点击左侧调用行查看完整字段与脱敏摘要',
+    selectHint: '选择一条流水，查看受理与最终执行结果。',
+    readonly: '只读审计',
+    refresh: '刷新流水与详情',
+    advanced: '高级选项',
+    quick: '快捷视图',
+    inspect: '查看该客户端',
+    redaction: '脱敏边界',
+    revokedHistory: '此客户端当前已吊销，不能发起新调用。开发模式也不会恢复权限。',
+    acceptance: '调用受理',
+    acceptanceHint: '此处仅表示工具调用的处理结果，不能据此判断变更是否已执行。',
+    policy: '执行方式',
+    direct: '直接执行',
+    approval: '审批执行',
+    development: '开发免审',
+    unknownPolicy: '未记录',
+    request: '关联申请',
+    final: '最终执行结果',
+    unknownResult: '未提供执行结果',
+    receipt: '回执引用',
+    emptyHint: '可放宽筛选条件，或在新调用完成后刷新。',
     // 顶部汇总：均为**当前页**统计——后端不返回总数（跨日表精确总数需全扫），故不给出全局口径
     summary: {
       rows: '本页条数',
@@ -535,7 +590,7 @@ export const system = {
       reason: '原因',
       window: '时间范围',
     },
-    // 时间范围预设（'all' = 不限时间，不传 from/to）
+    // 全部时间不设下界；上界在一次翻页过程中保持不变。
     window: {
       all: '全部时间',
       '1h': '近 1 小时',
@@ -566,9 +621,8 @@ export const system = {
     },
     columns: {
       createdAt: '时间',
-      toolName: '工具名',
-      clientId: '客户端 ID',
-      result: '结果',
+      clientTool: '客户端 / 工具',
+      result: '调用结果',
       riskLevel: '风险等级',
       reason: '原因',
       duration: '耗时',
@@ -576,7 +630,9 @@ export const system = {
     // 危险操作视图（PRD FR-241 硬要求）：被拒或关键风险一眼可见
     danger: {
       view: '仅看危险操作',
-      hint: '在当前筛选结果内收窄为「被拒」或「关键风险（critical）」的调用；危险行整行标红',
+      quick: '被拒或关键风险',
+      page: '本页 {{count}}',
+      hint: '在当前筛选结果内收窄为「被拒」或「关键风险」的调用，服务端先筛选再分页。',
       empty: '当前筛选结果内没有被拒或关键风险调用',
     },
     empty: '当前条件下无工具调用流水',
@@ -609,7 +665,7 @@ export const system = {
   // Agent 接入与配置（FR-279）：/beacon join 接入后的运行参数按作用域下发
   agentSettings: {
     mission:
-      '用 /beacon join <地址> <令牌> 接入的 agent，其运行参数在这里按作用域下发；保存后 agent 在约 30 秒内热生效，断连时用本地缓存的最后一次下发值。',
+      '节点通过 /beacon join 接入；控制面保存下发配置，断连的节点仍使用最后一次本地缓存。',
     scope: {
       namespace: '命名空间',
       namespacePlaceholder: '选择命名空间',
@@ -666,7 +722,7 @@ export const system = {
     highRisk: {
       badge: '高危',
       title: '高危配置：命令白名单',
-      body: 'override.command-whitelist 决定 agent 能执行哪些控制台命令——这是「控制面 → 被管理端」唯一能落地执行动作的入口（ADR-0011）。只有撤销本层覆盖（回到上一级）才会关闭命令派发；放宽前请确认命令已在插件侧审核完毕，每次改动都会记录下发人与原因。',
+      body: 'override.command-whitelist 控制 Agent 允许执行的控制台命令。撤销覆盖会回退到上一级，并不一定关闭命令派发。变更前请核对插件侧限制，含此项的整批改动都须审批。',
       // 键名沿用 jsonHint：渲染它的 HighRiskNotice 不在本次改动范围。文案口径已改为 stringList
       jsonHint: '逗号或换行分隔的命令首 token，如 reload, taboolib（不要写成 JSON 数组）',
       // 逐类问题给「能照做」的提示：笼统的「格式错误」会把人推回 JSON 老路
@@ -680,7 +736,7 @@ export const system = {
     // 取值本身的硬约束（与键无关）
     value: {
       empty:
-        '清空不等于撤销：空值服务端一律拒绝，撤销本层覆盖须走「撤销覆盖」入口（本版界面尚未提供）',
+        '清空不等于撤销：服务端不接受空值。要回退到上一级，请选择「撤销本层覆盖」。',
     },
     // 本机权威键：控制面永远无权下发
     localOnly: {
@@ -705,7 +761,7 @@ export const system = {
       noChange: '没有待下发的改动',
       submit: '保存 {{count}} 项改动',
       submitting: '下发中…',
-      saved: '已下发，agent 将在约 30 秒内热生效',
+      saved: '控制面已保存。在线节点通常在约 30 秒内拉取，尚未收到节点生效回报。',
       submitted: '已提交审批（票据 {{id}}），批准后才会下发到 agent',
       // 票据已终结：本次没下发，且这条变更再也提交不出去——必须说清，不能留着「已提交审批」
       ticketTerminal: '该变更的审批票据已终结（{{status}}），本次未下发，请修改原因后重新提交',
@@ -720,6 +776,21 @@ export const system = {
         '允许执行的控制台命令白名单（逗号或换行分隔的命令首 token，如 reload, taboolib）',
       'delivery.config-reload-timeout-ms': '配置文件重载超时（毫秒）：热重载超过此时长即放弃本次重载并告警',
       'timing.poll-timeout-ms': '长轮询挂起上限（毫秒），实际取 min(服务端上限, 此值)',
+      'timing.heartbeat-fallback-ms': '长轮询不可用时的心跳回退间隔（毫秒）',
+      'backoff.initial-ms': '重连初始退避（毫秒）',
+      'backoff.max-ms': '重连退避上限（毫秒）',
+      'backoff.multiplier': '重连退避倍数（1 至 10）',
+      'backoff.jitter-ratio': '重连退避抖动比例（0 至 1）',
+      'snapshot.enabled': '是否持久化本地有效配置快照',
+      'snapshot.file-name': '有效配置快照文件名，不含路径分隔符',
+      'file-tree.enabled': '是否启用文件树托管同步',
+      'file-tree.target-sub-dir': '文件树目标子目录，相对服务器根目录',
+      'file-tree.applied-manifest-file-name': '文件树已应用清单文件名',
+      'override.backup-dir-name': '覆盖前的备份目录名，相对 Agent 数据目录',
+      'proxy.home-group': 'BC 代理所属大区',
+      'proxy.home-zone': 'BC 代理所属小区',
+      'assets.manifest-file-name': '本地资产清单缓存文件名',
+      'delivery.reload-pool-size': '单服同时重载的插件上限（1 至 256）',
       'timing.request-timeout-ms': '单次 HTTP 请求超时（毫秒）',
       'messaging.enabled': '是否启用跨服消息通道',
       'messaging.rpc-timeout-ms': '消息 RPC 超时（毫秒）',

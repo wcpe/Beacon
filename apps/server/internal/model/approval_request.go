@@ -2,6 +2,12 @@ package model
 
 import "time"
 
+// 开发免审独立于人类和机器审批决定；策略绑定标识只在服务端校验。
+const (
+	ApprovalDeciderMCPDevelopment = "mcp_development"
+	ApprovalPolicyMCPDevelopment  = "mcp.development-mode"
+)
+
 // 审批状态。
 const (
 	ApprovalStatusPending   = "pending"
@@ -66,6 +72,8 @@ type ApprovalRequest struct {
 	Version             uint       `gorm:"column:version;not null;default:1"`
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+	// 仅开发策略单记录规范化工具调用摘要，旧申请与普通申请留空，不替代领域冻结哈希。
+	MCPInputSHA256 *string `gorm:"column:mcp_input_sha256;size:64" json:"-"`
 }
 
 // ApprovalExecutionReceipt 是最小执行回执，用于已完成副作用的收敛判断。

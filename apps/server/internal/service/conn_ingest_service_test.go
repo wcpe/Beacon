@@ -1,6 +1,10 @@
 package service
 
 import (
+	"bytes"
+	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -124,7 +128,101 @@ func TestConnIngestRejectsNonProxy(t *testing.T) {
 	}
 }
 
-// TestConnIngestClockSkewDrops 校验 conn_id 内嵌时间偏移超 24h 的事件被丢弃、不入队。
+func captureConnWarnings(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &logs
+}
+
+// TestConnIngestLongSession 跨日换服、退出仍沿用登录日分片，旧信封不根据会话年龄提示钟差。
+func TestConnIngestLongSession(t *testing.T) {
+	logs := captureConnWarnings(t)
+	enq := &fakeConnEnqueuer{}
+	s, rs := newConnSvc(enq, &fakeReconciler{})
+	opened := time.Date(2026, 6, 1, 23, 30, 0, 0, time.UTC)
+	now := opened
+	s.now = func() time.Time { return now }
+	connID := uuid7(opened.UnixMilli(), "ac")
+	batch := ConnBatchParams{Identity: proxyID(1, "proxy-1"), Events: []ConnEventInput{
+		{Kind: model.ConnEventKindOpen, ConnID: connID, PlayerUUID: "uuid-a", PlayerName: "Alice"},
+	}}
+	submit := func() {
+		t.Helper()
+		res, err := s.Ingest(batch)
+		if err != nil || res.Accepted != 1 {
+			t.Fatalf("会话时长 %s 应受理：%+v，错误 %v", now.Sub(opened), res, err)
+		}
+		if logs.Len() != 0 {
+			t.Errorf("长会话不应触发时钟提示：%s", logs)
+			logs.Reset()
+		}
+	}
+	submit()
+	now = opened.Add(56 * time.Minute)
+	batch.Events[0].FirstBackend = "game-1"
+	submit()
+	now = opened.Add(25 * time.Hour)
+	batch.AgentTimeMs = now.UnixMilli()
+	batch.Events[0].LastBackend = "game-2"
+	enq.full = true
+	if _, err := s.Ingest(batch); err != apperr.ErrConnIngestBusy {
+		t.Fatalf("换服入队满应返回 429：%v", err)
+	}
+	if loc, ok := rs.Resolve("uuid-a"); !ok || loc.ServerID != "game-1" {
+		t.Fatalf("入队满不应更新名册：%+v", loc)
+	}
+	enq.full = false
+	now = now.Add(5 * time.Second)
+	batch.AgentTimeMs = now.UnixMilli()
+	submit()
+	if loc, ok := rs.ResolvePlayer("Alice"); !ok || loc.ServerID != "game-2" {
+		t.Fatalf("跨日换服后应更新名册：%+v", loc)
+	}
+	now = now.Add(time.Minute)
+	batch.AgentTimeMs = now.UnixMilli()
+	batch.Events[0].Kind = model.ConnEventKindClose
+	batch.Events[0].ClosedAtMs = now.UnixMilli()
+	submit()
+	if rs.Count() != 0 || len(enq.events) != 4 || enq.events[3].ClosedAtMs != now.UnixMilli() {
+		t.Fatalf("关闭后名册应清空且关闭时间不变：%+v", enq.events)
+	}
+	db := openArchiveTestDB(t, "conn_hot")
+	repo := repository.NewConnDetailRepository(db)
+	for _, ev := range enq.events {
+		if ev.ConnID != connID || ev.OpenedAtMs != opened.UnixMilli() {
+			t.Fatalf("跨日事件必须沿用登录日分片：%+v", ev)
+		}
+		if _, err := repo.FlushDaily([]model.ConnEvent{ev}); err != nil {
+			t.Fatalf("跨日事件落库失败：%v", err)
+		}
+	}
+	row, err := repo.FindByConnID(connID)
+	if err != nil || row == nil || row.Status != model.ConnStatusClosed || row.LastBackendServerID != "game-2" ||
+		row.DurationMs == nil || *row.DurationMs != now.Sub(opened).Milliseconds() {
+		t.Fatalf("应在登录日表更新后端和关闭时长：%+v %v", row, err)
+	}
+	if db.Migrator().HasTable("conn_detail_20260602") || db.Migrator().HasTable("conn_detail_20260603") {
+		t.Fatal("不应按换服日或退出日建表")
+	}
+}
+
+// TestConnIngestShardValidation 即使时间前缀可读，也不能接受版本、变体或其余字段损坏的连接标识。
+func TestConnIngestShardValidation(t *testing.T) {
+	enq := &fakeConnEnqueuer{}
+	s, rs := newConnSvc(enq, &fakeReconciler{})
+	id := uuid7(time.Now().UnixMilli(), "ad")
+	for _, bad := range []string{"bad", id[:13], strings.Replace(id, "-7abc", "-4abc", 1), strings.Replace(id, "-8def", "-cdef", 1), id[:35] + "z", id + "0"} {
+		_, err := s.Ingest(ConnBatchParams{Identity: proxyID(1, "proxy-1"), Events: []ConnEventInput{connInput(model.ConnEventKindOpen, bad, "alice", "game-1")}})
+		if err != apperr.ErrInvalidParam || len(enq.events) != 0 || rs.Count() != 0 {
+			t.Fatalf("非法连接标识 %q 应拒绝整批且不产生副作用：%v", bad, err)
+		}
+	}
+}
+
+// TestConnIngestClockSkewDrops 校验陌生连接的分片超 24 小时时丢弃，不入队。
 func TestConnIngestClockSkewDrops(t *testing.T) {
 	enq := &fakeConnEnqueuer{}
 	s, _ := newConnSvc(enq, &fakeReconciler{})
@@ -138,6 +236,128 @@ func TestConnIngestClockSkewDrops(t *testing.T) {
 	}
 	if res.Accepted != 0 || len(enq.events) != 0 {
 		t.Fatalf("超 24h 偏移事件应被丢弃，实际 accepted=%d 入队=%d", res.Accepted, len(enq.events))
+	}
+}
+
+// TestConnIngestBatchSkew 收发差带符号、严格超阈值才提示一次；时间与热设置均按批取快照。
+func TestConnIngestBatchSkew(t *testing.T) {
+	logs := captureConnWarnings(t)
+	s, _ := newConnSvc(&fakeConnEnqueuer{}, &fakeReconciler{})
+	now := time.Date(2026, 6, 3, 0, 30, 0, 999999, time.UTC)
+	var clockCalls, settingCalls int
+	s.now = func() time.Time { clockCalls++; return now }
+	var limit time.Duration
+	s.SetTimingProvider(func() (time.Duration, int) { settingCalls++; return limit, 7 })
+	batch := ConnBatchParams{Identity: proxyID(1, "proxy-1"), Events: []ConnEventInput{
+		connInput(model.ConnEventKindOpen, uuid7(now.UnixMilli(), "a"), "alice", "game-1"),
+		connInput(model.ConnEventKindOpen, uuid7(now.UnixMilli(), "b"), "bob", "game-2"),
+	}}
+	for _, tc := range []struct {
+		diffMs int64
+		limit  time.Duration
+		warn   bool
+	}{
+		{300000, 5 * time.Minute, false}, {-300000, 5 * time.Minute, false},
+		{300001, 5 * time.Minute, true}, {-300001, 5 * time.Minute, true},
+		{300001, 6 * time.Minute, false}, {1001, time.Second, true},
+		{-90000000, time.Second, true},
+	} {
+		limit = tc.limit
+		batch.AgentTimeMs = now.UnixMilli() - tc.diffMs
+		logs.Reset()
+		clockCalls, settingCalls = 0, 0
+		res, err := s.Ingest(batch)
+		if err != nil || res.Accepted != 2 || clockCalls != 1 || settingCalls != 1 {
+			t.Fatalf("每批只读一次时钟和设置，差值不影响入队：%+v %v，调用 %d/%d", res, err, clockCalls, settingCalls)
+		}
+		if tc.warn {
+			if strings.Count(logs.String(), "传输延迟") != 1 || !strings.Contains(logs.String(), fmt.Sprintf("接收减发送毫秒=%d", tc.diffMs)) {
+				t.Errorf("收发差 %d 应有一次带符号的提示：%s", tc.diffMs, logs)
+			}
+		} else if logs.Len() != 0 {
+			t.Errorf("收发差 %d 未超过 %v，不应提示：%s", tc.diffMs, limit, logs)
+		}
+	}
+}
+
+// TestConnIngestShardWindow 新会话允许前后各 24 小时；更早的只有名册精确命中的换服和关闭可续报。
+func TestConnIngestShardWindow(t *testing.T) {
+	now := time.Date(2026, 6, 3, 0, 30, 0, 0, time.UTC)
+	stale := uuid7(now.Add(-25*time.Hour).UnixMilli(), "a1")
+	future := uuid7(now.Add(24*time.Hour+time.Millisecond).UnixMilli(), "b2")
+	for _, tc := range []struct {
+		name    string
+		ns      uint
+		player  string
+		conn    string
+		backend string
+		kind    string
+		accept  int
+	}{
+		{"恰早一天", 1, "bob", uuid7(now.Add(-24*time.Hour).UnixMilli(), "ab"), "game", "open", 1},
+		{"恰晚一天", 1, "bob", uuid7(now.Add(24*time.Hour).UnixMilli(), "ab"), "game", "open", 1},
+		{"未来即使命中名册", 1, "future", future, "game", "close", 0},
+		{"错空间", 2, "uuid-a", stale, "game", "close", 0},
+		{"错玩家", 1, "bob", stale, "game", "open", 0},
+		{"不能按名回退", 1, "Alice", stale, "game", "close", 0},
+		{"错连接", 1, "uuid-a", uuid7(now.Add(-25*time.Hour).UnixMilli(), "a2"), "game", "close", 0},
+		{"旧登录重放", 1, "uuid-a", stale, "", "open", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enq := &fakeConnEnqueuer{}
+			s, rs := newConnSvc(enq, &fakeReconciler{})
+			s.now = func() time.Time { return now }
+			rs.ApplyOpen(1, "uuid-a", "Alice", stale, "lobby")
+			rs.ApplyOpen(1, "future", "Future", future, "lobby")
+			res, err := s.Ingest(ConnBatchParams{Identity: proxyID(tc.ns, "proxy-1"), AgentTimeMs: now.UnixMilli(), Events: []ConnEventInput{
+				connInput(tc.kind, tc.conn, tc.player, tc.backend),
+			}})
+			if err != nil || res.Accepted != tc.accept || len(enq.events) != tc.accept {
+				t.Fatalf("分片守卫结果错误：%+v %v，入队 %d", res, err, len(enq.events))
+			}
+			if loc, ok := rs.Resolve("uuid-a"); !ok || loc.ServerID != "lobby" || rs.Count() != 2+tc.accept {
+				t.Fatalf("不应改变已有名册：%+v", loc)
+			}
+		})
+	}
+}
+
+// TestConnIngestExpiredClose 与归档器对齐 UTC 日边界，过期退出只清名册；非法批、背压时都不先清。
+func TestConnIngestExpiredClose(t *testing.T) {
+	enq := &fakeConnEnqueuer{}
+	s, rs := newConnSvc(enq, &fakeReconciler{})
+	now := time.Date(2026, 6, 10, 23, 30, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	days := 8
+	s.SetTimingProvider(func() (time.Duration, int) { return time.Minute, days })
+	id := uuid7(time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC).UnixMilli(), "af")
+	rs.ApplyOpen(1, "uuid-a", "Alice", id, "lobby")
+	event := connInput(model.ConnEventKindOpen, id, "uuid-a", "game")
+	batch := ConnBatchParams{Identity: proxyID(1, "proxy-1"), Events: []ConnEventInput{event}}
+	if res, err := s.Ingest(batch); err != nil || res.Accepted != 1 {
+		t.Fatalf("归档边界当日仍可换服：%+v %v", res, err)
+	}
+	days = 7
+	batch.Events[0].LastBackend = "other"
+	if res, err := s.Ingest(batch); err != nil || res.Accepted != 0 {
+		t.Fatalf("保留期缩短后不再写旧表：%+v %v", res, err)
+	}
+	batch.Events[0].Kind = model.ConnEventKindClose
+	batch.Events = append(batch.Events, connInput(model.ConnEventKindOpen, "bad", "bob", "game"))
+	if _, err := s.Ingest(batch); err != apperr.ErrInvalidParam || rs.Count() != 1 {
+		t.Fatalf("非法批不应提前移除过期连接：%v", err)
+	}
+	batch.Events[1].ConnID = uuid7(now.UnixMilli(), "bf")
+	enq.full = true
+	if _, err := s.Ingest(batch); err != apperr.ErrConnIngestBusy {
+		t.Fatalf("混合批应背压：%v", err)
+	}
+	if loc, ok := rs.ResolvePlayer("Alice"); !ok || loc.ServerID != "game" {
+		t.Fatalf("过期换服和背压均不应改名册：%+v", loc)
+	}
+	batch.Events = batch.Events[:1]
+	if res, err := s.Ingest(batch); err != nil || res.Accepted != 0 || len(enq.events) != 1 || rs.Count() != 0 {
+		t.Fatalf("过期退出只摘名册不入队：%+v %v，入队 %d，名册 %d", res, err, len(enq.events), rs.Count())
 	}
 }
 

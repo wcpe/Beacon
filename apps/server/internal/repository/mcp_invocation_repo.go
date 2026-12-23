@@ -28,15 +28,16 @@ func NewMCPInvocationRepository(db *gorm.DB) *MCPInvocationRepository {
 
 // MCPInvocationQuery 是工具调用流水跨日并表查询的过滤与分页参数（spec §3.7 列表端点）。
 type MCPInvocationQuery struct {
-	ToolName  string
-	ClientID  string
-	Result    string
-	RiskLevel string
-	Reason    string
-	FromMs    int64
-	ToMs      int64
-	Offset    int
-	Limit     int
+	ToolName   string
+	ClientID   string
+	Result     string
+	RiskLevel  string
+	Reason     string
+	DangerOnly bool
+	FromMs     int64
+	ToMs       int64
+	Offset     int
+	Limit      int
 }
 
 // FlushDaily 幂等批量落一批工具调用流水到各自当日表，返回被去重（未落）的行数。
@@ -124,8 +125,11 @@ func (r *MCPInvocationRepository) QueryInvocations(q MCPInvocationQuery) ([]mode
 	)
 }
 
-// applyFilters 套用工具调用流水的六维过滤（时间窗 + 四个等值维度 + 原因码）。纯函数便于单测。
+// applyFilters 套用工具调用流水的过滤（危险条件 + 时间窗 + 等值维度）。纯函数便于单测。
 func (q MCPInvocationQuery) applyFilters(db *gorm.DB) *gorm.DB {
+	if q.DangerOnly {
+		db = db.Where("(result = ? OR risk_level = ?)", model.MCPInvocationResultRejected, model.MCPInvocationRiskCritical)
+	}
 	db = db.Where("created_at >= ? AND created_at <= ?", msToTime(q.FromMs), msToTime(q.ToMs))
 	if q.ToolName != "" {
 		db = db.Where("tool_name = ?", q.ToolName)

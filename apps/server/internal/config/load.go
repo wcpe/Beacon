@@ -31,7 +31,9 @@ func Load(path string) (Config, error) {
 		}
 	}
 
-	applyEnv(&cfg)
+	if err := applyEnv(&cfg); err != nil {
+		return Config{}, err
+	}
 
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
@@ -40,7 +42,54 @@ func Load(path string) (Config, error) {
 }
 
 // applyEnv 用环境变量覆盖配置；变量名与 .env.example 对齐，敏感项走环境注入。
-func applyEnv(cfg *Config) {
+func applyEnv(cfg *Config) error {
+	if _, ok := os.LookupEnv("BEACON_MCP_DEVELOPMENT_MODE"); ok {
+		return fmt.Errorf("配置校验失败: BEACON_MCP_DEVELOPMENT_MODE 已迁移为 BEACON_DEVELOPMENT_MODE")
+	}
+	// 开发模式是部署级授权策略，不允许空值或拼写错误静默回退到文件里的开启状态。
+	if v, ok := os.LookupEnv("BEACON_DEVELOPMENT_MODE"); ok {
+		parsed, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("配置校验失败: BEACON_DEVELOPMENT_MODE 必须是布尔值（true 或 false）")
+		}
+		cfg.DevelopmentMode = parsed
+	}
+	applyRuntimeEnv(cfg)
+	return applyPoolEnv(&cfg.Database)
+}
+
+// applyPoolEnv 只校验显式覆盖；旧文件仅调低打开数时，仍由连接池自动限制实际空闲数。
+func applyPoolEnv(db *DatabaseConfig) error {
+	if raw, ok := os.LookupEnv("BEACON_DB_MAX_OPEN_CONNS"); ok {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			return fmt.Errorf("配置校验失败: BEACON_DB_MAX_OPEN_CONNS 必须是正整数")
+		}
+		db.MaxOpenConns = n
+	}
+	if raw, ok := os.LookupEnv("BEACON_DB_MAX_IDLE_CONNS"); ok {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || (db.MaxOpenConns > 0 && n > db.MaxOpenConns) {
+			return fmt.Errorf("配置校验失败: BEACON_DB_MAX_IDLE_CONNS 必须是非负整数且不得超过最大打开连接数")
+		}
+		db.MaxIdleConns = n
+	}
+	return nil
+}
+
+// IsSingleConnectionSQLiteFile 仅标记单连接的文件库，避免对内存库给出增加连接数的误导建议。
+func (db DatabaseConfig) IsSingleConnectionSQLiteFile() bool {
+	if db.Driver != "sqlite" || db.MaxOpenConns != 1 {
+		return false
+	}
+	path, query, _ := strings.Cut(strings.TrimSpace(db.DSN), "?")
+	path = strings.TrimPrefix(path, "file:")
+	params, _ := url.ParseQuery(query)
+	return path != "" && path != ":memory:" && params.Get("mode") != "memory"
+}
+
+// applyRuntimeEnv 覆盖其余运行配置，保留既有各字段的解析语义。
+func applyRuntimeEnv(cfg *Config) {
 	if v := os.Getenv("BEACON_HTTP_ADDR"); v != "" {
 		cfg.HTTPAddr = v
 	}
@@ -132,6 +181,48 @@ func applyEnv(cfg *Config) {
 	}
 }
 
+// UnmarshalYAML 严格核对开发模式和告警阈值的类型，避免隐式布尔、空值或小数截断改变策略。
+func (c *Config) UnmarshalYAML(node *yaml.Node) error {
+	var raw struct {
+		Development yaml.Node `yaml:"development-mode"`
+		Alert       struct {
+			Repeat yaml.Node `yaml:"health-repeat-interval-sec"`
+		} `yaml:"alert"`
+		Connection struct {
+			Skew yaml.Node `yaml:"clock-skew-warn-sec"`
+		} `yaml:"connection"`
+	}
+	if err := node.Decode(&raw); err != nil {
+		return err
+	}
+	if raw.Development.Kind != 0 && raw.Development.ShortTag() != "!!bool" {
+		return fmt.Errorf("development-mode 必须是布尔值（true 或 false）")
+	}
+	if v := raw.Alert.Repeat; v.Kind != 0 && v.ShortTag() != "!!int" {
+		return fmt.Errorf("alert.health-repeat-interval-sec 必须是整数")
+	}
+	if v := raw.Connection.Skew; v.Kind != 0 && v.ShortTag() != "!!int" {
+		return fmt.Errorf("connection.clock-skew-warn-sec 必须是整数")
+	}
+	type plain Config
+	return node.Decode((*plain)(c))
+}
+
+// UnmarshalYAML 拒绝已迁移的 mcp.development-mode，避免旧配置静默失效。
+func (c *MCPConfig) UnmarshalYAML(node *yaml.Node) error {
+	var legacy struct {
+		Development yaml.Node `yaml:"development-mode"`
+	}
+	if err := node.Decode(&legacy); err != nil {
+		return err
+	}
+	if legacy.Development.Kind != 0 {
+		return fmt.Errorf("mcp.development-mode 已迁移为顶层 development-mode（或设置环境变量 BEACON_DEVELOPMENT_MODE）")
+	}
+	type plain MCPConfig
+	return node.Decode((*plain)(c))
+}
+
 // validate 校验关键项，缺失即 fail-fast（中文报错）。
 // validateMCP 校验启用 MCP 时的公网基址与可信代理网段（FR-212；内网直连见 FR-222）。
 // 拆为独立方法，避免 validate 内嵌套过深触发 nestif 门禁。
@@ -140,6 +231,9 @@ func applyEnv(cfg *Config) {
 const authTokenTTLMaxSec = 30 * 24 * 60 * 60
 
 func (c Config) validateMCP() error {
+	if c.MCP.ProductionMode && c.DevelopmentMode {
+		return fmt.Errorf("配置校验失败: development-mode 与 mcp.production-mode 不能同时开启")
+	}
 	if !c.MCP.Enabled {
 		return nil
 	}
@@ -268,6 +362,12 @@ func (c Config) validate() error {
 	// 失联孤儿告警自动关闭阈值须为正：0 / 负值会让「已超阈值」判据恒真，外部删除的实例告警当轮即被自动关闭（FR-232 降噪）
 	if c.Alert.OrphanTimeoutHours <= 0 {
 		return fmt.Errorf("配置校验失败: alert.orphan-timeout-hours 须为正（单位：小时），实际 %d", c.Alert.OrphanTimeoutHours)
+	}
+	if c.Alert.HealthRepeatIntervalSec < 0 || c.Alert.HealthRepeatIntervalSec > MaxHealthRepeatIntervalSec {
+		return fmt.Errorf("配置校验失败: alert.health-repeat-interval-sec 须在 0 到 %d 秒之间", MaxHealthRepeatIntervalSec)
+	}
+	if c.Connection.ClockSkewWarnSec < 1 || c.Connection.ClockSkewWarnSec > MaxClockSkewWarnSec {
+		return fmt.Errorf("配置校验失败: connection.clock-skew-warn-sec 须在 1 到 %d 秒之间", MaxClockSkewWarnSec)
 	}
 	if err := c.validateMCP(); err != nil {
 		return err

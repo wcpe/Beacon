@@ -11,5 +11,5 @@ export { ApiClientError, buildQuery, request }
 
 /** 顶部作用域选择用的 namespace 列表（与集群域共用同一端点） */
 export function fetchNamespaces(): Promise<NamespaceListResponse> {
-  return request('GET', '/admin/v2/namespaces?pageSize=100')
+  return request('GET', '/admin/v2/namespaces')
 }

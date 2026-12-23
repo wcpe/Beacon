@@ -180,12 +180,43 @@ func (s *MCPOAuthService) VerifyClientSecret(raw string) (auth.Principal, error)
 	return auth.Principal{}, apperr.ErrAdminUnauthorized
 }
 
+// MCPClientListParams 是客户端清单的服务端筛选与分页参数。
+type MCPClientListParams repository.MCPOAuthClientListFilter
+
+// MCPClientListPage 是客户端清单的分页结果。
+type MCPClientListPage struct {
+	Items []model.MCPOAuthClient
+	Total int64
+}
+
 // ListClients 返回脱敏客户端元数据；调用方不得把 secretHash 输出到边界外。
+// 该方法保留旧无参调用方的全量语义，新管理端点使用 ListClientsPage。
 func (s *MCPOAuthService) ListClients(principal auth.Principal) ([]model.MCPOAuthClient, error) {
 	if !auth.NormalizePrincipal(principal).HasCapability(auth.CapabilityManagementRead) {
 		return nil, apperr.ErrForbidden
 	}
 	return s.repo.ListClients()
+}
+
+// ListClientsPage 返回按筛选条件稳定分页的脱敏客户端元数据。
+func (s *MCPOAuthService) ListClientsPage(params MCPClientListParams, principal auth.Principal) (MCPClientListPage, error) {
+	if !auth.NormalizePrincipal(principal).HasCapability(auth.CapabilityManagementRead) {
+		return MCPClientListPage{}, apperr.ErrForbidden
+	}
+	params.Keyword = strings.TrimSpace(params.Keyword)
+	params.Profile = strings.TrimSpace(params.Profile)
+	params.Status = strings.TrimSpace(params.Status)
+	if params.Profile != "" && !model.IsValidMCPClientProfile(params.Profile) {
+		return MCPClientListPage{}, apperr.ErrInvalidParam
+	}
+	if params.Status != "" && !model.IsValidMCPClientStatus(params.Status) {
+		return MCPClientListPage{}, apperr.ErrInvalidParam
+	}
+	items, total, err := s.repo.ListClientsPage(repository.MCPOAuthClientListFilter(params))
+	if err != nil {
+		return MCPClientListPage{}, err
+	}
+	return MCPClientListPage{Items: items, Total: total}, nil
 }
 
 // GetClient 返回单个脱敏客户端元数据。

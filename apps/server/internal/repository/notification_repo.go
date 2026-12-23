@@ -25,8 +25,16 @@ type NotificationListFilter struct {
 	Status string
 	// Type 非空时按通知类型精确过滤。
 	Type string
-	Page int // 从 1 起
-	Size int
+	// Level 非空时按通知级别精确过滤（info / warning / critical）。
+	Level string
+	// 创建时间闭区间，零值表示该侧不设限。
+	From, To time.Time
+	// Scoped 为 true 时仅保留关联审批申请落在 namespaceIds 范围内的通知。
+	// 通知表没有 namespace 列，范围化通过审批申请的 namespace 归属收敛；无归属或范围外一律排除。
+	Scoped       bool
+	NamespaceIDs []uint
+	Page         int // 从 1 起
+	Size         int
 }
 
 // NotificationRepository 提供 notification 表的数据访问（操作员单收件箱真源）。
@@ -83,6 +91,23 @@ func applyNotificationFilter(q *gorm.DB, f NotificationListFilter) *gorm.DB {
 	if f.Type != "" {
 		q = q.Where("type = ?", f.Type)
 	}
+	if f.Level != "" {
+		q = q.Where("level = ?", f.Level)
+	}
+	if !f.From.IsZero() {
+		q = q.Where("created_at >= ?", f.From)
+	}
+	if !f.To.IsZero() {
+		q = q.Where("created_at <= ?", f.To)
+	}
+	if f.Scoped {
+		if len(f.NamespaceIDs) == 0 {
+			q = q.Where("1 = 0")
+		} else {
+			q = q.Where("ref_type = ? AND ref_id IN (SELECT request_id FROM approval_request WHERE namespace_id IN ?)",
+				model.NotificationRefTypeApprovalRequest, f.NamespaceIDs)
+		}
+	}
 	return q
 }
 
@@ -104,8 +129,14 @@ func (r *NotificationRepository) ListPage(f NotificationListFilter) ([]model.Not
 
 // UnreadCount 统计当前未读条数（read_at IS NULL），供角标高频轮询与 SSE 帧载荷。
 func (r *NotificationRepository) UnreadCount() (int64, error) {
+	return r.UnreadCountFiltered(NotificationListFilter{})
+}
+
+// UnreadCountFiltered 统计符合筛选条件的未读条数（范围化/类型/级别过滤与 ListPage 共用同一口径）。
+func (r *NotificationRepository) UnreadCountFiltered(f NotificationListFilter) (int64, error) {
+	q := applyNotificationFilter(r.db.Model(&model.Notification{}), f).Where("read_at IS NULL")
 	var count int64
-	if err := r.db.Model(&model.Notification{}).Where("read_at IS NULL").Count(&count).Error; err != nil {
+	if err := q.Count(&count).Error; err != nil {
 		return 0, err
 	}
 	return count, nil

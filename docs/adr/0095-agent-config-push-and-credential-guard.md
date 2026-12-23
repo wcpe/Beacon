@@ -1,6 +1,6 @@
 # ADR-0095：控制面可下发 agent 运行配置，但接入目标与身份永远留在本地
 
-**状态**：已接受（2026-10-21；推翻 [ADR-0011](0011-third-party-file-override-and-restricted-reload-command.md) 决策 3 中「命令首 token 白名单放 agent 本地、不由控制面下发」一条，其余约束不变）
+**状态**：已接受（2026-10-21；[ADR-0097](0097-mcp-development-mode-and-approval-bypass.md) 仅在 MCP 开发部署策略下部分取代需人审的配置下发路径；推翻 [ADR-0011](0011-third-party-file-override-and-restricted-reload-command.md) 决策 3 中「命令首 token 白名单放 agent 本地、不由控制面下发」一条，其余约束不变）
 
 ## 背景
 

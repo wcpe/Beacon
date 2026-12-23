@@ -358,3 +358,53 @@ func TestMCPOAuthRequestCredentialChangeHumanStillWorks(t *testing.T) {
 		t.Fatalf("应返回票据与一次性明文，实际 %+v", ticket)
 	}
 }
+
+// TestMCPOAuthListClientsPageFiltersAndTotal 验证客户端清单支持关键字、profile、status 交集，
+// 并按创建时间与数据库主键稳定排序返回 total。
+func TestMCPOAuthListClientsPageFiltersAndTotal(t *testing.T) {
+	svc, repo, _ := newMCPOAuthServiceTest(t)
+	seed := []struct {
+		name    string
+		prefix  string
+		profile string
+		status  string
+		at      time.Time
+	}{
+		{"自动化生产", "mcs_prod", model.MCPClientProfileAutomation, model.MCPClientStatusActive, time.Date(2026, 9, 3, 0, 0, 0, 0, time.UTC)},
+		{"自动化测试", "mcs_test", model.MCPClientProfileAutomation, model.MCPClientStatusRevoked, time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)},
+		{"只读生产", "mcs_read", model.MCPClientProfileObserver, model.MCPClientStatusActive, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)},
+	}
+	for i, item := range seed {
+		secret, hash, err := NewMCPClientSecret()
+		if err != nil {
+			t.Fatalf("生成测试凭据失败: %v", err)
+		}
+		client := &model.MCPOAuthClient{
+			ClientID: secret.ClientID, DisplayName: item.name, SecretHash: hash, SecretPrefix: item.prefix,
+			Profile: item.profile, Status: item.status, SecretVersion: 1, CreatedBy: "human:test",
+			CreatedAt: item.at, UpdatedAt: item.at,
+		}
+		if err := repo.CreateClient(client); err != nil {
+			t.Fatalf("创建第 %d 个测试客户端失败: %v", i, err)
+		}
+	}
+
+	page, err := svc.ListClientsPage(MCPClientListParams{Keyword: "生产", Profile: model.MCPClientProfileAutomation, Page: 1, PageSize: 1}, auth.HumanPrincipal("admin"))
+	if err != nil {
+		t.Fatalf("筛选客户端失败: %v", err)
+	}
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].DisplayName != "自动化生产" {
+		t.Fatalf("关键字/profile 交集不符: total=%d items=%+v", page.Total, page.Items)
+	}
+	page, err = svc.ListClientsPage(MCPClientListParams{Keyword: "mcs_test", Status: model.MCPClientStatusRevoked, Page: 1, PageSize: 20}, auth.HumanPrincipal("admin"))
+	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].DisplayName != "自动化测试" {
+		t.Fatalf("secret 前缀/status 筛选不符: page=%+v err=%v", page, err)
+	}
+	page, err = svc.ListClientsPage(MCPClientListParams{Page: 1, PageSize: 2}, auth.HumanPrincipal("admin"))
+	if err != nil || page.Total != 3 || len(page.Items) != 2 || page.Items[0].DisplayName != "自动化生产" || page.Items[1].DisplayName != "自动化测试" {
+		t.Fatalf("分页或稳定排序不符: page=%+v err=%v", page, err)
+	}
+	if _, err := svc.ListClientsPage(MCPClientListParams{Profile: "unknown"}, auth.HumanPrincipal("admin")); !errors.Is(err, apperr.ErrInvalidParam) {
+		t.Fatalf("非法 profile 应返回 INVALID_PARAM，实际 %v", err)
+	}
+}

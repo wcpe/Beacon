@@ -94,3 +94,8 @@ func (MCPAccessToken) TableName() string { return "mcp_access_token" }
 func IsValidMCPClientProfile(profile string) bool {
 	return profile == MCPClientProfileObserver || profile == MCPClientProfileAutomation
 }
+
+// IsValidMCPClientStatus 校验客户端生命周期状态。
+func IsValidMCPClientStatus(status string) bool {
+	return status == MCPClientStatusActive || status == MCPClientStatusRevoked
+}

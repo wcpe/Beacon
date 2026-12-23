@@ -5,6 +5,9 @@ package config
 type Config struct {
 	// API 与管理台 UI 的监听地址（二者同端口），如 ":8848"
 	HTTPAddr string `yaml:"http-addr"`
+	// DevelopmentMode 是项目级开发模式开关（启动项，默认 false）。开启后供需要开发便利的功能使用；
+	// 当前 MCP 领域据此启用免人工审批等开发策略，各领域仍须遵守既有安全边界。
+	DevelopmentMode bool `yaml:"development-mode"`
 	// agent 端**共享 token**（易与 agent 本地键 beacon.bootstrap-token 混淆，见 config.example.yml 的说明）：
 	// 它是 **v1 数据面**端点（现名 /beacon/v1/agent/data-plane/attach）的凭据，也是机器注册（FR-222）
 	// 的唯一信任源（匹配即「受信内部调用方」，开启 mcp.allow-machine-register 后可直落 active）。
@@ -24,6 +27,8 @@ type Config struct {
 	Health HealthConfig `yaml:"health"`
 	// 健康告警相关参数（站内信 + webhook，FR-28）
 	Alert AlertConfig `yaml:"alert"`
+	// 代理连接事件上报参数
+	Connection ConnectionConfig `yaml:"connection"`
 	// 负载指标采样相关参数（采样落库 + 保留期清理，FR-32）
 	Metric MetricConfig `yaml:"metric"`
 	// Prometheus 抓取端点（独立监听，见 ADR-0090）。与上方 Metric 采样段是两个正交概念：
@@ -109,6 +114,17 @@ type MCPConfig struct {
 	ProductionMode bool `yaml:"production-mode"`
 }
 
+// DevelopmentModeEnabled 是 MCP 领域实际生效的开发免审条件：全局开发模式开启、
+// MCP 入口启用且未开启生产模式。全局开关由顶层 Config.DevelopmentMode 持有。
+func (c MCPConfig) DevelopmentModeEnabled(globalDevelopmentMode bool) bool {
+	return globalDevelopmentMode && c.Enabled && !c.ProductionMode
+}
+
+// MCPDevelopmentModeEnabled 报告全局开发模式下 MCP 免审策略是否实际生效。
+func (c Config) MCPDevelopmentModeEnabled() bool {
+	return c.MCP.DevelopmentModeEnabled(c.DevelopmentMode)
+}
+
 // agent 共享 token 的已知弱默认值：机器注册通道（FR-222）开启时启动校验一律拒绝它们。
 // 这些都是仓库里公开已知的弱口令，仅防误连；升级为安全边界前必须显式换为强随机值。
 const (
@@ -182,7 +198,7 @@ type HealthConfig struct {
 	DegradedAfterSec int `yaml:"degraded-after-sec"`
 	// 超过多少秒未收到心跳即判失联（degraded→lost）
 	TTLSec int `yaml:"ttl-sec"`
-	// lost 后多久转 offline（秒）
+	// 从最后一次心跳起算，超过此秒数判离线（不是失联后再等待的时间）
 	OfflineGraceSec int `yaml:"offline-grace-sec"`
 	// 后台健康扫描周期（秒）
 	ScanIntervalSec int `yaml:"scan-interval-sec"`
@@ -197,7 +213,21 @@ type AlertConfig struct {
 	// 失联孤儿告警自动关闭阈值（小时）：实例既不在运行时注册表、也不在 server 表活动目录（生命周期非 active），
 	// 且其未处理告警的最近触发已超此时长，才由后台清理器自动消解。热改项首启种子（真源在设置 store，FR-61）
 	OrphanTimeoutHours int `yaml:"orphan-timeout-hours"`
+	// 同一次失联内两次即时提醒的最短间隔，0 表示每次进入失联或离线时都提醒。
+	HealthRepeatIntervalSec int `yaml:"health-repeat-interval-sec"`
 }
+
+// ConnectionConfig 是代理连接事件上报的首启设置。
+type ConnectionConfig struct {
+	// 上报发送与接收时间差的告警阈值，含传输延迟，单位为秒。
+	ClockSkewWarnSec int `yaml:"clock-skew-warn-sec"`
+}
+
+// 启动校验和运维设置白名单共用阈值上限，钟差告警须早于一天的分片保护边界。
+const (
+	MaxHealthRepeatIntervalSec = 24 * 60 * 60
+	MaxClockSkewWarnSec        = 24*60*60 - 1
+)
 
 // WebhookConfig 是 webhook 告警通道配置。
 type WebhookConfig struct {
@@ -323,8 +353,10 @@ func Default() Config {
 			InboxCapacity: 200,
 			Webhook:       WebhookConfig{URL: "", TimeoutMs: 3000},
 			// 默认 24 小时：给「实例被外部删除后又被重新纳管」留出一个完整观察窗（FR-232 降噪）。
-			OrphanTimeoutHours: 24,
+			OrphanTimeoutHours:      24,
+			HealthRepeatIntervalSec: 300,
 		},
+		Connection: ConnectionConfig{ClockSkewWarnSec: 300},
 		Metric: MetricConfig{
 			Enabled:           true,
 			SampleIntervalSec: 30,  // 默认 30s 采样，约 50 服规模下单表 + 保留期清理足够

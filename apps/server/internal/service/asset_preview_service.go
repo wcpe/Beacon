@@ -452,17 +452,21 @@ func (s *AssetPreviewService) PutSensitiveRules(patterns []string, operator, cli
 		if _, e := s.settingRepo.WithTx(tx).Upsert(SettingAssetsSensitivePathPatterns, string(raw), model.SettingValueTypeString); e != nil {
 			return e
 		}
-		return s.auditRepo.WithTx(tx).Create(&model.AuditLog{
-			Operator: operator, Action: model.ActionAssetSensitiveRuleUpdate,
-			TargetType: model.TargetTypeSettings, TargetRef: SettingAssetsSensitivePathPatterns,
-			Detail: sensitiveRuleAuditDetail(before, cleaned), Result: model.ResultOK, ClientIP: clientIP,
-		})
+		return s.auditSensitiveRulesInTx(tx, before, cleaned, operator, clientIP)
 	})
 	if err != nil {
 		return nil, err
 	}
 	slog.Info("敏感路径规则已更新", "operator", operator, "改前条数", len(before), "改后条数", len(cleaned))
 	return cleaned, nil
+}
+
+func (s *AssetPreviewService) auditSensitiveRulesInTx(tx *gorm.DB, before, after []string, operator, clientIP string) error {
+	return s.auditRepo.WithTx(tx).Create(&model.AuditLog{
+		Operator: operator, Action: model.ActionAssetSensitiveRuleUpdate,
+		TargetType: model.TargetTypeSettings, TargetRef: SettingAssetsSensitivePathPatterns,
+		Detail: sensitiveRuleAuditDetail(before, after), Result: model.ResultOK, ClientIP: clientIP,
+	})
 }
 
 // readOne 下发单文件 asset-read 命令并同步等回传（超时 asset_preview_timeout、读失败 asset_read_failed）。
@@ -652,18 +656,23 @@ func (s *AssetPreviewService) loadSensitivePatterns() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return sensitivePatternsFromSetting(st), nil
+}
+
+// 整体读取同一条设置的版本和值，避免两个查询跨越一次更新。
+func sensitivePatternsFromSetting(st *model.Setting) []string {
 	if st == nil {
-		return append([]string(nil), defaultSensitivePatterns...), nil
+		return append([]string(nil), defaultSensitivePatterns...)
 	}
 	var patterns []string
 	if e := json.Unmarshal([]byte(st.Value), &patterns); e != nil {
 		slog.Warn("敏感路径规则存储损坏，回退内置默认", "原因", e)
-		return append([]string(nil), defaultSensitivePatterns...), nil
+		return append([]string(nil), defaultSensitivePatterns...)
 	}
 	if patterns == nil {
 		patterns = []string{}
 	}
-	return patterns, nil
+	return patterns
 }
 
 // recordPreviewAudit 落一条 asset.preview 审计，只记目标与结果元数据，绝不记录正文。

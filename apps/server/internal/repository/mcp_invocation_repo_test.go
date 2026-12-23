@@ -8,6 +8,27 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/store"
 )
 
+// legacyMCPInvocation 模拟 FR-240 旧版日表，只保留新增列之前的字段。
+type legacyMCPInvocation struct {
+	InvocationID string    `gorm:"column:invocation_id;size:36;primaryKey"`
+	ClientID     string    `gorm:"column:client_id;size:96;not null"`
+	Profile      string    `gorm:"column:profile;size:32;not null"`
+	ToolName     string    `gorm:"column:tool_name;size:128;not null"`
+	RiskLevel    string    `gorm:"column:risk_level;size:16;not null"`
+	Result       string    `gorm:"column:result;size:16;not null"`
+	Reason       string    `gorm:"column:reason;size:32;not null;default:''"`
+	TargetDigest string    `gorm:"column:target_digest;size:255;not null;default:''"`
+	ArgKeys      string    `gorm:"column:arg_keys;size:512;not null;default:''"`
+	ArgBytes     int       `gorm:"column:arg_bytes;not null;default:0"`
+	DurationMs   int       `gorm:"column:duration_ms;not null;default:0"`
+	TraceID      string    `gorm:"column:trace_id;size:32;not null;default:''"`
+	ClientIP     string    `gorm:"column:client_ip;size:45;not null;default:''"`
+	ErrorSummary string    `gorm:"column:error_summary;size:255;not null;default:''"`
+	CreatedAt    time.Time `gorm:"column:created_at;not null"`
+}
+
+func (legacyMCPInvocation) TableName() string { return "mcp_invocation" }
+
 // invocationAt 构造一行流水：主键用 store.NewUUIDv7 生成（内嵌毫秒即日表路由依据），
 // createdAt 与之内嵌毫秒同源——与 middleware 的产出形态一致。
 func invocationAt(ms int64, clientID, tool string, mutate func(*model.MCPInvocation)) model.MCPInvocation {
@@ -56,6 +77,75 @@ func TestMCPInvocationFlushDailySplitsDays(t *testing.T) {
 	}
 	if got := countDaily(t, db, yesterdayTable); got != 1 {
 		t.Fatalf("昨日表行数=%d，期望 1", got)
+	}
+}
+
+// TestMCPInvocationFlushDailyMigratesLegacyTable 验证同日写入会先补齐旧日表新增列。
+func TestMCPInvocationFlushDailyMigratesLegacyTable(t *testing.T) {
+	db := openRepoSQLite(t, "mcp_invocation_legacy_migration")
+	repo := NewMCPInvocationRepository(db)
+	day := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
+	table := store.DailyTableName("mcp_invocation", day)
+	if err := db.Table(table).Migrator().CreateTable(&legacyMCPInvocation{}); err != nil {
+		t.Fatalf("创建旧版日表失败: %v", err)
+	}
+	if db.Table(table).Migrator().HasColumn(&model.MCPInvocation{}, "approval_request_id") {
+		t.Fatalf("旧版日表不应预先存在 approval_request_id 列")
+	}
+	row := invocationAt(day.UnixMilli(), "legacy-client", "beacon.config.publish", func(r *model.MCPInvocation) {
+		r.ApprovalRequestID = "apr_legacy_123"
+		r.ExecutionPolicy = model.MCPInvocationExecutionPolicyApproval
+	})
+	if _, err := repo.FlushDaily([]model.MCPInvocation{row}); err != nil {
+		t.Fatalf("写入旧版日表失败: %v", err)
+	}
+	if !db.Table(table).Migrator().HasColumn(&model.MCPInvocation{}, "approval_request_id") || !db.Table(table).Migrator().HasColumn(&model.MCPInvocation{}, "execution_policy") {
+		t.Fatalf("写入旧版日表后应补齐新增关联列")
+	}
+	got, err := repo.FindByInvocationID(row.InvocationID)
+	if err != nil || got == nil || got.ApprovalRequestID != row.ApprovalRequestID || got.ExecutionPolicy != row.ExecutionPolicy {
+		t.Fatalf("旧版日表迁移后关联字段不符: got=%+v err=%v", got, err)
+	}
+}
+
+// 旧表仅查询不迁移，今日普通行和不匹配的高危行不占危险筛选分页名额。
+func TestMCPInvocationDangerPagesAcrossLegacyDay(t *testing.T) {
+	db := openRepoSQLite(t, "mcp_invocation_danger_legacy")
+	repo := NewMCPInvocationRepository(db)
+	yesterday := time.Date(2026, 7, 10, 20, 0, 0, 0, time.UTC)
+	table := store.DailyTableName("mcp_invocation", yesterday)
+	legacy := legacyMCPInvocation{
+		InvocationID: store.NewUUIDv7(yesterday.UnixMilli()), ClientID: "c1", Profile: model.MCPClientProfileAutomation,
+		ToolName: "test", RiskLevel: model.MCPInvocationRiskLow, Result: model.MCPInvocationResultRejected, CreatedAt: yesterday,
+	}
+	if err := db.Table(table).Migrator().CreateTable(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Table(table).Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	today := yesterday.AddDate(0, 0, 1).UnixMilli()
+	critical := func(r *model.MCPInvocation) { r.RiskLevel = model.MCPInvocationRiskCritical }
+	rows := []model.MCPInvocation{
+		invocationAt(today, "c1", "test", critical),
+		invocationAt(today+1, "c1", "test", nil),
+		invocationAt(today+2, "c2", "test", critical),
+		invocationAt(today+3, "c1", "other", critical),
+	}
+	if _, err := repo.FlushDaily(rows); err != nil {
+		t.Fatal(err)
+	}
+	query := MCPInvocationQuery{DangerOnly: true, ClientID: "c1", ToolName: "test", FromMs: yesterday.UnixMilli(), ToMs: today + 3, Limit: 1}
+	for offset, id := range []string{rows[0].InvocationID, legacy.InvocationID} {
+		query.Offset = offset
+		got, more, err := repo.QueryInvocations(query)
+		if err != nil || len(got) != 1 || got[0].InvocationID != id || more != (offset == 0) {
+			t.Fatalf("跨日危险筛选第 %d 页不符：%v，下一页=%v，错误=%v", offset+1, got, more, err)
+		}
+	}
+	got, err := repo.FindByInvocationID(legacy.InvocationID)
+	if err != nil || got == nil || got.ApprovalRequestID != "" || got.ExecutionPolicy != "" || db.Table(table).Migrator().HasColumn(&model.MCPInvocation{}, "execution_policy") {
+		t.Fatalf("读取旧日表不应修改表结构或推断执行方式：%+v，%v", got, err)
 	}
 }
 
@@ -236,6 +326,9 @@ func TestMCPInvocationQueryCrossDayAndFilters(t *testing.T) {
 		{"按风险等级", MCPInvocationQuery{RiskLevel: model.MCPInvocationRiskCritical}, 1},
 		{"按原因", MCPInvocationQuery{Reason: model.MCPInvocationReasonUnknownTool}, 1},
 		{"多维多值组合", MCPInvocationQuery{ClientID: "c2", Result: model.MCPInvocationResultRejected, Reason: model.MCPInvocationReasonProductionMode}, 1},
+		{"危险筛选命中 rejected 或 critical", MCPInvocationQuery{DangerOnly: true}, 3},
+		{"危险筛选与 client 求交", MCPInvocationQuery{DangerOnly: true, ClientID: "c3"}, 1},
+		{"危险筛选与结果求交", MCPInvocationQuery{DangerOnly: true, Result: model.MCPInvocationResultFail}, 0},
 		{"无命中", MCPInvocationQuery{ClientID: "nobody"}, 0},
 	}
 	for _, tc := range cases {

@@ -452,3 +452,82 @@ func mappedNamespaceIDs(t *testing.T, db *gorm.DB, envID uint) map[uint]bool {
 	}
 	return out
 }
+
+func TestEnvConcurrentMappingOnlyOneWinner(t *testing.T) {
+	db := newEnvTestDB(t)
+	svc := newEnvService(db)
+	env, err := svc.Create("并发环境", "", "admin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := repository.NewEnvRepository(db).FindByID(env.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nsID := seedEnvNamespace(t, db, "test")
+	if _, err := svc.SetNamespacesWithParams(SetNamespacesParams{ID: env.ID, NamespaceIDs: []uint{999}, ExpectedVersion: env.MappingVersion}); err == nil {
+		t.Fatal("不存在的空间必须回滚映射及版本")
+	}
+	result := make(chan error, 2)
+	start := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-start
+			_, writeErr := svc.SetNamespacesWithParams(SetNamespacesParams{ID: env.ID, NamespaceIDs: []uint{nsID}, ExpectedVersion: env.MappingVersion})
+			result <- writeErr
+		}()
+	}
+	close(start)
+	var conflicts int
+	for range 2 {
+		if err := <-result; err != nil {
+			_ = mustAppErr(t, err, "ENV_MAPPING_VERSION_CONFLICT", 409)
+			conflicts++
+		}
+	}
+	if conflicts != 1 || countAudits(t, db, model.ActionEnvSetNamespaces) != 1 || mappingCount(t, db, env.ID) != 1 {
+		t.Fatal("并发使用相同版本只应有一次映射写入及一次审计")
+	}
+	stale.Name = "并发改名"
+	if err := repository.NewEnvRepository(db).Save(stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetNamespacesWithParams(SetNamespacesParams{ID: env.ID, ExpectedVersion: env.MappingVersion}); err == nil {
+		t.Fatal("旧的展示字段编辑不能把映射版本还原")
+	}
+}
+
+func TestEnvListPageSearchIDAndMappingVersionConflict(t *testing.T) {
+	db := newEnvTestDB(t)
+	svc := newEnvService(db)
+	nsID := seedEnvNamespace(t, db, "prod-ns")
+	first, err := svc.CreateWithParams(CreateEnvParams{Code: "prod", DisplayName: "生产环境", Description: "主集群", Operator: "alice"})
+	if err != nil {
+		t.Fatalf("创建首个 env 失败: %v", err)
+	}
+	if _, err := svc.CreateWithParams(CreateEnvParams{Code: "test", DisplayName: "测试环境", Operator: "alice"}); err != nil {
+		t.Fatalf("创建第二个 env 失败: %v", err)
+	}
+	page, err := svc.ListPage(EnvListParams{Keyword: "生产", Page: 1, PageSize: 1})
+	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != first.ID {
+		t.Fatalf("env 搜索分页不符：page=%+v err=%v", page, err)
+	}
+	if page.Items[0].MappingVersion == "" {
+		t.Fatal("env 列表必须返回映射版本")
+	}
+	if _, err := svc.SetNamespacesWithParams(SetNamespacesParams{ID: first.ID, NamespaceIDs: []uint{nsID}, ExpectedVersion: page.Items[0].MappingVersion, Operator: "alice"}); err != nil {
+		t.Fatalf("携带当前版本设置映射失败: %v", err)
+	}
+	if _, err := svc.SetNamespacesWithParams(SetNamespacesParams{ID: first.ID, NamespaceIDs: nil, ExpectedVersion: page.Items[0].MappingVersion, Operator: "alice"}); err == nil {
+		t.Fatal("使用旧映射版本必须返回冲突")
+	} else {
+		ae := mustAppErr(t, err, "ENV_MAPPING_VERSION_CONFLICT", 409)
+		if !strings.Contains(ae.Message, "刷新") {
+			t.Fatalf("版本冲突应提示刷新，实际 %q", ae.Message)
+		}
+	}
+	current, err := svc.ListPage(EnvListParams{ID: &first.ID, Page: 1, PageSize: 10})
+	if err != nil || current.Total != 1 || len(current.Items) != 1 || current.Items[0].NamespaceCount != 1 {
+		t.Fatalf("冲突后映射必须保留，实际 page=%+v err=%v", current, err)
+	}
+}

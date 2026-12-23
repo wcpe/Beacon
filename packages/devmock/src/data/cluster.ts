@@ -17,6 +17,7 @@ import { defineScenarioStore } from '../store'
 import { isoOffset, uuidFrom } from '../support'
 
 export interface NamespaceRow {
+  lifecycle?: 'active' | 'archived' | 'tombstoned'
   id: number
   name: string
   code?: string
@@ -438,6 +439,19 @@ function buildHuge(): ClusterState {
     revokeReason: null,
     createdAt: isoOffset(-100 * DAY),
   })
+
+  // 目录和信任均跨越百条，保留未分配、归档及墓碑样本；不改变原有服务器与分区。
+  for (let id = 3; id <= 150; id++) {
+    const createdAt = isoOffset(-id * DAY)
+    state.namespaces.push({
+      id, name: `ns-${String(id)}`, description: '', createdAt,
+      lifecycle: id === 150 ? 'tombstoned' : id === 149 ? 'archived' : 'active',
+    })
+    if (id <= 130) {
+      state.envs.push({ id, name: `env-${String(id)}`, description: '', namespaceIds: [id], createdAt, updatedAt: createdAt })
+      state.trusts.push({ ...state.trusts[0], id, fromNamespaceId: id, capability: 'message', note: '跨域消息联调' })
+    }
+  }
 
   const clusterNames = ['bc-main', 'bc-backup', 'bc-event']
   const zoneIds: number[] = []

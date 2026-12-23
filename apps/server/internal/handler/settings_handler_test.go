@@ -76,18 +76,22 @@ func TestSettingsListReturnsHotKeys(t *testing.T) {
 		t.Fatalf("List 应 200，实际 %d", rec.Code)
 	}
 	var resp struct {
-		Items []service.SettingView `json:"items"`
+		Items []struct {
+			Key       string `json:"key"`
+			Dangerous *bool  `json:"dangerous"`
+		} `json:"items"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("解析响应失败: %v", err)
 	}
-	// 42 项：FR-240 新增 archive.retention-days.mcp-invocation；FR-232 新增 alert.orphan-timeout-hours
-	// （失联孤儿告警自动关闭阈值，真机降噪）；新增 archive.retention-days.alert-event（告警表纳入归档域）；
-	// FR-264 新增 delivery.min-agent-version（交付能力最低 agent 版本）；
-	// P0 死锁防回归新增 debug.lock-db-guard-enabled（锁内 DB 访问运行时守卫开关）。
-	// 口径说明详见 settings_service_test.go。
-	if len(resp.Items) != 42 {
-		t.Fatalf("应列出 42 个热改项，实际 %d", len(resp.Items))
+	// 含失联重复提醒间隔和连接钟差告警阈值，口径详见设置服务测试。
+	if len(resp.Items) != 44 {
+		t.Fatalf("应列出 44 个热改项，实际 %d", len(resp.Items))
+	}
+	for _, item := range resp.Items {
+		if item.Dangerous == nil || *item.Dangerous != service.SettingDangerous(item.Key) {
+			t.Errorf("%s 的审批标记缺失或与实际写入规则不符", item.Key)
+		}
 	}
 }
 
@@ -134,6 +138,38 @@ func TestSettingsUpdateOK(t *testing.T) {
 	db.Model(&model.Setting{}).Where("setting_key = ? AND value = ?", service.SettingHealthTTLSec, "45").Count(&n)
 	if n != 0 {
 		t.Fatalf("创建申请前不得改设置，实际命中 %d", n)
+	}
+}
+
+// 两项新阈值复用高影响设置入口；越界拒绝，合法提审返回票据且不提前修改当前值。
+func TestSettingsThresholdApproval(t *testing.T) {
+	for _, tc := range []struct{ key, invalid, valid string }{
+		{service.SettingAlertHealthRepeatIntervalSec, "-1", "0"},
+		{service.SettingConnectionClockSkewWarnSec, "86400", "86399"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			h, db := newSettingsHandler(t)
+			if err := db.Create(&model.Setting{Key: tc.key, Value: "300", ValueType: model.SettingValueTypeInt, Version: 1}).Error; err != nil {
+				t.Fatal(err)
+			}
+			put := func(value string) *httptest.ResponseRecorder {
+				rec := httptest.NewRecorder()
+				h.Update(rec, reqWithKeyParam(tc.key, `{"value":"`+value+`","reason":"调整阈值"}`))
+				return rec
+			}
+			if rec := put(tc.invalid); rec.Code != http.StatusBadRequest {
+				t.Fatalf("越界值应拒绝，实际 %d", rec.Code)
+			}
+			rec := put(tc.valid)
+			var ticket service.ApprovalTicketView
+			if err := json.Unmarshal(rec.Body.Bytes(), &ticket); err != nil || rec.Code != http.StatusAccepted || ticket.ApprovalRequestID == "" || ticket.OperationKey != authz.OperationSettingsDangerous {
+				t.Fatalf("合法值应返回高影响审批票据，实际 %d：%s", rec.Code, rec.Body.String())
+			}
+			item, err := repository.NewSettingRepository(db).Get(tc.key)
+			if err != nil || item == nil || item.Value != "300" || item.Version != 1 {
+				t.Fatalf("审批前不得改动原值：%v，%v", item, err)
+			}
+		})
 	}
 }
 

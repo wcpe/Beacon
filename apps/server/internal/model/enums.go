@@ -618,6 +618,11 @@ const (
 	ActionApprovalReject  = "approval.reject"
 	// 后台清理器把到期 pending 迁移为 expired（detail 注 sweeper 来源与 expiresAt；惰性过期不写本条）。
 	ActionApprovalExpire = "approval.expire"
+	// 开发策略受理不是人工或机器审批决定。
+	ActionApprovalDevelopmentAccept = "approval.development.accept"
+	ActionApprovalDevelopmentResult = "approval.development.result"
+	// ActionApprovalView 是 MCP 运维排障查看全局审批队列/详情的审计（需填写查看理由）。
+	ActionApprovalView = "approval.view"
 	// 运维设置更新（FR-61，热改项真源由 config.yml 移到 DB store，detail 仅记 key + 新值、绝不含密钥，见 ADR-0038）
 	ActionSettingsUpdate = "settings.update"
 	// 配置操作级撤回（FR-116，见 ADR-0051）：撤回下发 / 发布 / 反向抓取 ingest，detail 仅记可逆操作 id / 类型 / scope（不含文件内容）
@@ -634,6 +639,8 @@ const (
 	ActionSystemUpdateRollback = "system.update-rollback"
 	// 控制面在线更新·取消（FR-125）：运维主动中断进行中的下载（或关停取消），detail 记目标版本 / 已取消
 	ActionSystemUpdateCancel = "system.update-cancel"
+	// 记录 MCP 发起者的取消意图；实际中断由更新核心单独记录。
+	ActionSystemUpdateCancelRequest = "system.update-cancel-request"
 	// 健康权重配置热更（FR-147，spec §4.4）：detail 记新配置 json（不含任何凭据）
 	ActionHealthWeightsUpdate = "health-weights.update"
 	// 消息 payload 查看（FR-150，spec §4.4）：直读前写元数据审计，detail 只记 messageId/哈希/大小，绝不含 payload 内容
@@ -646,6 +653,10 @@ const (
 	// ActionNotificationReadAll 是通知中心「全部已读」的专项审计（detail 记命中行数与操作者）；
 	// 单条已读为低敏感操作不逐条审计。
 	ActionNotificationReadAll = "notification.read-all"
+	// ActionNotificationView 是 MCP 只读查看通知摘要/未读数的审计（detail 记范围、筛选与必填理由）。
+	ActionNotificationView = "notification.view"
+	// ActionDiagnosticView 是 MCP 查看控制面日志/错误/任务失败/运行时诊断及排障明细的审计。
+	ActionDiagnosticView = "diagnostic.view"
 	// ActionAlertEventLevelOverridden 是人工升降告警级别的专项审计（FR-231：含新旧级别 + 操作者）。
 	ActionAlertEventLevelOverridden = "alert-event.level_overridden"
 	// 热冷归档任务（FR-151，见 ADR-0066）：创建（含 dry-run）/ 完成 / 失败 / 重试 / 取消，detail 记任务 id / 模式 / 域（不含数据内容）

@@ -46,10 +46,11 @@ func (s *HealthScanner) SetTopologyNotifier(n TopologyNotifier) {
 // 健康相关热改设置 key（与 service.SettingsService 同字面值，FR-61）。
 // 在 runtime 本地声明避免 runtime→service 反向依赖（守循环依赖红线）；service 侧白名单为同一字面真源。
 const (
-	keyHealthDegradedAfterSec = "health.degraded-after-sec"
-	keyHealthTTLSec           = "health.ttl-sec"
-	keyHealthOfflineGraceSec  = "health.offline-grace-sec"
-	keyHealthScanIntervalSec  = "health.scan-interval-sec"
+	keyHealthDegradedAfterSec  = "health.degraded-after-sec"
+	keyHealthTTLSec            = "health.ttl-sec"
+	keyHealthOfflineGraceSec   = "health.offline-grace-sec"
+	keyHealthScanIntervalSec   = "health.scan-interval-sec"
+	keyHealthRepeatIntervalSec = "alert.health-repeat-interval-sec"
 )
 
 // Run 启动扫描循环，直到 ctx 取消。每轮从设置 store 读最新阈值热生效；
@@ -71,12 +72,17 @@ func (s *HealthScanner) Run(ctx context.Context) {
 			// 锁内仅推进状态、返回变更快照；告警分发在锁外（避免 HTTP IO 持锁，守三锁不嵌套）
 			changed := s.registry.SweepExpired(now.UTC(), degradedAfter, ttl, offlineGrace)
 			for _, inst := range changed {
-				slog.Warn("实例健康状态变更",
-					"namespace", inst.Namespace, "serverId", inst.ServerID, "旧状态", inst.PrevStatus, "状态", inst.Status)
+				level := slog.LevelWarn
+				if inst.Status == StatusDegraded {
+					level = slog.LevelInfo
+				}
+				slog.Log(ctx, level, "实例健康状态变更",
+					"namespace", inst.Namespace, "serverId", inst.ServerID, "旧状态", inst.PrevStatus, "状态", inst.Status,
+					"心跳年龄", now.Sub(inst.LastHeartbeat), "degradedAfter", degradedAfter, "ttl", ttl, "offlineGrace", offlineGrace)
 			}
-			s.dispatchAlerts(ctx, changed)
-			// 健康状态变更改变拓扑摘要（status 入摘要、转 lost/offline 离开可用集合）→ 唤醒受影响 namespace 的拓扑 watch（FR-29）。
+			// 拓扑订阅先收到状态变化，不等待告警通道的外部调用。
 			s.notifyTopology(changed)
+			s.dispatchAlerts(ctx, changed)
 
 			// 扫描周期热改：与当前 ticker 周期不一致则重置（先 Stop 再 NewTicker，下一轮按新周期）。
 			if next := s.scanIntervalDur(); next != scanInterval {
@@ -114,14 +120,23 @@ func (s *HealthScanner) dispatchAlerts(ctx context.Context, changed []*Instance)
 		if inst.Status == StatusDegraded {
 			continue
 		}
-		s.dispatcher.Dispatch(ctx, alert.Alert{
+		at := time.Now()
+		a := alert.Alert{
 			Namespace:  inst.Namespace,
 			ServerID:   inst.ServerID,
 			Address:    inst.Address,
 			PrevStatus: inst.PrevStatus,
 			Status:     inst.Status,
-			At:         time.Now().UTC(),
-		})
+			At:         at.UTC(),
+		}
+		// 首次失联必提醒；只在同一次失联升级时热读间隔。两个状态都要扇出给留痕通道。
+		if inst.Status == StatusLost {
+			s.registry.noteLostReminder(inst, at)
+		} else if inst.PrevStatus == StatusLost && !inst.lostReminderAt.IsZero() {
+			interval := time.Duration(s.settings.GetInt(keyHealthRepeatIntervalSec)) * time.Second
+			a.SuppressReminder = interval > 0 && at.Sub(inst.lostReminderAt) < interval
+		}
+		s.dispatcher.Dispatch(ctx, a)
 	}
 }
 

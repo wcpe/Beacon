@@ -36,9 +36,16 @@ internal fun AgentLifecycle.scheduleMetricsReport(
 internal fun AgentLifecycle.metricsReportTick(gen: Int) {
     // 代标识不符（已重启循环或已 shutdown）→ 当前跳作废。
     if (!running.get() || gen != metricsReportGen.get()) return
-    // 以本地当前已应用的有效配置 md5 上报（稳态即上次应用值，准确而非陈旧；尚无配置时为空串，控制面按空处理）。
-    reportApplied(store.currentMd5() ?: "")
-    scheduleMetricsReport(gen, heartbeatIntervalMs)
+    try {
+        // 以本地当前已应用的有效配置 md5 上报（稳态即上次应用值，准确而非陈旧；尚无配置时为空串，控制面按空处理）。
+        reportApplied(store.currentMd5() ?: "")
+    } catch (t: Exception) {
+        // 单次响应解码 / 运行时异常不能杀死指标续杯，否则健康看板会因 TTL 过期失真。
+        adapter.warn("指标上报任务异常（${t.message ?: t.javaClass.simpleName}），按周期重试")
+    } finally {
+        // 无论本次上报成功、失败或抛异常，都保留下一轮调度；shutdown/代号检查仍由下一跳负责。
+        scheduleMetricsReport(gen, heartbeatIntervalMs)
+    }
 }
 
 internal fun AgentLifecycle.reportApplied(appliedMd5: String) {

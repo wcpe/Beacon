@@ -2,6 +2,7 @@
 import { useQuery } from '@tanstack/react-query'
 
 import { fetchSystemStatus } from '../api/system'
+import { retryQueryOnce } from '../lib/query-retry'
 
 /** 控制面资源指标轮询间隔（ms）。 */
 export const CONTROL_PLANE_RESOURCES_REFETCH_MS = 8_000
@@ -19,7 +20,7 @@ export function useControlPlaneResources() {
     queryKey: CONTROL_PLANE_RESOURCES_QUERY_KEY,
     queryFn: fetchSystemStatus,
     refetchInterval: CONTROL_PLANE_RESOURCES_REFETCH_MS,
-    retry: 1,
+    retry: retryQueryOnce,
   })
 
   // React Query 在轮询失败时保留上次成功的数据；首个请求失败则由展示组件显示占位符。

@@ -40,7 +40,9 @@ func (a sensitiveAccessRequestHookAdapter) PrepareApprovalRequestInTx(tx *gorm.D
 // newApprovalTestService 用内存库装配审批服务。
 func newApprovalTestService(t *testing.T) (*ApprovalService, *gorm.DB, *int) {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file::memory:?cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	// 同一用例的多个连接共享数据，不与同包其他用例共用表结构、触发器或客户端。
+	dsn := "file:approval_" + strings.ReplaceAll(t.Name(), "/", "_") + "?mode=memory&cache=shared"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatalf("打开内存 sqlite 失败: %v", err)
 	}

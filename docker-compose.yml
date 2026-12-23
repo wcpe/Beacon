@@ -32,6 +32,10 @@ services:
       # 真机默认 sqlite；数据文件落可写 /data 卷
       BEACON_DB_DRIVER: ${BEACON_DB_DRIVER:-sqlite}
       BEACON_DB_DSN: ${BEACON_DB_DSN:-/data/beacon.db}
+      # 可选启动覆盖：最大打开数须为正整数；未设置则沿用配置文件，内置默认 4。
+      BEACON_DB_MAX_OPEN_CONNS:
+      # 可选启动覆盖：最大空闲数为 0 到最大打开数；未设置则沿用配置文件，内置默认 2。
+      BEACON_DB_MAX_IDLE_CONNS:
     ports:
       # 宿主端口 → 容器 8848（API 与管理台）
       - "${BEACON_PUBLISH_PORT:-8848}:8848"

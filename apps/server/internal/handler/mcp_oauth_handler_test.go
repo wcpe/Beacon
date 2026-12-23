@@ -2,13 +2,85 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
+	"github.com/wcpe/Beacon/apps/server/internal/auth"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
+	"github.com/wcpe/Beacon/apps/server/internal/repository"
+	"github.com/wcpe/Beacon/apps/server/internal/service"
 )
+
+// 通过真实路由验证无参全量、带参分页、同刻稳定排序及凭据不越过视图边界。
+func TestMCPOAuthClientDirectoryHTTP(t *testing.T) {
+	db := newMCPQueryDB(t, "mcp_client_directory_http")
+	if err := db.AutoMigrate(&model.MCPOAuthClient{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.NewMCPOAuthRepository(db)
+	at := time.Date(2026, 9, 9, 9, 0, 0, 0, time.UTC)
+	for i := 0; i < 103; i++ {
+		item := model.MCPOAuthClient{
+			ClientID: fmt.Sprintf("mcp_%03d", i), DisplayName: "观测", SecretPrefix: "mcs_test",
+			Profile: model.MCPClientProfileObserver, Status: model.MCPClientStatusActive,
+			CreatedAt: at, SecretHash: "NEVER-EXPOSE-HASH",
+		}
+		if i == 0 {
+			item.Profile, item.Status, item.DisplayName = model.MCPClientProfileAutomation, model.MCPClientStatusRevoked, "任务 100%"
+		}
+		if err := repo.CreateClient(&item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := NewMCPOAuthHandler(service.NewMCPOAuthService(db, repo, nil))
+	router := chi.NewRouter()
+	const path = "/admin/v2/mcp-clients"
+	router.Get(path, h.List)
+	get := func(query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path+query, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req.WithContext(auth.WithPrincipal(req.Context(), auth.HumanPrincipal("admin"))))
+		return rec
+	}
+	for _, tc := range []struct {
+		query, first string
+		count, total int
+	}{
+		{"", "mcp_102", 103, 103},
+		{"?page=1", "mcp_102", 20, 103},
+		{"?page=2&pageSize=100", "mcp_002", 3, 103},
+		{"?page=1&pageSize=200", "mcp_102", 100, 103},
+		{"?page=9&pageSize=20", "", 0, 103},
+		{"?keyword=mcp_000&profile=automation&status=revoked", "mcp_000", 1, 1},
+		{"?keyword=mcp_000&profile=observer", "", 0, 0},
+		{"?keyword=%25", "mcp_000", 1, 1},
+		{"?keyword=MCS_TEST", "mcp_102", 20, 103},
+	} {
+		rec := get(tc.query)
+		var page struct {
+			Items []mcpClientView `json:"items"`
+			Total int             `json:"total"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK || page.Items == nil || len(page.Items) != tc.count || page.Total != tc.total || (tc.count > 0 && page.Items[0].ClientID != tc.first) {
+			t.Errorf("%s：响应不符，状态=%d，本页=%d，总数=%d，错误=%v", tc.query, rec.Code, len(page.Items), page.Total, err)
+		}
+		if strings.Contains(rec.Body.String(), "NEVER-EXPOSE-HASH") {
+			t.Fatal("客户端清单不应返回凭据哈希")
+		}
+	}
+	for _, query := range []string{"?status=invalid", "?profile=invalid"} {
+		if rec := get(query); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s：非法枚举应返回 400，实际 %d", query, rec.Code)
+		}
+	}
+}
 
 // TestToMCPClientViewLifecycleFields 验证客户端视图带上生命周期字段，
 // 使管理台能回答"谁建的、何时建的、何时被吊销"。

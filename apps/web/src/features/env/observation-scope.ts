@@ -63,18 +63,28 @@ export function selectObservationNamespace(selection: ObservationScopeSelection,
   return selection
 }
 
-export function deriveObservationScope(selection: ObservationScopeSelection, envs: readonly Pick<EnvItem, 'id' | 'namespaces'>[]): DerivedObservationScope {
+type ScopeEnv = Pick<EnvItem, 'id' | 'namespaces'> & Partial<Pick<EnvItem, 'namespaceCount'>>
+
+/** 孤立映射仅有主键，没有可供寻址的业务编码；不得用空串请求字符串端点。 */
+export function completeMapping(env: ScopeEnv): boolean {
+  const refs = env.namespaces
+  return (env.namespaceCount === undefined || env.namespaceCount === refs.length) &&
+    new Set(refs.map((ns) => ns.id)).size === refs.length &&
+    refs.every((ns) => Number.isSafeInteger(ns.id) && ns.id > 0 && (ns.code ?? ns.name).trim() !== '')
+}
+
+export function deriveObservationScope(selection: ObservationScopeSelection, envs: readonly ScopeEnv[]): DerivedObservationScope {
   if (selection.kind === 'invalid') return { kind: 'invalid', envId: 0, namespaceId: 0, empty: true, selection }
-  const allNamespaces = envs.flatMap((env) => env.namespaces)
   if (selection.kind === 'all') {
     const namespaceId = selection.namespaceId ?? ALL_OBSERVATION_NAMESPACE
-    const valid = namespaceId === ALL_OBSERVATION_NAMESPACE || allNamespaces.some((namespace) => namespace.id === namespaceId)
+    const owners = namespaceId === ALL_OBSERVATION_NAMESPACE ? [] : envs.filter((env) => env.namespaces.some((ns) => ns.id === namespaceId))
+    const valid = namespaceId === ALL_OBSERVATION_NAMESPACE || (owners.length === 1 && completeMapping(owners[0]))
     return valid
       ? { kind: 'all', envId: 0, namespaceId, empty: false, selection }
       : { kind: 'invalid', envId: 0, namespaceId: 0, empty: true, selection: { kind: 'invalid', savedNamespaceId: namespaceId } }
   }
   const env = envs.find((item) => item.id === selection.envId)
-  if (env === undefined) return { kind: 'invalid', envId: 0, namespaceId: 0, empty: true, selection: { kind: 'invalid', savedEnvId: selection.envId, savedNamespaceId: selection.namespaceId } }
+  if (env === undefined || !completeMapping(env)) return { kind: 'invalid', envId: 0, namespaceId: 0, empty: true, selection: { kind: 'invalid', savedEnvId: selection.envId, savedNamespaceId: selection.namespaceId } }
   const namespaceId = selection.namespaceId ?? ALL_OBSERVATION_NAMESPACE
   const valid = namespaceId === ALL_OBSERVATION_NAMESPACE || env.namespaces.some((namespace) => namespace.id === namespaceId)
   if (!valid) return { kind: 'invalid', envId: 0, namespaceId: 0, empty: true, selection: { kind: 'invalid', savedEnvId: selection.envId, savedNamespaceId: namespaceId } }

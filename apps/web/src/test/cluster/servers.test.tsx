@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
+import { useLocation } from 'react-router-dom'
 import ServersPage from '../../pages/servers'
 import IdentityDetailSheet from '../../pages/servers/identity-detail-sheet'
 import { fetchDeliveredVersions } from '../../api/delivery-changes'
@@ -32,7 +33,22 @@ async function findServerRow(serverId: string): Promise<HTMLElement> {
   return row
 }
 
+function CurrentSearch() {
+  const location = useLocation()
+  return <code>{location.search}</code>
+}
+
 describe('/servers 服务器页', () => {
+  it('Agent 待确认深链打开抽屉，关闭只消费 status 参数', async () => {
+    useScenario('normal')
+    renderPage(<><ServersPage /><CurrentSearch /></>, ['/servers?status=pending&keyword=lobby-1&level=healthy'])
+    const sheet = await screen.findByRole('dialog')
+    expect(await within(sheet).findByText('game-new-1')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(await screen.findByText('?keyword=lobby-1&level=healthy')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('常规态渲染服务器资产列表，待确认入口带计数', async () => {
     useScenario('normal')
     renderPage(<ServersPage />)

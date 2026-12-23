@@ -17,6 +17,7 @@ import { getClusterState } from '../data/cluster'
 import { getMockScenario, type MockScenario } from '../scenario'
 import { defineScenarioStore } from '../store'
 import { isoOffset, pseudoSha256 } from '../support'
+import { createResourceApproval } from './approval'
 
 interface SystemState {
   update: UpdateProgress
@@ -27,11 +28,13 @@ interface SystemState {
 
 const DAY = 86_400_000
 
-// Legacy 热改项白名单（40 项，与后端 settingsWhitelist 逐键对齐）
+// 热改项及审批标记与后端设置元数据保持一致。
 const SETTING_SEEDS: [string, string, SettingItem['valueType'], string][] = [
   ['health.degraded-after-sec', '15', 'int', '超过多少秒未心跳降级 degraded'],
   ['health.ttl-sec', '30', 'int', '超过多少秒未心跳判失联'],
-  ['health.offline-grace-sec', '300', 'int', '失联多久后转 offline'],
+  ['health.offline-grace-sec', '120', 'int', '从最后一次心跳起算的离线阈值（秒）'],
+  ['alert.health-repeat-interval-sec', '300', 'int', '同一次失联的即时提醒间隔（秒）'],
+  ['connection.clock-skew-warn-sec', '300', 'int', '连接上报的钟差告警阈值（秒）'],
   ['health.scan-interval-sec', '5', 'int', '健康扫描周期（秒）'],
   ['metric.enabled', 'true', 'bool', '是否启用负载指标采样器'],
   ['metric.sample-interval-sec', '10', 'int', '指标采样周期（秒）'],
@@ -42,6 +45,7 @@ const SETTING_SEEDS: [string, string, SettingItem['valueType'], string][] = [
   // 既有漂移补齐：后端 settingsWhitelist 有此项、mock 此前遗漏（config.yml 默认 24 小时）
   ['alert.orphan-timeout-hours', '24', 'int', '失联孤儿告警自动关闭阈值（小时）'],
   ['log.level', 'INFO', 'string', '日志级别（ERROR|WARN|INFO|DEBUG）'],
+  ['debug.lock-db-guard-enabled', 'false', 'bool', '检测持锁期间的数据库访问并记录错误日志'],
   ['reverse-fetch.max-file-bytes', '1048576', 'int', '反向抓取单文件上限（字节）'],
   ['update.proxy-url', '', 'string', '更新出站代理（含凭据回显脱敏）'],
   ['update.channel', 'stable', 'string', '更新渠道（stable，仅合法 GA）'],
@@ -55,6 +59,7 @@ const SETTING_SEEDS: [string, string, SettingItem['valueType'], string][] = [
   ['delivery.upload-concurrency', '4', 'int', '交付流式上传全局并发上限'],
   ['delivery.download-concurrency', '64', 'int', '交付流式下载全局并发上限'],
   ['delivery.cleanup-interval-minutes', '60', 'int', '交付中转 blob 后台清理周期（分钟）'],
+  ['delivery.min-agent-version', '', 'string', '交付命令要求的最低代理版本，留空不校验'],
   ['archive.retention-days.metric-sample', '14', 'int', '指标采样热库保留天数（超期归档，下限 7）'],
   ['archive.retention-days.health-snapshot', '30', 'int', '健康快照热库保留天数（下限 7）'],
   ['archive.retention-days.sched-decision', '60', 'int', '调度决策热库保留天数（下限 7）'],
@@ -72,6 +77,18 @@ const SETTING_SEEDS: [string, string, SettingItem['valueType'], string][] = [
   ['archive.cold-query-max-days', '31', 'int', '冷查询单次最大时间跨度（天，1-366）'],
 ]
 
+// 演示环境也按服务端同样的审批边界返回元数据，页面不根据配置名推断。
+const APPROVAL_KEYS = new Set([
+  'metric.sample-interval-sec', 'metric.retention-hours', 'longpoll.max-hold-ms',
+  'connection.clock-skew-warn-sec', 'archive.auto-enabled', 'archive.schedule-hour-utc',
+])
+const APPROVAL_PREFIXES = ['health.', 'alert.', 'update.', 'archive.retention-days.']
+const THRESHOLD_RANGES: Partial<Record<string, [number, number]>> = {
+  'health.ttl-sec': [1, 86400],
+  'alert.health-repeat-interval-sec': [0, 86400],
+  'connection.clock-skew-warn-sec': [1, 86399],
+}
+
 function buildSystem(scenario: MockScenario): SystemState {
   const settings: SettingItem[] = SETTING_SEEDS.map(([key, value, valueType, desc]) => ({
     key,
@@ -80,6 +97,7 @@ function buildSystem(scenario: MockScenario): SystemState {
     default: value,
     desc,
     isStartup: false,
+    dangerous: APPROVAL_KEYS.has(key) || APPROVAL_PREFIXES.some((prefix) => key.startsWith(prefix)),
   }))
   const apiKeys: ApiKeyItem[] =
     scenario === 'empty'
@@ -336,17 +354,28 @@ export const systemHandlers: HttpHandler[] = [
     if (!item) {
       return jsonError(400, 'SETTING_KEY_NOT_ALLOWED', `设置项 ${key} 不在热改白名单内`)
     }
-    const body = await readBody<{ value?: string }>(info.request)
-    if (typeof body.value !== 'string') {
+    const { value, reason } = await readBody<{ value?: string; reason?: string }>(info.request)
+    if (typeof value !== 'string') {
       return jsonError(400, 'SETTING_VALUE_INVALID', 'value 必填（字符串化值）')
     }
-    if (item.valueType === 'int' && Number.isNaN(Number.parseInt(body.value, 10))) {
+    if (item.valueType === 'int' && !/^[+-]?\d+$/.test(value)) {
       return jsonError(400, 'SETTING_VALUE_INVALID', `设置项 ${key} 需要整数值`)
     }
-    if (item.valueType === 'bool' && body.value !== 'true' && body.value !== 'false') {
+    const range = THRESHOLD_RANGES[key]
+    if (range && (Number(value) < range[0] || Number(value) > range[1])) {
+      return jsonError(400, 'SETTING_VALUE_INVALID', `设置项 ${key} 超出允许范围`)
+    }
+    if (item.valueType === 'bool' && value !== 'true' && value !== 'false') {
       return jsonError(400, 'SETTING_VALUE_INVALID', `设置项 ${key} 需要 true/false`)
     }
-    item.value = body.value
+    if (item.dangerous) {
+      if (!reason?.trim() || !info.request.headers.get('Idempotency-Key')) {
+        return jsonError(400, 'invalid_param', '高影响设置需要审批原因和幂等键')
+      }
+      return createResourceApproval('settings.update.dangerous', { resourceType: 'settings', resourceId: key },
+        reason.trim(), `修改运维设置 ${key}`, () => { item.value = value })
+    }
+    item.value = value
     return HttpResponse.json({ ok: true })
   }),
 ]

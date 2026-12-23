@@ -394,8 +394,9 @@ func applyCommandFilter(q *gorm.DB, f CommandFilter) *gorm.DB {
 		if len(f.NamespaceCodes) == 0 {
 			return q.Where("1 = 0")
 		}
-		q = q.Where("namespace_code IN ?", f.NamespaceCodes)
-	} else if f.Namespace != "" {
+		q = q.Where("namespace IN ?", f.NamespaceCodes)
+	}
+	if f.Namespace != "" {
 		q = q.Where("namespace = ?", f.Namespace)
 	}
 	if f.ServerID != "" {
@@ -444,18 +445,11 @@ type CommandAnalyticsRow struct {
 }
 
 // ScanForAnalytics 取窗口内命令的聚合投影行（created_at/status/type/server_id 四列，按时间升序，FR-104）。
-// 只复用 Namespace/From/To 过滤；日分桶与计数交由 service 在 Go 侧做（禁方言日期函数，保可移植）。
+// 只复用范围、空间和时间过滤；日分桶与计数交由服务层处理。
 func (r *AgentCommandRepository) ScanForAnalytics(f CommandFilter) ([]CommandAnalyticsRow, error) {
-	q := r.db.Model(&model.AgentCommand{})
-	if f.Namespace != "" {
-		q = q.Where("namespace = ?", f.Namespace)
-	}
-	if !f.From.IsZero() {
-		q = q.Where("created_at >= ?", f.From)
-	}
-	if !f.To.IsZero() {
-		q = q.Where("created_at <= ?", f.To)
-	}
+	q := applyCommandFilter(r.db.Model(&model.AgentCommand{}), CommandFilter{
+		Namespace: f.Namespace, NamespaceCodes: f.NamespaceCodes, Scoped: f.Scoped, From: f.From, To: f.To,
+	})
 	var rows []CommandAnalyticsRow
 	if err := q.Select("created_at", "status", "type", "server_id").
 		Order("created_at asc").

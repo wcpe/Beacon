@@ -42,6 +42,9 @@ func (w *WebhookAlerter) Name() string { return "webhook" }
 // Notify 以 application/json POST 告警；非 2xx 视为失败由 Dispatcher 兜错。
 // url 空表示未启用 webhook 通道：直接返回 nil（不发、不报错，等同无该通道）。
 func (w *WebhookAlerter) Notify(ctx context.Context, a Alert) error {
+	if a.suppressReminder() {
+		return nil
+	}
 	url := w.settings.GetString(keyAlertWebhookURL)
 	if url == "" {
 		return nil // webhook 未配置 url，跳过（动态停用）

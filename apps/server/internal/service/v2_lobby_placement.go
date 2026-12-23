@@ -62,12 +62,13 @@ func (s *V2ControlPlaneService) SetChangeNotifier(notifier *ChangeNotifier) {
 
 // ServerPlacementTransferParams 是大厅成员与小区之间的单服原子迁移请求。
 type ServerPlacementTransferParams struct {
-	ServerID   string
-	TargetKind string
-	TargetID   uint
-	Reason     string
-	Operator   string
-	ClientIP   string
+	NamespaceID uint
+	ServerID    string
+	TargetKind  string
+	TargetID    uint
+	Reason      string
+	Operator    string
+	ClientIP    string
 }
 
 // ServerPlacementTransferView 是迁移完成后的最小归属响应。
@@ -97,7 +98,7 @@ func (s *V2ControlPlaneService) applyTransferServerPlacement(p ServerPlacementTr
 	var result *ServerPlacementTransferView
 	var changedNamespace string
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		server, err := loadPlacementServerForUpdate(tx, p.ServerID)
+		server, err := findManagementServer(tx.Clauses(clause.Locking{Strength: "UPDATE"}), p.NamespaceID, p.ServerID)
 		if err != nil {
 			return err
 		}
@@ -169,18 +170,6 @@ func validPlacementTarget(kind string, id uint) bool {
 		return id == 0
 	}
 	return id != 0 && (kind == LobbyPlacementKind || kind == SharedPoolPlacementKind || kind == model.AssignmentTargetZone)
-}
-
-func loadPlacementServerForUpdate(tx *gorm.DB, serverID string) (*model.Server, error) {
-	var server model.Server
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("server_id = ?", serverID).First(&server).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, apperr.ErrInstanceNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &server, nil
 }
 
 func loadPlacementNamespace(tx *gorm.DB, namespaceID uint) (*model.Namespace, error) {
@@ -443,8 +432,19 @@ func (s *V2ControlPlaneService) requestPoolMemberAssignments(
 		}
 		return nil, err
 	}
+	// 先核对整批归属，避免第一台已建审批后才发现后续目标跨空间。
+	namespaceID, err := serverApprovalNamespaceID(servers)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := resolvePlacementTarget(s.db, ServerPlacementTransferParams{TargetKind: targetKind, TargetID: p.TargetID}, namespaceID); err != nil {
+		return nil, err
+	}
 	serverIDByRowID := make(map[uint]string, len(servers))
 	for i := range servers {
+		if !isServerActive(&servers[i]) {
+			return nil, apperr.ErrServerArchived
+		}
 		serverIDByRowID[servers[i].ID] = servers[i].ServerID
 	}
 	tickets := make([]LobbyMemberAssignmentTicket, 0, len(p.ServerIDs))
@@ -454,7 +454,7 @@ func (s *V2ControlPlaneService) requestPoolMemberAssignments(
 			return nil, lobbyAssignmentInvalidParam("serverIds 中存在无效 server id：请先用 GET /admin/v2/servers 核对后重试")
 		}
 		ticket, err := s.RequestTransferServerPlacement(ServerPlacementTransferParams{
-			ServerID: serverID, TargetKind: targetKind, TargetID: p.TargetID,
+			NamespaceID: namespaceID, ServerID: serverID, TargetKind: targetKind, TargetID: p.TargetID,
 			Reason: p.Reason, Operator: p.Operator, ClientIP: p.ClientIP,
 		}, principal, perServerIdempotencyKey(idempotencyKey, serverID))
 		if err != nil {
@@ -483,6 +483,7 @@ func lobbyAssignmentInvalidParam(message string) error {
 
 // ListLobbyClustersParams 是大厅集群摘要的服务端筛选 / 分页参数。
 type ListLobbyClustersParams struct {
+	Scope       *ObservationScope
 	NamespaceID uint
 	Ready       *bool
 	Page        int
@@ -510,6 +511,12 @@ type LobbyClusterListView struct {
 func (s *V2ControlPlaneService) ListLobbyClusters(p ListLobbyClustersParams) (*LobbyClusterListView, error) {
 	var lobbies []model.LobbyCluster
 	query := s.db.Order("id ASC")
+	if p.Scope != nil && !p.Scope.All {
+		if p.Scope.Empty() {
+			return &LobbyClusterListView{Items: []LobbyClusterSummaryView{}}, nil
+		}
+		query = query.Where("namespace_id IN ?", p.Scope.NamespaceIDs)
+	}
 	if p.NamespaceID != 0 {
 		query = query.Where("namespace_id = ?", p.NamespaceID)
 	}
@@ -609,6 +616,7 @@ func (s *V2ControlPlaneService) poolSummaries(pools []poolRef, column string) ([
 
 // LobbyClusterDetailParams 是大厅成员的服务端分页 / 筛选参数。
 type LobbyClusterDetailParams struct {
+	Scope          *ObservationScope
 	MemberPage     int
 	MemberPageSize int
 	Keyword        string
@@ -647,6 +655,9 @@ func (s *V2ControlPlaneService) GetLobbyCluster(id uint, p LobbyClusterDetailPar
 			return nil, errLobbyClusterNotFound
 		}
 		return nil, err
+	}
+	if p.Scope != nil && !p.Scope.Contains(lobby.NamespaceID) {
+		return nil, errLobbyClusterNotFound
 	}
 	summaries, err := s.lobbySummaries([]model.LobbyCluster{lobby})
 	if err != nil {
@@ -746,6 +757,12 @@ func lobbyMemberStatusMatches(member LobbyMemberView, status string) bool {
 func (s *V2ControlPlaneService) ListSharedPools(p ListLobbyClustersParams) (*LobbyClusterListView, error) {
 	var pools []model.SharedPool
 	query := s.db.Order("id ASC")
+	if p.Scope != nil && !p.Scope.All {
+		if p.Scope.Empty() {
+			return &LobbyClusterListView{Items: []LobbyClusterSummaryView{}}, nil
+		}
+		query = query.Where("namespace_id IN ?", p.Scope.NamespaceIDs)
+	}
 	if p.NamespaceID != 0 {
 		query = query.Where("namespace_id = ?", p.NamespaceID)
 	}
@@ -790,6 +807,9 @@ func (s *V2ControlPlaneService) GetSharedPool(id uint, p LobbyClusterDetailParam
 			return nil, errSharedPoolNotFound
 		}
 		return nil, err
+	}
+	if p.Scope != nil && !p.Scope.Contains(pool.NamespaceID) {
+		return nil, errSharedPoolNotFound
 	}
 	summaries, err := s.poolSummaries([]poolRef{{ID: pool.ID, NamespaceID: pool.NamespaceID, UpdatedAt: pool.UpdatedAt}}, "shared_pool_id")
 	if err != nil {

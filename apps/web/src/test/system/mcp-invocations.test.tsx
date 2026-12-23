@@ -5,9 +5,13 @@
 // 断言口径与 §3.2 / §3.4 / §3.7 的字段语义一一对应（结果三态、四档风险、六种原因码）。
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { http, HttpResponse } from 'msw'
+import { useLocation } from 'react-router-dom'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { i18next } from '../../i18n'
 import McpInvocationsPage from '../../pages/mcp-invocations'
+import { fetchMCPInvocations } from '../../api/mcp'
 import { createTestServer, renderPage, useScenario } from './harness'
 
 const server = createTestServer()
@@ -27,18 +31,131 @@ function dataRows(): HTMLElement[] {
   return screen.getAllByRole('row').slice(1)
 }
 
-// 单行第 N 列文本（列序：时间 / 工具名 / 客户端 ID / 结果 / 风险等级 / 原因 / 耗时）
+// 列序：时间 / 客户端与工具 / 受理结果 / 风险等级 / 执行方式 / 耗时。
 function cellText(row: HTMLElement, index: number): string {
   return within(row).getAllByRole('cell')[index]?.textContent ?? ''
 }
 
 // 选择筛选项：FilterSelect 触发器带 aria-label，「全部」项的文案形如「结果 · 全部」
 async function pickFilter(user: ReturnType<typeof userEvent.setup>, label: string, option: string): Promise<void> {
+  if (screen.queryByRole('combobox', { name: label }) === null) {
+    await user.click(screen.getByRole('button', { name: '高级选项' }))
+  }
   await user.click(screen.getByRole('combobox', { name: label }))
   await user.click(await screen.findByRole('option', { name: option }))
 }
 
+function LocationProbe() {
+  const location = useLocation()
+  return <output data-testid="location">{location.search}</output>
+}
+
+function renderDeepLink(search: string) {
+  renderPage(<><LocationProbe /><McpInvocationsPage /></>, `/mcp-invocations?${search}`)
+}
+
 describe('/mcp-invocations MCP 工具调用流水页', () => {
+  it('危险视图走服务端，跨页固定起止时刻，切换快捷时间或条件清游标与详情', async () => {
+    useScenario('huge')
+    const calls: URLSearchParams[] = []
+    server.use(http.get('/admin/v2/mcp/invocations', ({ request }) => {
+      calls.push(new URL(request.url).searchParams)
+    }))
+    const user = userEvent.setup()
+    renderPage(<><LocationProbe /><McpInvocationsPage /></>)
+    expect(screen.getByRole('heading', { name: 'MCP 调用流水', level: 1 })).toBeVisible()
+    expect(screen.getByRole('button', { name: '高级选项' })).toHaveAttribute('aria-expanded', 'false')
+    await screen.findByText('第 1 页')
+    await user.click(screen.getByRole('button', { name: '近 7 天' }))
+    await user.click(screen.getByRole('checkbox', { name: '仅看危险操作' }))
+    await screen.findByText('第 1 页')
+    const first = Object.fromEntries(calls.at(-1) ?? [])
+    expect(first.dangerOnly).toBe('true')
+    expect(Date.parse(first.to) - Date.parse(first.from)).toBe(7 * 86_400_000)
+    expect(dataRows()).toHaveLength(20)
+    expect(dataRows().every((row) => row.className.includes('bg-crit-bg'))).toBe(true)
+    await user.click(screen.getByRole('button', { name: '下一页' }))
+    await screen.findByText('第 2 页')
+    const second = Object.fromEntries(calls.at(-1) ?? [])
+    expect(second).toMatchObject(first)
+    expect(second.cursor).toBeTruthy()
+    dataRows()[0].focus()
+    await user.keyboard(' ')
+    expect(await screen.findByText('调用 ID')).toBeVisible()
+    expect(screen.getByTestId('location')).toHaveTextContent(/invocationId=/)
+    await user.click(screen.getByRole('button', { name: '近 24 小时' }))
+    await screen.findByText('第 1 页')
+    expect(calls.at(-1)?.has('cursor')).toBe(false)
+    expect(screen.queryByRole('complementary', { name: '调用详情' })).toBeNull()
+    expect(screen.getByTestId('location')).not.toHaveTextContent('invocationId=')
+  })
+
+  it('客户端与调用深链可组合，展示调用受理与最终失败，关联审批与客户端可返回', async () => {
+    useScenario('normal')
+    const [row] = (await fetchMCPInvocations({ tool: 'beacon.config.publish' })).items
+    server.use(http.get(`/admin/v2/mcp/invocations/${row.invocationId}`, () => HttpResponse.json({
+      ...row, executionPolicy: 'mcp.development-mode', approvalRequestId: 'apr_trace',
+      executionStatus: 'failed', failureSummary: '目标版本已变化', resultRef: 'receipt:42',
+      resultBody: '不应显示的正文',
+    })))
+    renderDeepLink(`client=${row.clientId}&invocationId=${row.invocationId}`)
+    const drawer = await screen.findByRole('complementary', { name: '调用详情' })
+    expect(await within(drawer).findByText('执行失败')).toBeVisible()
+    expect(within(drawer).getByText('调用受理')).toBeVisible()
+    expect(within(drawer).getByText('开发免审')).toBeVisible()
+    expect(within(drawer).getByText('目标版本已变化')).toBeVisible()
+    expect(within(drawer).getByText('receipt:42')).toBeVisible()
+    expect(screen.queryByText('不应显示的正文')).toBeNull()
+    expect(within(drawer).getByRole('link', { name: 'apr_trace' })).toHaveAttribute('href', '/approvals/apr_trace')
+    expect(within(drawer).getByRole('link', { name: '查看该客户端' })).toHaveAttribute('href', `/mcp-clients?client=${row.clientId}`)
+    expect(screen.getByLabelText('客户端 ID')).toHaveValue(row.clientId)
+    expect(dataRows().every((item) => item.textContent.includes(row.clientId))).toBe(true)
+    await userEvent.setup().click(within(drawer).getByRole('button', { name: '关闭' }))
+    expect(screen.getByTestId('location')).toHaveTextContent(`?client=${row.clientId}`)
+    expect(screen.getByTestId('location')).not.toHaveTextContent('invocationId=')
+  })
+
+  it('缺少历史执行信息不反推；详情失败可以原地重试', async () => {
+    useScenario('normal')
+    const [row] = (await fetchMCPInvocations({ tool: 'beacon.history.messages.list' })).items
+    const path = `/admin/v2/mcp/invocations/${row.invocationId}`
+    server.use(http.get(path, () => HttpResponse.json({ code: 'read_fail', message: '流水读取失败' }, { status: 500 }), { once: true }))
+    renderDeepLink(`invocationId=${row.invocationId}`)
+    const drawer = await screen.findByRole('complementary', { name: '调用详情' })
+    expect(await within(drawer).findByText(/流水读取失败/)).toBeVisible()
+    await userEvent.setup().click(within(drawer).getByRole('button', { name: '重试' }))
+    expect(await within(drawer).findByText('未提供执行结果')).toBeVisible()
+    expect(within(drawer).queryByText('已完成')).toBeNull()
+    expect(within(drawer).queryByRole('link', { name: /apr_/ })).toBeNull()
+  })
+
+  it('窄屏英文模式用非模态抽屉展示执行进度；键盘退出还原焦点', async () => {
+    useScenario('normal')
+    const language = i18next.language
+    const user = userEvent.setup()
+    await i18next.changeLanguage('en')
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    const view = renderPage(<McpInvocationsPage />)
+    try {
+      const row = await screen.findByRole('row', { name: /beacon.config.publish/ })
+      row.focus()
+      await user.keyboard('{Enter}')
+      const drawer = await screen.findByRole('complementary', { name: 'Invocation details' })
+      expect(drawer).toHaveAttribute('data-slot', 'master-detail-drawer')
+      expect(await within(drawer).findByText('Approval workflow')).toBeVisible()
+      expect(within(drawer).getByText('Final execution result')).toBeVisible()
+      expect(within(drawer).getByText('Running')).toBeVisible()
+      expect(within(drawer).getByText(/Argument and result bodies are never stored/)).toBeVisible()
+      await user.keyboard('{Escape}')
+      await waitFor(() => { expect(row).toHaveFocus() })
+      expect(screen.queryByRole('complementary')).toBeNull()
+    } finally {
+      view.unmount()
+      vi.unstubAllGlobals()
+      await i18next.changeLanguage(language)
+    }
+  })
+
   it('常规态：整页渲染，危险行（被拒 / 关键风险）带视觉标记，末页不渲染分页条', async () => {
     useScenario('normal')
     renderPage(<McpInvocationsPage />)
@@ -55,11 +172,11 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
 
     // 危险行整行标红（被拒的撞目录行 + 关键风险的行），普通成功行不标
     const rejectedRow = screen.getByText('beacon.ops.undeclared_tool').closest('tr')
-    // update_apply 有「失败 + 关键风险」与「被拒 + 生产模式」两行，取第一行即可（两行都属危险行）
-    const criticalRow = screen.getAllByText('beacon.system.update_apply')[0]
+    // update.apply 有「失败 + 关键风险」与「被拒 + 生产模式」两行，取第一行即可（两行都属危险行）
+    const criticalRow = screen.getAllByText('beacon.system.update.apply')[0]
     expect(rejectedRow?.className).toContain('bg-crit-bg')
     expect(criticalRow.closest('tr')?.className).toContain('bg-crit-bg')
-    expect(screen.getByText('beacon.messages.list').closest('tr')?.className).not.toContain('bg-crit-bg')
+    expect(screen.getByText('beacon.history.messages.list').closest('tr')?.className).not.toContain('bg-crit-bg')
 
     // 末页（nextCursor 为空串）不渲染分页条
     expect(screen.queryByRole('button', { name: '下一页' })).toBeNull()
@@ -119,7 +236,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
       expect(dataRows()).toHaveLength(6)
     })
     for (const row of dataRows()) {
-      expect(cellText(row, 3)).toBe('被拒')
+      expect(cellText(row, 2)).toBe('被拒')
     }
 
     // 被拒 ∩ 关键风险 = 生产模式拒执的两行
@@ -128,7 +245,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
       expect(dataRows()).toHaveLength(2)
     })
     for (const row of dataRows()) {
-      expect(cellText(row, 4)).toBe('关键')
+      expect(cellText(row, 3)).toBe('关键')
     }
 
     // 风险等级是独立维度：清掉结果筛选后关键风险共 4 行（含 1 条成功、1 条失败）
@@ -136,7 +253,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     await waitFor(() => {
       expect(dataRows()).toHaveLength(4)
     })
-    expect(dataRows().map((row) => cellText(row, 3))).toContain('成功')
+    expect(dataRows().map((row) => cellText(row, 2))).toContain('成功')
 
     await pickFilter(user, '风险等级', '风险等级 · 全部')
     await waitFor(() => {
@@ -202,13 +319,13 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     await waitFor(() => {
       expect(dataRows()).toHaveLength(8)
     })
-    // 收窄口径常驻可见：明确这是「当前筛选结果内」的二次过滤
+    // 收窄口径常驻可见，强调在其他条件的结果内先筛选再分页。
     expect(screen.getByText(/在当前筛选结果内收窄为/)).toBeInTheDocument()
     // 被拒行（撞目录）与「结果成功但关键风险」的行同时在列 → 判据是 OR
     expect(screen.getByText('beacon.ops.undeclared_tool')).toBeInTheDocument()
     expect(screen.getAllByText('beacon.approvals.approve')).toHaveLength(2)
     // 低风险成功行被收窄掉
-    expect(screen.queryByText('beacon.messages.list')).toBeNull()
+    expect(screen.queryByText('beacon.history.messages.list')).toBeNull()
     // 收窄后每行都是危险行 → 整行标记保持
     for (const row of dataRows()) {
       expect(row.className).toContain('bg-crit-bg')
@@ -220,7 +337,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
       expect(dataRows()).toHaveLength(4)
     })
     for (const row of dataRows()) {
-      expect(cellText(row, 4)).toBe('关键')
+      expect(cellText(row, 3)).toBe('关键')
     }
   })
 

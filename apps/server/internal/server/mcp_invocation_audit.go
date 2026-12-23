@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -204,7 +205,44 @@ func mcpBuildInvocation(ctx context.Context, toolName string, args json.RawMessa
 		CreatedAt:    time.UnixMilli(ms).UTC(),
 	}
 	row.ErrorSummary = mcpErrorSummary(callResult, err, row.Result)
+	if row.Result == model.MCPInvocationResultOK && callResult != nil {
+		row.ApprovalRequestID, row.ExecutionPolicy = mcpSafeApprovalRelation(toolName, callResult)
+	}
 	return row
+}
+
+// 单号与统一审批服务生成的公开标识一致，拒绝用任意输出字符串充当关联。
+var mcpApprovalRequestIDPattern = regexp.MustCompile(`^apr_[0-9a-f]{24}$`)
+
+// mcpSafeApprovalRelation 只解码已登记申请工具的成功票据，既不读取业务正文，也不采信调用参数。
+func mcpSafeApprovalRelation(toolName string, result *mcp.CallToolResult) (string, string) {
+	spec, ok := mcpToolSpecByName(toolName)
+	if !ok {
+		return "", ""
+	}
+	if spec.OperationKind == "" {
+		// 包括审批自查：被查询单据的策略不代表本次调用的执行方式。
+		return "", model.MCPInvocationExecutionPolicyDirect
+	}
+	var ticket struct {
+		RequestID string `json:"approvalRequestId"`
+		Policy    string `json:"executionPolicy"`
+		Status    string `json:"status"`
+	}
+	// 服务端 SDK 的类型化工具只在此处提供已编码的结构化输出；不序列化任意结果对象。
+	raw, ok := result.StructuredContent.(json.RawMessage)
+	if !ok || json.Unmarshal(raw, &ticket) != nil || !mcpApprovalRequestIDPattern.MatchString(ticket.RequestID) {
+		return "", ""
+	}
+	switch {
+	case ticket.Policy == model.ApprovalPolicyMCPDevelopment:
+		return ticket.RequestID, model.ApprovalPolicyMCPDevelopment
+	case ticket.Policy == model.MCPInvocationExecutionPolicyApproval || (ticket.Policy == "" && ticket.Status == model.ApprovalStatusPending):
+		return ticket.RequestID, model.MCPInvocationExecutionPolicyApproval
+	default:
+		// 重放已有申请且未携带策略时，不能从执行中或终态猜测最初的受理方式。
+		return ticket.RequestID, ""
+	}
 }
 
 // mcpResultOfReason 由原因码反推 result 列（spec §3.4 判据表逐行对齐）：成功为空串即 ok，

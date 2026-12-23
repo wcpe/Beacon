@@ -11,6 +11,7 @@ import { Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } 
 
 import { fetchNamespaces } from '../../api/cluster'
 import { useEnvNamespaceScope, useEnvScopePending } from '../env/use-env-scope'
+import { DirectoryPicker, OPTION_PAGE_SIZE, resourceName, useDirectorySearch } from '../env/resource-directory'
 
 /** 哨兵：全部命名空间（与后端 zone-tree?namespaceId=0 全量语义对齐） */
 export const ALL_NAMESPACES = 0
@@ -41,7 +42,7 @@ export default function NamespaceSelect({ value, onChange, allowAll = true }: Na
 
   // 数据到达 / env 变化后校准选中值
   useEffect(() => {
-    if (query.isLoading || envPending) {
+    if (query.isLoading || query.isError || envPending) {
       return
     }
     // env 收窄且无任何 ns：无法选择
@@ -69,7 +70,7 @@ export default function NamespaceSelect({ value, onChange, allowAll = true }: Na
     if (items.length > 0) {
       onChange(items[0].id)
     }
-  }, [value, items, onChange, showAllOption, envScope, query.isLoading, envPending])
+  }, [value, items, onChange, showAllOption, envScope, query.isLoading, query.isError, envPending])
 
   const selectValue =
     value === null
@@ -77,6 +78,25 @@ export default function NamespaceSelect({ value, onChange, allowAll = true }: Na
       : value === ALL_NAMESPACES && showAllOption
         ? String(ALL_NAMESPACES)
         : String(value)
+
+  // 旧调用依赖完整目录校准作用域；大目录只把当前页和回填的已选项放进下拉，不按搜索结果改写目标。
+  const search = useDirectorySearch()
+  if (items.length > OPTION_PAGE_SIZE) {
+    const matches = items.filter((row) => resourceName(row).toLowerCase().includes(search.keyword.trim().toLowerCase()))
+    const page = Math.min(search.page, Math.max(1, Math.ceil(matches.length / OPTION_PAGE_SIZE)))
+    const options = matches.slice((page - 1) * OPTION_PAGE_SIZE, page * OPTION_PAGE_SIZE)
+      .map((row) => ({ value: String(row.id), label: resourceName(row) }))
+    if (showAllOption) options.unshift({ value: String(ALL_NAMESPACES), label: t('cluster.topology.filter.allNamespaces') })
+    const selected = items.find((row) => row.id === value)
+    return (
+      <div className="max-w-full" data-slot="namespace-select">
+        <DirectoryPicker {...search} page={page} total={matches.length} label={t('cluster.topology.filter.namespace')}
+          placeholder={t('cluster.topology.filter.namespace')} value={selectValue} onChange={(next) => { onChange(Number(next)) }}
+          options={options} current={selected ? { value: String(selected.id), label: resourceName(selected) } : undefined}
+          disabled={envPending} loading={query.isLoading} error={query.error} retry={() => { void query.refetch() }} />
+      </div>
+    )
+  }
 
   return (
     <div className="flex items-center gap-2">

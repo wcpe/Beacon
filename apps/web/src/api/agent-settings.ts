@@ -7,6 +7,7 @@ import type {
   AgentSettingsApprovalTicket,
   AgentSettingsResponse,
   AgentSettingsSaveResult,
+  AgentSettingsWriteResult,
   UpdateAgentSettingsBody,
 } from '@beacon/contracts'
 
@@ -73,4 +74,19 @@ export function readAgentSettingsApprovalTicket(result: unknown): AgentSettingsA
     return null
   }
   return toApprovalTicket((result as { approvalTicket?: unknown }).approvalTicket)
+}
+
+/** 无票据不等于写入成功；回执必须与预览的目标和整份变更集逐一匹配。 */
+export function readAgentSettingsReceipt(result: unknown, body: UpdateAgentSettingsBody): AgentSettingsWriteResult | null {
+  if (result === null || typeof result !== 'object' || 'approvalRequestId' in result) return null
+  const row = result as Partial<AgentSettingsWriteResult>
+  if (row.approvalTicket != null || row.scope?.scopeLabel !== body.confirmationScope ||
+    (row.scope.namespaceId !== undefined && row.scope.namespaceId !== body.namespaceId) ||
+    (row.scope.serverId !== undefined && row.scope.serverId !== (body.serverId ?? '')) ||
+    !Array.isArray(row.applied) || !Array.isArray(row.removed) || !Array.isArray(row.unchanged)) return null
+  const keys = [...row.applied, ...row.removed, ...row.unchanged]
+  if (keys.length !== Object.keys(body.values).length || new Set(keys).size !== keys.length ||
+    !keys.every((key) => Object.hasOwn(body.values, key)) || row.applied.some((key) => body.values[key] === null) ||
+    row.removed.some((key) => body.values[key] !== null)) return null
+  return { scope: row.scope, applied: row.applied, removed: row.removed, unchanged: row.unchanged }
 }

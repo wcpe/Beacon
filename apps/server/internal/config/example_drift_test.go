@@ -3,8 +3,9 @@ package config
 import (
 	"testing"
 
-	beacon "github.com/wcpe/Beacon"
 	"gopkg.in/yaml.v3"
+
+	beacon "github.com/wcpe/Beacon"
 )
 
 // TestExampleYAMLMatchesBuiltinDefaults 锁定 P2-1 的根因：**样例 YAML 与内置默认不得漂移**。
@@ -31,6 +32,12 @@ func TestExampleYAMLMatchesBuiltinDefaults(t *testing.T) {
 			CallTimeoutMs      *int   `yaml:"call-timeout-ms"`
 			TxTimeoutMs        *int   `yaml:"tx-timeout-ms"`
 		} `yaml:"database"`
+		Alert struct {
+			HealthRepeatIntervalSec int `yaml:"health-repeat-interval-sec"`
+		} `yaml:"alert"`
+		Connection struct {
+			ClockSkewWarnSec int `yaml:"clock-skew-warn-sec"`
+		} `yaml:"connection"`
 		Archive struct {
 			DSN      string `yaml:"dsn"`
 			Database string `yaml:"database"`
@@ -44,6 +51,9 @@ func TestExampleYAMLMatchesBuiltinDefaults(t *testing.T) {
 	}
 
 	def := Default()
+	if sample.Alert.HealthRepeatIntervalSec != def.Alert.HealthRepeatIntervalSec || sample.Connection.ClockSkewWarnSec != def.Connection.ClockSkewWarnSec {
+		t.Error("失联提醒间隔与连接钟差阈值的样例须与内置默认一致")
+	}
 	// 每项写成显式断言而不是反射遍历：反射会把「样例新增了 Default 未覆盖的项」也算通过，
 	// 而这类新增恰恰是下一次漂移的入口。显式清单要求改这里的人一并想清楚默认值。
 	// 已知的有意例外：`agent-token` **不**纳入比对——样例值须与 agent 侧样例开箱匹配

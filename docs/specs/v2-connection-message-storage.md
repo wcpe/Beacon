@@ -50,6 +50,8 @@
 
 ### 3.2 `conn_detail_YYYYMMDD`（连接明细，会话行）
 
+**FR-300（开发中）**：上报批次的可选 `agentTimeMs` 是每次尝试发送时的 UTC 毫秒数，不是玩家登录时刻。控制面按批比较接收与发送时间，超出[可调阈值](ops-settings-store.md)才提示，差值也包含传输延迟。旧代理缺少该字段时不按会话年龄推断钟差。时间分片仍按连接 ID；未来超过 24 小时或陌生过旧 ID 不得写表，超 24 小时的换服或退出只在同空间、同玩家、同连接精确匹配名册且仍在热保留期内时写入。已过热保留期的匹配退出只移除名册条目，不重建旧表、不增加 `accepted`。验收覆盖重试、批内多事件、跨日换服和退出、错配与旧信封。
+
 每条玩家连接一行（会话行，而非事件行）：open 事件插入行，close 事件更新同一行。close 上报携带 `connId`（UUIDv7），控制面由 ID 定位 open 日所在表更新——跨日长连接始终落在 open 日表。
 
 | 字段 | 类型 | 说明 |
@@ -222,7 +224,7 @@ accepted ──目标 agent 长轮询取走──▶ dispatched ──目标回�
 
 | 方法 | 路径 | 请求要点 | 响应要点 |
 |---|---|---|---|
-| POST | `/beacon/v2/agent/connections/batch` | proxy 专用；`{bootId, droppedCount, events:[{kind: open\|close, connId, playerUuid, playerName, clientIp?, protocolVersion?, openedAt, closedAt?, closeKind?, closeReason?, firstBackend?, lastBackend?, backendSwitchCount?}]}`，单批 ≤500。**kind 枚举只 open\|close**：位置刷新复用 open（同 connId 携当前后端），不新增 kind（信封只增不改） | `202 {accepted, duplicated}`；队列满 `429` 带退避提示 |
+| POST | `/beacon/v2/agent/connections/batch` | proxy 专用；`{bootId, droppedCount, agentTimeMs?, events:[{kind: open\|close, connId, playerUuid, playerName, clientIp?, protocolVersion?, openedAt, closedAt?, closeKind?, closeReason?, firstBackend?, lastBackend?, backendSwitchCount?}]}`，单批 ≤500。**kind 枚举只 open\|close**：位置刷新复用 open（同 connId 携当前后端），不新增 kind（信封只增不改） | `202 {accepted, duplicated}`；队列满 `429` 带退避提示 |
 | POST | `/beacon/v2/agent/messages/send` | `{messageId, msgType, targetKind: server\|player\|broadcast, targetServerId?, targetPlayerUuid?, targetZone?, correlationId?, payload, sentAt}`；`msgType` 非空且 UTF-8 编码 ≤64 字节，冒号合法；payload 为任意 JSON 值（object / array / string / number / boolean / null），broadcast 时 targetZone 可选做 zone 级定向（FR-180） | `200 {messageId, status}`；跨域无信任 / 跨域广播 `403`；Agent 按 JSON 编码文本、控制面按中转 / 保存文本分别执行 64KB 校验，控制面超限返回 `400 payload_too_large`；目标无效 `200 status=failed` 带原因 |
 | POST | `/beacon/v2/agent/messages/poll` | `{waitSec ≤25, max ≤50}` 长轮询取本服待投消息 | `200 {messages:[{messageId, msgType, sourceServerId, correlationId?, broadcast?, payload, createdAt}]}`；payload 保持 send 时的 JSON 类型，string 保持业务原文且不被二次 JSON 编码，null 表示无 payload（`broadcast: true` 为广播投递标记，agent 据此路由 topic 订阅分发，FR-180）；无消息超时 `204` |
 | POST | `/beacon/v2/agent/messages/ack` | `{results:[{messageId, status: delivered\|failed, reason?, deliveredAt, handlerCostMs?}]}` 批量回执 | `200 {applied}`；未知 messageId 忽略计入 `ignored` |
@@ -276,7 +278,7 @@ accepted ──目标 agent 长轮询取走──▶ dispatched ──目标回�
 ## 8. 风险 / 待定（默认决定集中登记，待拍板）
 
 1. **消息经控制面单跳中转**：Legacy ADR-0016 决策为「消息不经控制面、走 Redis」，与第二版禁 Redis 冲突。本规格默认改为控制面中转 + 长轮询下发，**需要新 ADR 正式取代 ADR-0016**（不静默违背）。延迟量级（长轮询下发百 ms 级）能否满足业务插件预期需真机压测确认。**已拍板（2026-07-07）：确认控制面中转；[ADR-0063](../adr/0063-cross-server-message-control-plane-relay.md) 已取代 ADR-0016 落地。**
-2. **主键用 UUIDv7 并以 ID 内嵌时间定位日表**：换取「免日期提示按 ID 直查」；代价是依赖 agent 时钟（已加 24h 拒收护栏）。备选是控制面接收时间定表 + 查询按 ID 需扫多表，未采用。
+2. **主键用 UUIDv7 并以 ID 内嵌时间定位日表**：换取「免日期提示按 ID 直查」；代价是依赖 agent 时钟（24h 分片护栏与已知长连接例外见 §3.2）。备选是控制面接收时间定表 + 查询按 ID 需扫多表，未采用。
 3. **连接明细取「会话行」而非事件流水**：后端切换只记 `backend_switch_count` 与首末后端摘要，不存逐次切换事件——玩家流以 proxy 聚合近似。若后续要求精确「服 → 服」玩家迁移图，需另立事件表（待需求确认再做）。**注意**：玩家**当前所在服**必须可由明细得知（控制面名册据此解析按玩家寻址的目标服），故后端连接 / 换服时补发一条携位置的 open（§4.1-2）——这仍不构成「逐次切换流水」：只刷新会话行的位置列，不新增行、不记切换序列。
 4. ~~消息目标只做 server / player 两种寻址~~ **已由 FR-180 / [ADR-0065](../adr/0065-message-broadcast-addressing.md) 补齐广播寻址**（真机 Lodestone 依赖广播，已回 PRD 立项——正是本条预留的口子）；订阅式 pub/sub 与离线留存仍不做。
 5. **可靠性档位**：TTL 30s、`dispatched` 后 10s 重投、最多 2 次、每服投递队列 1000 条——「至多短暂重试、不离线补投」。数值走运维设置热更，默认值待真机校准。

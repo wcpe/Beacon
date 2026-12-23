@@ -13,6 +13,7 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/authz"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
+	"github.com/wcpe/Beacon/apps/server/internal/redact"
 )
 
 const (
@@ -246,11 +247,10 @@ func (w *ApprovalWorker) finishSuccess(req *model.ApprovalRequest, receipt *mode
 		if result.RowsAffected != 1 {
 			return apperr.ErrIllegalState
 		}
-		// 通知中心挂钩（approval.finished / outcome=succeeded）：与终态迁移同事务写入。
 		notified = emitApprovalNotification(tx, w.svc.notifications, approvalNotificationInput(req,
 			model.NotificationTypeApprovalFinished, model.NotificationLevelInfo, "",
 			map[string]any{"outcome": "succeeded"}))
-		return nil
+		return w.svc.auditMCPDevelopment(tx, req, model.ApprovalStatusSucceeded, "", "", "")
 	})
 	if err != nil {
 		return err
@@ -267,8 +267,10 @@ func (w *ApprovalWorker) finishSuccess(req *model.ApprovalRequest, receipt *mode
 func (w *ApprovalWorker) finishFailure(req *model.ApprovalRequest, summary string) error {
 	now := w.now().UTC()
 	notified := false
-	// 终态迁移与通知写入包进显式事务（原为裸 Updates）：通知必须与终态原子落库——
-	// 拆成两条独立写会让「终态已落、通知未落」在崩溃窗口内永久不一致。
+	if req.DeciderType == model.ApprovalDeciderMCPDevelopment {
+		summary = redact.Desensitize(summary)
+	}
+	// 终态迁移、策略审计和通知写入同一事务，避免状态与证据分离。
 	err := w.svc.db.Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&model.ApprovalRequest{}).
 			Where("id = ? AND status = ? AND lease_owner = ? AND version = ?", req.ID, model.ApprovalStatusExecuting, req.LeaseOwner, req.Version).
@@ -283,11 +285,10 @@ func (w *ApprovalWorker) finishFailure(req *model.ApprovalRequest, summary strin
 		if result.RowsAffected != 1 {
 			return apperr.ErrIllegalState
 		}
-		// 通知中心挂钩（approval.finished / outcome=failed）：失败摘要做脱敏处理后已在 summary。
 		notified = emitApprovalNotification(tx, w.svc.notifications, approvalNotificationInput(req,
 			model.NotificationTypeApprovalFinished, model.NotificationLevelCritical, summary,
 			map[string]any{"outcome": "failed", "failureSummary": summary}))
-		return nil
+		return w.svc.auditMCPDevelopment(tx, req, model.ApprovalStatusFailed, "", "", summary)
 	})
 	if err != nil {
 		return err

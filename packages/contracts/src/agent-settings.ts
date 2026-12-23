@@ -88,12 +88,16 @@ export interface AgentSettingItem {
 
 /** 某作用域下的配置项全量视图（GET 响应，也是写结果里的 `scope`） */
 export interface AgentSettingsResponse {
+  /** 新版服务端回填目标，兼容旧版仅提供作用域标签的响应。 */
+  namespaceId?: number
+  namespaceCode?: string
+  serverId?: string
   items: AgentSettingItem[]
   /**
    * 该作用域最近一次下发时间（RFC3339）；从未下发过时为 null。
    * 页面统一按空串处理（历史契约写作空串，后端实际返回 null，两者都当作「从未下发」）。
    */
-  updatedAt: string
+  updatedAt: string | null
   /**
    * 作用域标识：`环境码` 或 `环境码/serverId`（服务端 agentSettingScopeLabel）。
    *

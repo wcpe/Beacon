@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 /**
  * BeaconApiClient.reportConnectionsBatch 契约单测（FR-145 §5.1，冻结 wire）。
  *
- * 锁定：v2 端点路径、鉴权头、报文键集（bootId/droppedCount/events）、event 元素键集（camelCase）、
+ * 锁定：v2 端点路径、鉴权头、报文键集（bootId/droppedCount/agentTimeMs/events）、事件元素键集（小驼峰）、
  * 空可选字段省略、kind wire 值、时间 UTC ISO8601、状态码 → outcome 映射（202/429/403）。
  */
 class BeaconApiClientConnectionsBatchTest {
@@ -117,6 +117,7 @@ class BeaconApiClientConnectionsBatchTest {
     fun `信封键与鉴权头与端点符合契约`() {
         val codec = CapturingCodec { mapOf("accepted" to 2, "duplicated" to 0) }
         val transport = StatusTransport(202)
+        val before = System.currentTimeMillis()
         val outcome =
             BeaconApiClient(transport, codec, settings())
                 .reportConnectionsBatch(identity(), bootId = "boot-9", droppedCount = 3L, events = listOf(openEvent()))
@@ -128,7 +129,8 @@ class BeaconApiClientConnectionsBatchTest {
         assertEquals("tk", req.headers[BeaconApiClient.HEADER_TOKEN])
         assertEquals("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", req.headers[BeaconApiClient.HEADER_IDENTITY])
         val body = envelope(codec)
-        assertEquals(setOf("bootId", "droppedCount", "events"), body.keys, "信封键集合须与契约一致")
+        assertEquals(setOf("bootId", "droppedCount", "events", "agentTimeMs"), body.keys, "信封键集合须与契约一致")
+        assertTrue(assertIs<Long>(body["agentTimeMs"]) in before..System.currentTimeMillis(), "发送时间应来自本次调用，不是登录时间")
         assertEquals("boot-9", body["bootId"])
         assertEquals(3L, body["droppedCount"])
     }

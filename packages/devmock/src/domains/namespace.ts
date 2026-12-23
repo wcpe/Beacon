@@ -13,6 +13,7 @@ import type {
 import { jsonError, mockGet, mockPatch, mockPost, paginate, pathParam, queryStr, readBody } from '../http'
 import { getClusterState, isAssigned, type TrustRow } from '../data/cluster'
 import { isoOffset, pseudoSha256 } from '../support'
+import { createResourceApproval } from './approval'
 
 const TRUST_CAPABILITIES: readonly TrustCapability[] = ['schedule', 'message', 'agent_ops']
 
@@ -66,15 +67,56 @@ interface RevokeBody {
   reason?: string
 }
 
+function lifecycleImpact(id: number, action: string | null) {
+  const state = getClusterState()
+  const item = state.namespaces.find((ns) => ns.id === id)
+  if (!item) return jsonError(404, 'namespace_not_found', '命名空间不存在')
+  if (action !== 'archive' && action !== 'restore' && action !== 'permanent-delete') return jsonError(400, 'invalid_param', '无效操作')
+  const currentLifecycle = item.lifecycle ?? 'active'
+  if (currentLifecycle !== (action === 'archive' ? 'active' : 'archived')) return jsonError(409, 'illegal_state', '当前状态不支持该操作')
+  const serverCount = state.servers.filter((row) => row.namespaceId === id).length
+  const identityCount = state.identities.filter((row) => row.namespaceId === id).length
+  return HttpResponse.json({
+    namespaceId: id, code: item.code ?? item.name, action: action === 'permanent-delete' ? 'namespace.permanent_delete' : action, currentLifecycle,
+    targetLifecycle: action === 'archive' ? 'archived' : action === 'restore' ? 'active' : 'tombstoned',
+    serverCount, identityCount, activeServerCount: currentLifecycle === 'active' ? serverCount : 0,
+    impactHash: pseudoSha256(`${String(id)}:${action}:${String(serverCount)}:${String(identityCount)}`), summary: [],
+  })
+}
+
 export const namespaceHandlers: HttpHandler[] = [
+  mockGet('/admin/v2/namespaces/:id/lifecycle-impact', (info) => lifecycleImpact(Number(pathParam(info, 'id')), queryStr(new URL(info.request.url), 'action'))),
+  mockGet('/admin/v2/namespaces/:id/permanent-deletion-impact', (info) => lifecycleImpact(Number(pathParam(info, 'id')), 'permanent-delete')),
   // namespace 列表（keyword 搜索 + 分页 + 统计摘要）
   mockGet('/admin/v2/namespaces', ({ request }) => {
     const url = new URL(request.url)
     const keyword = queryStr(url, 'keyword')?.toLowerCase() ?? null
     const state = getClusterState()
+    const id = queryStr(url, 'id')
+    const lifecycle = queryStr(url, 'lifecycleStatus')
+    const envId = queryStr(url, 'envId')
+    const other = queryStr(url, 'occupiedByOtherThan')
+    const unassigned = queryStr(url, 'unassigned') === 'true'
+    if ([envId, other, unassigned].filter(Boolean).length > 1) return jsonError(400, 'INVALID_PARAM', '环境筛选参数互斥')
+    const owners = new Map(state.envs.flatMap((env) => env.namespaceIds.map((nsId) => [nsId, env] as const)))
     const rows: NamespaceItem[] = state.namespaces
-      .filter((ns) => keyword === null || (ns.code ?? ns.name).toLowerCase().includes(keyword) || (ns.displayName ?? ns.name).toLowerCase().includes(keyword))
+      .filter((ns) => {
+        if (id !== null && ns.id !== Number(id)) return false
+        const status = ns.lifecycle ?? 'active'
+        if (lifecycle === null ? status === 'tombstoned' : lifecycle !== 'all' && lifecycle !== status) return false
+        const owner = owners.get(ns.id)
+        if (envId !== null && owner?.id !== Number(envId)) return false
+        if (unassigned && owner) return false
+        if (other !== null && (!owner || owner.id === Number(other))) return false
+        return keyword === null || (ns.code ?? ns.name).toLowerCase().includes(keyword) || (ns.displayName ?? ns.name).toLowerCase().includes(keyword)
+      })
       .map((ns) => ({
+        lifecycle: ns.lifecycle ?? 'active',
+        effectiveActive: (ns.lifecycle ?? 'active') === 'active',
+        envId: owners.get(ns.id)?.id ?? null,
+        envName: owners.get(ns.id)?.displayName ?? owners.get(ns.id)?.name,
+        incomingTrustCount: state.trusts.filter((tr) => tr.status === 'active' && tr.toNamespaceId === ns.id).length,
+        outgoingTrustCount: state.trusts.filter((tr) => tr.status === 'active' && tr.fromNamespaceId === ns.id).length,
         id: ns.id,
         name: ns.name,
         code: ns.code ?? ns.name,
@@ -87,7 +129,7 @@ export const namespaceHandlers: HttpHandler[] = [
         ).length,
         createdAt: ns.createdAt,
       }))
-    const { items, total } = paginate(rows, url)
+    const { items, total } = url.search === '' ? { items: rows, total: rows.length } : paginate(rows, url)
     return HttpResponse.json({ items, total } satisfies NamespaceListResponse)
   }),
 
@@ -170,12 +212,14 @@ export const namespaceHandlers: HttpHandler[] = [
   // 信任行列表（方向 / capability / status 过滤）
   mockGet('/admin/v2/namespace-trusts', ({ request }) => {
     const url = new URL(request.url)
+    const related = queryStr(url, 'namespaceId')
     const fromNs = queryStr(url, 'fromNamespaceId')
     const toNs = queryStr(url, 'toNamespaceId')
     const capability = queryStr(url, 'capability')
     const status = queryStr(url, 'status')
     const rows = getClusterState()
       .trusts.filter((t) => {
+        if (related !== null && String(t.fromNamespaceId) !== related && String(t.toNamespaceId) !== related) return false
         if (fromNs !== null && String(t.fromNamespaceId) !== fromNs) {
           return false
         }
@@ -191,7 +235,7 @@ export const namespaceHandlers: HttpHandler[] = [
         return true
       })
       .map(toTrustItem)
-    const { items, total } = paginate(rows, url)
+    const { items, total } = url.search === '' ? { items: rows, total: rows.length } : paginate(rows, url)
     return HttpResponse.json({ items, total } satisfies NamespaceTrustListResponse)
   }),
 
@@ -226,33 +270,19 @@ export const namespaceHandlers: HttpHandler[] = [
     if (existing?.status === 'active') {
       return jsonError(409, 'trust_duplicate', '同一三元组已存在生效信任')
     }
-    if (existing) {
-      // 重新授予：复用同一行置回 active
-      existing.status = 'active'
-      existing.note = body.note
-      existing.grantedBy = 'admin'
-      existing.grantedAt = isoOffset(0)
-      existing.revokedBy = null
-      existing.revokedAt = null
-      existing.revokeReason = null
-      return HttpResponse.json(toTrustItem(existing), { status: 201 })
+    const { fromNamespaceId, toNamespaceId, capability, note } = body
+    if (state.namespaces.some((ns) => [fromNamespaceId, toNamespaceId].includes(ns.id) && (ns.lifecycle ?? 'active') !== 'active')) {
+      return jsonError(409, 'illegal_state', '只能为活动命名空间授予信任')
     }
-    const row: TrustRow = {
-      id: state.trusts.reduce((max, t) => Math.max(max, t.id), 0) + 1,
-      fromNamespaceId: body.fromNamespaceId,
-      toNamespaceId: body.toNamespaceId,
-      capability: body.capability,
-      status: 'active',
-      note: body.note,
-      grantedBy: 'admin',
-      grantedAt: isoOffset(0),
-      revokedBy: null,
-      revokedAt: null,
-      revokeReason: null,
-      createdAt: isoOffset(0),
-    }
-    state.trusts.push(row)
-    return HttpResponse.json(toTrustItem(row), { status: 201 })
+    return createResourceApproval('namespace_trust.grant', fromNamespaceId, note, `${namespaceName(fromNamespaceId)} → ${namespaceName(toNamespaceId)} · ${capability}`, () => {
+      const row: TrustRow = {
+        id: existing?.id ?? state.trusts.reduce((max, t) => Math.max(max, t.id), 0) + 1,
+        fromNamespaceId, toNamespaceId, capability, status: 'active', note, grantedBy: 'admin', grantedAt: isoOffset(0),
+        revokedBy: null, revokedAt: null, revokeReason: null, createdAt: existing?.createdAt ?? isoOffset(0),
+      }
+      if (existing) Object.assign(existing, row)
+      else state.trusts.push(row)
+    })
   }),
 
   // 收回信任（原因必填，即时生效）

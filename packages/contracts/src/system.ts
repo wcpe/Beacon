@@ -31,6 +31,11 @@ export interface SystemStatus {
    * 同样是可选加性字段：未返回时按 false（不渲染只读入口，fail-closed）。
    */
   configDeliveryReadOnly?: boolean
+  /**
+   * 项目级开发模式启动项是否开启。用于管理台和其他只读展示；
+   * 它是启动期快照，运行期不热改，也不授予额外权限。
+   */
+  developmentMode?: boolean
 }
 
 /** GET /admin/v1/system/observability 响应（Legacy 形状） */
@@ -96,4 +101,6 @@ export interface SettingItem {
   default: string
   desc: string
   isStartup: boolean
+  /** 是否须填写原因并提交统一审批，由服务端设置白名单决定。 */
+  dangerous: boolean
 }

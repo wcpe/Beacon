@@ -68,6 +68,7 @@ function sourceLabelKey(source: string): string {
 }
 
 export interface SettingsTableProps {
+  layer: 'namespace' | 'server'
   items: AgentSettingItem[]
   /**
    * 已暂存的草稿：key → 待下发值（稀疏，未编辑的键不存在）。
@@ -89,6 +90,7 @@ export interface SettingsTableProps {
 }
 
 export default function SettingsTable({
+  layer,
   items,
   drafts,
   editingKey,
@@ -123,10 +125,10 @@ export default function SettingsTable({
             // 行内取值校验：撤销不写值，无需校验；其余按 stringList / 非空口径
             const issue = draft === undefined || revoking ? null : agentSettingValueIssue(item, draft)
             // 只有当前层真有覆盖时才提供撤销：否则是无操作，不应产生一条空下发
-            const revocable = isRevocableAgentSettingSource(item.source) && !revoking
+            const revocable = isRevocableAgentSettingSource(item.source) && item.source === layer && !revoking
 
             return (
-              <TableRow key={item.key}>
+              <TableRow key={item.key} className={staged || revoking ? 'bg-brand-50/50' : undefined}>
                 <TableCell>
                   <div className="grid gap-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -165,7 +167,7 @@ export default function SettingsTable({
                       <span className="text-xs text-destructive">{t(ISSUE_MESSAGE_KEY[issue])}</span>
                     )}
                     {revoking && (
-                      <span className="text-xs text-ink-4">
+                    <span className="max-w-md whitespace-normal break-words text-xs text-ink-4">
                         {t('system.agentSettings.table.revokePending')}
                       </span>
                     )}

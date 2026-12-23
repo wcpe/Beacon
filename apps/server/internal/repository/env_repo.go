@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -12,6 +13,14 @@ import (
 // 纯 GORM CRUD，不含业务规则；映射的整体替换语义、冲突判定与审计由 service 编排。
 type EnvRepository struct {
 	db *gorm.DB
+}
+
+// EnvListFilter 描述环境目录的筛选与分页条件。
+type EnvListFilter struct {
+	Keyword  string
+	ID       *uint
+	Page     int
+	PageSize int
 }
 
 // NewEnvRepository 构造仓库。
@@ -31,6 +40,42 @@ func (r *EnvRepository) List() ([]model.Env, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+// directoryKeyword 在两类目录按编码、展示名或描述做字面匹配，百分号和下划线不能扩大范围。
+func directoryKeyword(q *gorm.DB, keyword string) *gorm.DB {
+	keyword = strings.TrimSpace(keyword)
+	if keyword == "" {
+		return q
+	}
+	pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(strings.ToLower(keyword)) + "%"
+	return q.Where("(LOWER(code) LIKE ? ESCAPE '!' OR LOWER(name) LIKE ? ESCAPE '!' OR LOWER(description) LIKE ? ESCAPE '!')", pattern, pattern, pattern)
+}
+
+// ListPage 按稳定标识或展示名搜索环境，并在数据库内完成总数与分页。
+func (r *EnvRepository) ListPage(filter EnvListFilter) ([]model.Env, int64, error) {
+	query := r.db.Model(&model.Env{})
+	if filter.ID != nil {
+		query = query.Where("id = ?", *filter.ID)
+	}
+	query = directoryKeyword(query, filter.Keyword)
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	query = query.Order("id ASC")
+	if filter.PageSize > 0 {
+		page := filter.Page
+		if page < 1 {
+			page = 1
+		}
+		query = query.Limit(filter.PageSize).Offset((page - 1) * filter.PageSize)
+	}
+	var items []model.Env
+	if err := query.Find(&items).Error; err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
 }
 
 // FindByID 按 id 查 env；不存在返回 (nil, nil)。
@@ -77,9 +122,19 @@ func (r *EnvRepository) Create(env *model.Env) error {
 	return r.db.Create(env).Error
 }
 
-// Save 保存 env（改名 / 改描述）。
+// Save 只更新展示字段，防止并发改名把映射版本写回旧值。
 func (r *EnvRepository) Save(env *model.Env) error {
-	return r.db.Save(env).Error
+	return r.db.Model(env).Select("name", "description", "updated_at").Updates(env).Error
+}
+
+// AdvanceMappingVersion 在映射替换事务内作为第一条语句执行；无版本老请求同样推进版本。
+func (r *EnvRepository) AdvanceMappingVersion(id uint, expected *uint64) (bool, error) {
+	q := r.db.Model(&model.Env{}).Where("id = ?", id)
+	if expected != nil {
+		q = q.Where("mapping_version = ?", *expected)
+	}
+	result := q.Update("mapping_version", gorm.Expr("mapping_version + 1"))
+	return result.RowsAffected == 1, result.Error
 }
 
 // DeleteByID 按 id 硬删 env（映射行的级联删除由 service 在事务内先行完成）。
@@ -100,6 +155,18 @@ func (r *EnvRepository) ListMappings() ([]model.EnvNamespace, error) {
 func (r *EnvRepository) ListMappingsByEnv(envID uint) ([]model.EnvNamespace, error) {
 	var items []model.EnvNamespace
 	if err := r.db.Where("env_id = ?", envID).Order("id ASC").Find(&items).Error; err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// ListMappingsByEnvIDs 批量读取指定环境的映射行，避免按环境逐个查询。
+func (r *EnvRepository) ListMappingsByEnvIDs(envIDs []uint) ([]model.EnvNamespace, error) {
+	if len(envIDs) == 0 {
+		return []model.EnvNamespace{}, nil
+	}
+	var items []model.EnvNamespace
+	if err := r.db.Where("env_id IN ?", envIDs).Order("env_id ASC, namespace_id ASC, id ASC").Find(&items).Error; err != nil {
 		return nil, err
 	}
 	return items, nil

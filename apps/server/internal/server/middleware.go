@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -123,7 +124,12 @@ func adminAuthMiddleware(authn *auth.Authenticator, apiKeys APIKeyVerifier) func
 			}
 			operator, err := authn.Verify(credential)
 			if err != nil {
-				slog.Warn("管理台令牌校验失败", "路径", r.URL.Path, "原因", err, "traceId", render.TraceID(r.Context()))
+				// 正常会话到期会同时结束多路轮询；保留逐次访问记录，避免重复计为异常。
+				level := slog.LevelWarn
+				if errors.Is(err, auth.ErrTokenExpired) {
+					level = slog.LevelDebug
+				}
+				slog.Log(r.Context(), level, "管理台令牌校验失败", "路径", r.URL.Path, "原因", err, "traceId", render.TraceID(r.Context()))
 				render.WriteError(w, r, apperr.ErrAdminUnauthorized)
 				return
 			}

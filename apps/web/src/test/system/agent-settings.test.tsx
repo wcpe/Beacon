@@ -73,7 +73,7 @@ async function dataTable(): Promise<HTMLElement> {
  */
 async function rowOf(key: string): Promise<HTMLElement> {
   const matched = await waitFor(() => {
-    const table = screen.getByText('timing.poll-timeout-ms').closest('table')
+    const table = within(screen.getByRole('table')).getByText('timing.poll-timeout-ms').closest('table')
     if (table === null) {
       throw new Error('配置表尚未渲染')
     }
@@ -95,13 +95,143 @@ async function submitWhitelist(user: ReturnType<typeof userEvent.setup>, value: 
   await user.click(within(row).getByRole('button', { name: '编辑' }))
   fireEvent.change(within(row).getByRole('textbox'), { target: { value } })
   await user.type(screen.getByRole('textbox', { name: '下发原因' }), '值班需要热重载插件')
+  await confirmBatch(user)
+}
+
+async function confirmBatch(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: '保存 1 项改动' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '确认批量下发' }))
+  await user.click(dialog.getByRole('button', { name: '确认提交' }))
+}
+
+async function renderSelectedAgentPage() {
+  const user = userEvent.setup({ delay: null })
+  renderPage(<AgentSettingsPage />)
+  await user.click(await screen.findByRole('combobox', { name: /^(命名空间|Namespace)$/ }))
+  await user.click(await screen.findByRole('option', { name: 'prod' }))
 }
 
 describe('/agent-settings Agent 接入与配置页', () => {
-  it('默认落在首个命名空间，逐项展示生效值与来源标记', async () => {
-    useScenario('normal')
+  it('空目录保持选择引导，异常目录可重试，不出现默认下发区', async () => {
+    useScenario('empty')
+    const first = renderPage(<AgentSettingsPage />)
+    expect(await screen.findByText('没有可选的命名空间')).toBeInTheDocument()
+    expect(screen.queryByLabelText('下发原因')).not.toBeInTheDocument()
+    first.unmount()
+    useScenario('error')
     renderPage(<AgentSettingsPage />)
+    expect(await screen.findByText(/模拟内部错误/)).toBeInTheDocument()
+    useScenario('normal')
+    await userEvent.click(screen.getByRole('button', { name: '重试' }))
+    await userEvent.click(screen.getByRole('combobox', { name: '命名空间' }))
+    expect(await screen.findByRole('option', { name: 'prod' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('下发原因')).not.toBeInTheDocument()
+  })
+
+  it('缺少可核验写入回执时不报成功，保留草稿和下发原因', async () => {
+    useScenario('normal')
+    server.use(http.put('/admin/v2/agent-settings', () => HttpResponse.json({ ok: true })))
+    const user = userEvent.setup({ delay: null })
+    await renderSelectedAgentPage()
+    await submitWhitelist(user, 'reload')
+    expect(await screen.findByRole('alert')).toHaveTextContent('未收到可核验的写入回执')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('下发原因')).toHaveValue('值班需要热重载插件')
+    expect(within(await rowOf('override.command-whitelist')).getByRole('textbox')).toHaveValue('reload')
+  })
+
+  it('不默认选首项，无目标时不查配置、不展示编辑区，保留接入入口', async () => {
+    useScenario('normal')
+    let calls = 0
+    server.use(http.get('/admin/v2/agent-settings', () => { calls++; return HttpResponse.json({ items: [] }) }))
+    renderPage(<AgentSettingsPage />)
+    await userEvent.click(await screen.findByRole('combobox', { name: '命名空间' }))
+    expect(await screen.findByRole('option', { name: 'prod' })).toBeInTheDocument()
+    expect(calls).toBe(0)
+    expect(screen.queryByRole('button', { name: '编辑' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '处理身份冲突' })).toHaveAttribute('href', '/identity-conflicts')
+  })
+
+  it('切换目标时可保留草稿，确认放弃后服务器不能撤销继承的默认项', async () => {
+    useScenario('normal')
+    const user = userEvent.setup({ delay: null })
+    await renderSelectedAgentPage()
+    const row = await rowOf('timing.poll-timeout-ms')
+    await user.click(within(row).getByRole('button', { name: '编辑' }))
+    fireEvent.change(within(row).getByRole('textbox'), { target: { value: '38000' } })
+    const chooseServer = async () => {
+      await user.click(screen.getByRole('combobox', { name: '服务器（可选）' }))
+      await user.click(await screen.findByRole('option', { name: 'game-1' }))
+    }
+    await chooseServer()
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '取消' }))
+    expect(within(await rowOf('timing.poll-timeout-ms')).getByRole('textbox')).toHaveValue('38000')
+    await chooseServer()
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '放弃并切换' }))
+    expect(within(await rowOf('timing.poll-timeout-ms')).getByText('15000')).toBeInTheDocument()
+    expect(within(await rowOf('messaging.enabled')).queryByRole('button', { name: '撤销本层覆盖' })).not.toBeInTheDocument()
+  })
+
+  it('搜索并翻页定位同名服务器，始终用目标空间查询，失效目标不转写默认层', async () => {
+    useScenario('huge')
+    const user = userEvent.setup({ delay: null })
+    const queries: URLSearchParams[] = []
+    server.use(http.get('/admin/v2/servers', ({ request }) => {
+      const params = new URL(request.url).searchParams
+      queries.push(params)
+      const next = Number(params.get('page')) === 2
+      return HttpResponse.json({ items: params.has('serverIds') ? [] : [
+        { id: 99, serverId: 'game-212', namespaceId: 2, kind: 'backend' },
+        { id: next ? 212 : 1, serverId: next ? 'game-212' : 'game-210', namespaceId: 1, kind: 'backend' },
+      ], total: 220 })
+    }))
+    await renderSelectedAgentPage()
+    const picker = screen.getByRole('combobox', { name: '服务器（可选）' })
+    await waitFor(() => { expect(picker).toBeEnabled() })
+    await user.type(picker, 'game-21')
+    await waitFor(() => { expect(queries.at(-1)?.get('keyword')).toBe('game-21') })
+    expect(queries.at(-1)?.get('namespaceId')).toBe('1')
+    expect(screen.queryByRole('option', { name: 'game-212' })).not.toBeInTheDocument()
+    const nextPage = screen.getAllByRole('button', { name: '下一页' }).at(-1)
+    if (!nextPage) throw new Error('应显示服务器候选分页')
+    await user.click(nextPage)
+    await user.click(picker)
+    await user.click(await screen.findByRole('option', { name: 'game-212' }))
+    expect(await screen.findByText(/目标已不可用/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '编辑' })).not.toBeInTheDocument()
+    expect(queries.some((q) => q.get('serverIds') === 'game-212' && q.get('namespaceId') === '1')).toBe(true)
+  })
+
+  it('普通和高危草稿跨参数搜索保留，预览与提交的整批键值一致', async () => {
+    useScenario('normal')
+    const user = userEvent.setup({ delay: null })
+    const sent: UpdateAgentSettingsBody[] = []
+    server.use(http.put('/admin/v2/agent-settings', async ({ request }) => {
+      sent.push(await request.json() as UpdateAgentSettingsBody)
+      return HttpResponse.json({ approvalRequestId: 'apr_mix', status: 'pending' }, { status: 202 })
+    }))
+    await renderSelectedAgentPage()
+    const row = await rowOf('timing.poll-timeout-ms')
+    await user.click(within(row).getByRole('button', { name: '撤销本层覆盖' }))
+    await user.type(screen.getByRole('textbox', { name: '搜索配置项或说明' }), 'whitelist')
+    const table = within(screen.getByRole('table'))
+    await user.click(table.getByRole('button', { name: '编辑' }))
+    fireEvent.change(table.getByRole('textbox'), { target: { value: 'reload' } })
+    await user.type(screen.getByLabelText('下发原因'), '批量调整')
+    await user.click(screen.getByRole('button', { name: '保存 2 项改动' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/整批提交审批/)).toBeInTheDocument()
+    expect(dialog.getByText('timing.poll-timeout-ms')).toBeInTheDocument()
+    expect(dialog.getByText('override.command-whitelist')).toBeInTheDocument()
+    expect(sent).toHaveLength(0)
+    await user.click(dialog.getByRole('button', { name: '确认提交' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('apr_mix')
+    expect(sent).toEqual([{ namespaceId: 1, confirmationScope: 'prod', reason: '批量调整', values: { 'timing.poll-timeout-ms': null, 'override.command-whitelist': 'reload' } }])
+  })
+
+  it('显式选择命名空间后，逐项展示配置值与来源标记', async () => {
+    useScenario('normal')
+    await renderSelectedAgentPage()
 
     // namespace 默认层的项：展示生效值与「namespace 默认」来源
     const pollRow = await rowOf('timing.poll-timeout-ms')
@@ -122,7 +252,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
   it('选定服务器后展示 server 级覆盖来源（优先级高于 namespace 默认）', async () => {
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     // 先确认 namespace 默认层是 25000
     expect(within(await rowOf('timing.poll-timeout-ms')).getByText('25000')).toBeInTheDocument()
@@ -141,10 +271,10 @@ describe('/agent-settings Agent 接入与配置页', () => {
     expect(within(overridden).getByText('15000')).toBeInTheDocument()
   }, 20_000)
 
-  it('编辑并保存后提示已下发与热生效时限（写闭环）', async () => {
+  it('编辑并保存后给出控制面回执，不把拉取时限当作已生效证明', async () => {
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     const row = await rowOf('delivery.config-reload-timeout-ms')
     await user.click(within(row).getByRole('button', { name: '编辑' }))
@@ -158,10 +288,10 @@ describe('/agent-settings Agent 接入与配置页', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('请填写下发原因')
 
     await user.type(screen.getByRole('textbox', { name: '下发原因' }), '压测期间放宽重载超时')
-    await user.click(screen.getByRole('button', { name: '保存 1 项改动' }))
+    await confirmBatch(user)
 
-    // 直执成功：明示热生效时限（agent 轮询下发配置的周期约 30 秒）
-    expect(await screen.findByRole('status')).toHaveTextContent('已下发，agent 将在约 30 秒内热生效')
+    // 直执成功仅代表控制面已保存；轮询时限不能证明节点生效。
+    expect(await screen.findByRole('status')).toHaveTextContent('控制面已保存。在线节点通常在约 30 秒内拉取，尚未收到节点生效回报。')
 
     // 保存后重新取数：新值已在该作用域生效
     const refreshed = await rowOf('delivery.config-reload-timeout-ms')
@@ -172,7 +302,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
 
   it('禁止下发的键不出现在可编辑列表，只读区注明只能本地配置', async () => {
     useScenario('normal')
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     // 禁区键在页面上可见（有解释），但没有任何编辑入口
     const endpoint = await screen.findByText('beacon.endpoints')
@@ -192,7 +322,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
   it('命令白名单显示高危警告，下发走审批而非直接生效', async () => {
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     // 高危警告常驻可见（ADR-0011）
     expect(await screen.findByText('高危配置：命令白名单')).toBeInTheDocument()
@@ -207,7 +337,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
     expect(within(row).queryByText(/不要填 JSON 数组/)).not.toBeInTheDocument()
 
     await user.type(screen.getByRole('textbox', { name: '下发原因' }), '值班需要热重载插件')
-    await user.click(screen.getByRole('button', { name: '保存 1 项改动' }))
+    await confirmBatch(user)
 
     // 202 票据：提示「已提交审批」，不能谎称已下发
     const status = await screen.findByRole('status')
@@ -235,7 +365,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
     )
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     const row = await rowOf('delivery.config-reload-timeout-ms')
     await user.click(within(row).getByRole('button', { name: '编辑' }))
@@ -243,7 +373,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
     await user.clear(input)
     await user.type(input, '45000')
     await user.type(screen.getByRole('textbox', { name: '下发原因' }), '压测期间放宽重载超时')
-    await user.click(screen.getByRole('button', { name: '保存 1 项改动' }))
+    await confirmBatch(user)
 
     await waitFor(() => {
       expect(bodies).toHaveLength(1)
@@ -274,7 +404,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
     )
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     const row = await rowOf('timing.poll-timeout-ms')
     await user.click(within(row).getByRole('button', { name: '编辑' }))
@@ -292,7 +422,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
   it('白名单填 JSON 数组被判非法，并提示正确格式', async () => {
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     const row = await rowOf('override.command-whitelist')
     await user.click(within(row).getByRole('button', { name: '编辑' }))
@@ -310,7 +440,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
   it('白名单含注入字符被判非法', async () => {
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     const row = await rowOf('override.command-whitelist')
     await user.click(within(row).getByRole('button', { name: '编辑' }))
@@ -338,7 +468,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
     )
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     // namespace 层就有该键的覆盖（25000），故「撤销本层覆盖」应可用
     const row = await rowOf('timing.poll-timeout-ms')
@@ -350,7 +480,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
     expect(within(row).queryByText(/清空不等于撤销/)).not.toBeInTheDocument()
 
     await user.type(screen.getByRole('textbox', { name: '下发原因' }), '回退到上层')
-    await user.click(screen.getByRole('button', { name: '保存 1 项改动' }))
+    await confirmBatch(user)
 
     await waitFor(() => {
       expect(bodies).toHaveLength(1)
@@ -361,7 +491,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
 
   it('没有本层覆盖的项不提供撤销入口（撤销它是无操作，不该产生空下发）', async () => {
     useScenario('normal')
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     // prod 命名空间下 messaging.* 未下发 → 来源是「本地配置或代码默认」，
     // 控制面在这一层没有行可撤，故不该出现该按钮
@@ -372,7 +502,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
   it('点「取消撤销」后回到未改动，不产生任何下发', async () => {
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     const row = await rowOf('timing.poll-timeout-ms')
     await user.click(within(row).getByRole('button', { name: '撤销本层覆盖' }))
@@ -389,7 +519,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
   it('把值清空不会静默下发：就地提示「清空不等于撤销」并挡住提交', async () => {
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     const row = await rowOf('timing.poll-timeout-ms')
     await user.click(within(row).getByRole('button', { name: '编辑' }))
@@ -405,7 +535,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
   it('票据状态 pending 时显示「已提交审批」', async () => {
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     await submitWhitelist(user, 'reload')
 
@@ -419,7 +549,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
     useScenario('normal')
     setAgentSettingsTicketStatus('rejected')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     await submitWhitelist(user, 'reload')
 
@@ -436,7 +566,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
     // executing 等未来新增状态：既不当作 pending，也不当作已终结
     setAgentSettingsTicketStatus('executing')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     await submitWhitelist(user, 'reload')
 
@@ -468,7 +598,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
     )
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     await submitWhitelist(user, 'reload')
 
@@ -477,10 +607,10 @@ describe('/agent-settings Agent 接入与配置页', () => {
     expect(status).not.toHaveTextContent('已下发')
   }, 20_000)
 
-  it('200 直执按 {scope, applied, removed, unchanged} 收敛为「已下发」', async () => {
+  it('200 直执读取 {scope, applied, removed, unchanged} 并展示真实写入计数', async () => {
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     const row = await rowOf('delivery.config-reload-timeout-ms')
     await user.click(within(row).getByRole('button', { name: '编辑' }))
@@ -488,11 +618,12 @@ describe('/agent-settings Agent 接入与配置页', () => {
     await user.clear(input)
     await user.type(input, '45000')
     await user.type(screen.getByRole('textbox', { name: '下发原因' }), '压测期间放宽重载超时')
-    await user.click(screen.getByRole('button', { name: '保存 1 项改动' }))
+    await confirmBatch(user)
 
-    // 真实 200 形状（没有 ok 字段）也必须走「已下发」分支，而不是因为找不到票据就报错
+    // 计数来自 200 回执，不以预览中的提交项数推算实际写入数。
     const status = await screen.findByRole('status')
-    expect(status).toHaveTextContent('已下发，agent 将在约 30 秒内热生效')
+    expect(status).toHaveTextContent('控制面已保存。在线节点通常在约 30 秒内拉取，尚未收到节点生效回报。')
+    expect(status).toHaveTextContent('prod · 写入 1 项 · 撤销 0 项 · 未变 0 项')
   }, 20_000)
 
 
@@ -501,7 +632,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
   it('来源列同时给出三档，并说明每档该去哪改', async () => {
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     // namespace 档：环境默认，改在 Web
     expect(within(await rowOf('messaging.enabled')).getByText('namespace 默认')).toBeInTheDocument()
@@ -526,7 +657,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
     await i18next.changeLanguage('en')
     useScenario('normal')
     const user = userEvent.setup()
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     expect(within(await rowOf('messaging.enabled')).getByText('Namespace default')).toBeInTheDocument()
     expect(
@@ -560,7 +691,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
       ),
     )
     useScenario('normal')
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     expect(within(await rowOf('timing.poll-timeout-ms')).getByText('本地配置或代码默认')).toBeInTheDocument()
     expect(within(await rowOf('backoff.max-ms')).getByText('本地配置或代码默认')).toBeInTheDocument()
@@ -585,7 +716,7 @@ describe('/agent-settings Agent 接入与配置页', () => {
       ),
     )
     useScenario('normal')
-    renderPage(<AgentSettingsPage />)
+    await renderSelectedAgentPage()
 
     const row = await rowOf('timing.poll-timeout-ms')
     expect(within(row).getByText('本地配置或代码默认')).toBeInTheDocument()

@@ -42,6 +42,7 @@ import {
 import { PushMenuRow } from '../features/notifications/push-settings'
 import { useUnreadNotificationCount } from '../features/notifications/use-unread-count'
 import { notifyError, notifySuccess } from '../lib/notify'
+import { retryQueryOnce } from '../lib/query-retry'
 import { useGlobalOpsMetrics } from './use-global-ops-metrics'
 
 const PREVIEW_LIMIT = 5
@@ -88,7 +89,7 @@ export default function NotificationsMenu() {
     queryFn: () => fetchNotifications({ page: 1, pageSize: PREVIEW_FETCH_SIZE }),
     enabled: open,
     staleTime: 10_000,
-    retry: 1,
+    retry: retryQueryOnce,
   })
 
   const notificationItems = useMemo(() => {
@@ -108,7 +109,7 @@ export default function NotificationsMenu() {
     queryFn: () => fetchAlertEvents({ page: 1, size: 20 }),
     enabled: open,
     staleTime: 15_000,
-    retry: 1,
+    retry: retryQueryOnce,
   })
 
   const openAlertItems = useMemo(() => {

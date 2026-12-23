@@ -61,7 +61,8 @@ function subscribe(callback: () => void): () => void {
   }
 }
 
-function getSnapshot(): AuthState {
+// 每次登录和登出都会替换快照；请求持有快照即可区分前后两次登录，即使令牌值恰好相同。
+export function currentAuth(): AuthState {
   return snapshot
 }
 
@@ -94,17 +95,19 @@ export function principalTypeOf(operator: string): PrincipalType {
   return 'human'
 }
 
-// 注册 401 处理器：任意 /admin/* 请求遇 401 时触发（请求层已清登录态，处理器负责跳登录）。
+// 注册 401 处理器：当前登录态失效时触发，处理器负责跳登录。
 export function setOnUnauthorized(handler: () => void): void {
   unauthorizedHandler = handler
 }
 
-// 通知令牌失效（请求层遇 401 时调用）：有注册处理器则触发。
-export function notifyUnauthorized(): void {
+// 只失效这次请求携带的当前会话。首次清理同步替换快照，其余并发响应不再通知。
+export function invalidateSession(session: AuthState): void {
+  if (session.token === '' || session !== snapshot) return
+  clearAuth()
   unauthorizedHandler?.()
 }
 
 // useAuth 返回当前登录态，登录态变化时组件重渲染。
 export function useAuth(): AuthState {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  return useSyncExternalStore(subscribe, currentAuth, currentAuth)
 }

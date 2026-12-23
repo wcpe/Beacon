@@ -28,6 +28,7 @@ func newApprovalRequestTestDB(t *testing.T) (*gorm.DB, *ApprovalRequestRepositor
 }
 
 func seedApprovalRow(t *testing.T, db *gorm.DB, requestID, status string, expiresAt *time.Time) {
+	t.Helper()
 	seedApprovalRowAt(t, db, requestID, status, expiresAt, time.Time{})
 }
 

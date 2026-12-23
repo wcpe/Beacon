@@ -73,7 +73,9 @@ func MCPToolNames(profile string) []string
 
 `mcpToolDiscoverable` 在 FR-236 阶段只包含 `RequireApprovalDecide` 判定；FR-237 将在此叠加生产模式过滤（单点扩展，测试与运行时同时生效）。
 
-### 3.3 风险等级分配（全部 87 项）
+### 3.3 风险等级分配（FR-247 交付时快照）
+
+> 此表保留当时的分级理由，不是运行时完整名单。后续领域工具的等级由 `mcpToolCatalog` 合并各域声明后确定。当前数量、角色与审批映射用[管理操作覆盖报告](mcp-management-coverage.md)复现；启用生产模式或关闭配置交付后，可发现集合会不同。
 
 **`critical`（10 项，均为「不可逆」或「影响控制面自身」）**
 
@@ -105,7 +107,7 @@ func MCPToolNames(profile string) []string
 
 > **合计校验**：critical 10 + high 48 + low 34 = 92。
 
-> 本节计数随 catalog 增长更新（FR-236 交付时为 78 项；本表当前为 92 项 = 78 + 3 个告警工具 + 6 个交付只读工具（FR-245）+ 5 个交付组单与止损工具（FR-246 / FR-247））。§1 / §2 / §4 / §5 中的「78 项」是 FR-236 交付时的历史快照，不再随目录增长维护；**当前档位与计数的真源始终是 `mcpToolCatalog` 与本节**。新增的 5 项 `OperationKind` 全部留空（直执无审批票据），故 `mcp_tool_catalog_test.go` 的 `wantChecked` 精确值（49）无需调整。
+> FR-236 初始为 78 项，后增加告警、交付查询与交付组单止损共 14 项。新增直执工具没有 `OperationKind`；后续新增申请工具需同时核对真实审批描述符。
 
 **关于 `assets.preview.consume` / `messages.payload.consume`**：不创建审批、只消费既有 grant，故无 descriptor。定为 `high`——它们读取敏感内容，虽受上游 grant 约束，但不应与只读工具同档。
 
@@ -140,7 +142,7 @@ func mcpAddTool[In, Out any](server *mcp.Server, tool *mcp.Tool, handler mcp.Too
 
 ## 4. 任务拆分
 
-> 计数说明：下表的「78 项」是 **FR-236 交付时**的历史快照，保留原样不追溯改写；当前档位与计数的真源见 §3.3（现已随 FR-245 / FR-246 / FR-247 增长为 92 项）。
+> 表内 78 项为最初交付快照。新增领域及当前数量以工具登记及真实 SDK 枚举为准。
 
 - [ ] 新建 `mcp_tool_catalog.go`（常量 + `mcpToolSpec` + 78 项目录 + 查表/判定/派生函数）
 - [ ] 重构 `MCPToolNames` 从 catalog 派生

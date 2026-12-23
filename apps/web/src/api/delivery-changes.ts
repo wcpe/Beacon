@@ -17,7 +17,7 @@ import type {
 } from '@beacon/contracts'
 
 import { ApiClientError, buildQuery, request } from './request'
-import { clearAuth, currentToken, notifyUnauthorized } from '../state/auth'
+import { fetchAdmin } from './session'
 
 // ---- 类型别名（供 /changes 与 /changes/history 页共用，避免各页重复 import devmock 深路径）----
 
@@ -345,17 +345,10 @@ async function readChangeEventStream(
   signal: AbortSignal,
 ): Promise<void> {
   try {
-    const headers: Record<string, string> = { Accept: 'text/event-stream' }
-    const token = currentToken()
-    if (token !== '') {
-      headers.Authorization = `Bearer ${token}`
-    }
-    const response = await fetch(`/admin/v2/change-orders/${String(id)}/events`, { headers, signal })
-    if (response.status === 401) {
-      // 与统一请求层同口径：令牌失效即清登录态并通知跳登录
-      clearAuth()
-      notifyUnauthorized()
-    }
+    const response = await fetchAdmin(`/admin/v2/change-orders/${String(id)}/events`, {
+      headers: { Accept: 'text/event-stream' },
+      signal,
+    })
     if (!response.ok || response.body === null) {
       throw new ApiClientError(
         response.status,

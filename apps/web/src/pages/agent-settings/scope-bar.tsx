@@ -1,119 +1,80 @@
-// 作用域选择条（/agent-settings 页顶）：namespace（必选）+ server（可选，留空 = namespace 默认层）。
-//
-// 两个控件的语义差别是本页的核心概念，必须在界面上说清楚：
-// - 只选 namespace → 读写的都是该 namespace 的默认值，对该域内未单独覆盖的服务器生效；
-// - 再选一台 server → 读写该服务器的覆盖层，优先级高于 namespace 默认。
-// 候选都来自既有端点（fetchNamespaces / fetchServers），不新增契约面。
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { Badge } from '@beacon/ui'
+import type { ServerItem } from '@beacon/contracts'
 
-import { Badge, Button, Combobox, type ComboboxOption } from '@beacon/ui'
-import type { NamespaceItem, ServerItem } from '@beacon/contracts'
-
+import { fetchServers } from '../../api/cluster'
+import { DirectoryPicker, OPTION_PAGE_SIZE, ResourcePicker, useDirectorySearch } from '../../features/env/resource-directory'
 import { formatIso } from '../../features/system/format'
 
-export interface ScopeBarProps {
-  namespaces: NamespaceItem[]
+export interface AgentTarget {
   namespaceId: number
-  onNamespaceChange: (namespaceId: number) => void
-  namespacePending: boolean
-  namespaceError: string | null
-  onRetryNamespace: () => void
-  servers: ServerItem[]
   serverId: string
-  onServerChange: (serverId: string) => void
-  serverPending: boolean
-  /** 该作用域最近一次下发时间；空串 = 从未下发 */
-  updatedAt: string
 }
 
-export default function ScopeBar({
-  namespaces,
-  namespaceId,
-  onNamespaceChange,
-  namespacePending,
-  namespaceError,
-  onRetryNamespace,
-  servers,
-  serverId,
-  onServerChange,
-  serverPending,
-  updatedAt,
-}: ScopeBarProps) {
+export function isAvailableServer(item: ServerItem, namespaceId: number) {
+  return item.namespaceId === namespaceId && item.kind === 'backend' && (item.lifecycle ?? 'active') === 'active' && item.effectiveActive !== false
+}
+
+function ServerPicker({ namespaceId, serverId, disabled, onChange }: AgentTarget & {
+  disabled: boolean
+  onChange: (next: AgentTarget) => void
+}) {
   const { t } = useTranslation()
-
-  // namespace 候选：显示名优先，回退 code / name（与 /namespaces 页口径一致）
-  const namespaceOptions: ComboboxOption[] = namespaces.map((item) => ({
-    value: String(item.id),
-    label: item.displayName ?? item.code ?? item.name,
+  const search = useDirectorySearch()
+  const params = { namespaceId, kind: 'backend', lifecycleStatus: 'active' as const, keyword: search.keyword.trim(), page: search.page, pageSize: OPTION_PAGE_SIZE }
+  const query = useQuery({
+    queryKey: ['agent-settings', 'servers', params],
+    queryFn: () => fetchServers(params), enabled: namespaceId > 0 && !disabled,
+  })
+  const options = (query.data?.items ?? []).filter((row) => isAvailableServer(row, namespaceId)).map((row) => ({
+    value: row.serverId,
+    label: row.displayName && row.displayName !== row.serverId ? `${row.displayName} · ${row.serverId}` : row.serverId,
   }))
+  return (
+    <div className="grid min-w-0 content-start gap-1.5">
+      <span className="text-xs font-medium text-ink-2">{t('system.agentSettings.scope.server')}</span>
+      <DirectoryPicker {...search} value={serverId} onChange={(next) => { onChange({ namespaceId, serverId: next }) }}
+        label={t('system.agentSettings.scope.server')} placeholder={t('system.agentSettings.scope.serverPlaceholder')}
+        options={options} current={serverId ? { value: serverId, label: serverId } : undefined} total={query.data?.total ?? 0}
+        clearable clearLabel={t('system.agentSettings.scope.serverClear')} disabled={disabled || namespaceId <= 0}
+        loading={query.isLoading} error={query.error} retry={() => { void query.refetch() }} />
+      {!search.keyword && query.isSuccess && query.data.total === 0 && <span className="text-xs text-ink-3">{t('system.agentSettings.scope.serverEmpty')}</span>}
+    </div>
+  )
+}
 
-  const serverOptions: ComboboxOption[] = servers.map((item) => ({ value: item.serverId, label: item.serverId }))
-
+export default function ScopeBar({ target, onChange, updatedAt, disabled, validNamespace, label }: {
+  target: AgentTarget
+  onChange: (next: AgentTarget) => void
+  updatedAt?: string | null
+  disabled: boolean
+  validNamespace: boolean
+  label?: string
+}) {
+  const { t } = useTranslation()
+  const { namespaceId, serverId } = target
   return (
     <div className="grid gap-3 rounded-xl border border-border bg-card p-4 shadow-card">
-      {/* 作用域说明放在选择器之上：先讲清「读的是哪一层」，再让用户选 */}
-      <p className="text-xs leading-relaxed text-ink-3">{t('system.agentSettings.mission')}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-ink-1">{t('system.resources.target')}</h2>
+        {label && <code className="break-all text-xs text-ink-2">{label}</code>}
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="grid min-w-0 gap-1.5">
+        <div className="grid min-w-0 content-start gap-1.5">
           <span className="text-xs font-medium text-ink-2">{t('system.agentSettings.scope.namespace')}</span>
-          <Combobox
-            aria-label={t('system.agentSettings.scope.namespace')}
-            value={namespaceId > 0 ? String(namespaceId) : ''}
-            onChange={(next) => {
-              onNamespaceChange(Number.parseInt(next, 10))
-            }}
-            options={namespaceOptions}
-            allowCustom={false}
-            placeholder={t('system.agentSettings.scope.namespacePlaceholder')}
-            emptyText={namespacePending ? t('system.agentSettings.scope.namespaceLoading') : t('system.agentSettings.scope.namespaceEmpty')}
-            disabled={namespacePending}
-          />
-          {namespaceError !== null && (
-            <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
-              <span className="min-w-0 flex-1">{namespaceError}</span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-auto px-1 py-0 text-xs text-destructive"
-                onClick={onRetryNamespace}
-              >
-                {t('system.agentSettings.retry')}
-              </Button>
-            </div>
-          )}
+          <ResourcePicker kind="namespaces" activeOnly clearable disabled={disabled} value={namespaceId > 0 ? String(namespaceId) : ''}
+            onChange={(value) => { onChange({ namespaceId: Number(value), serverId: '' }) }}
+            label={t('system.agentSettings.scope.namespace')} placeholder={t('system.agentSettings.scope.namespacePlaceholder')} />
         </div>
-
-        <div className="grid min-w-0 gap-1.5">
-          <span className="text-xs font-medium text-ink-2">{t('system.agentSettings.scope.server')}</span>
-          <Combobox
-            aria-label={t('system.agentSettings.scope.server')}
-            value={serverId}
-            onChange={onServerChange}
-            options={serverOptions}
-            allowCustom={false}
-            placeholder={t('system.agentSettings.scope.serverPlaceholder')}
-            emptyText={serverPending ? t('system.agentSettings.scope.serverLoading') : t('system.agentSettings.scope.serverEmpty')}
-            clearable
-            clearLabel={t('system.agentSettings.scope.serverClear')}
-            disabled={namespaceId <= 0 || serverPending}
-          />
-        </div>
+        <ServerPicker key={namespaceId} {...target} disabled={disabled || !validNamespace} onChange={onChange} />
       </div>
-
-      {/* 当前作用域语义 + 最近下发时间：读的是哪一层、写会落到哪一层，别让运维靠猜 */}
-      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
-        <Badge variant={serverId === '' ? 'outline' : 'brand'}>
-          {serverId === ''
-            ? t('system.agentSettings.scope.hintNamespace')
-            : t('system.agentSettings.scope.hintServer')}
+      {namespaceId > 0 && <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
+        <Badge variant={serverId ? 'brand' : 'outline'} className="whitespace-normal">
+          {t(serverId ? 'system.agentSettings.scope.hintServer' : 'system.agentSettings.scope.hintNamespace')}
         </Badge>
-        <span>
-          {updatedAt === ''
-            ? t('system.agentSettings.scope.neverUpdated')
-            : t('system.agentSettings.scope.updatedAt', { time: formatIso(updatedAt) })}
-        </span>
-      </div>
+        {updatedAt !== undefined && <span>{updatedAt ? t('system.agentSettings.scope.updatedAt', { time: formatIso(updatedAt) }) : t('system.agentSettings.scope.neverUpdated')}</span>}
+      </div>}
     </div>
   )
 }

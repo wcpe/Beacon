@@ -128,6 +128,8 @@ type AgentSettingsWriteParams struct {
 	ClientIP string
 	// 发起主体；高危键要建审批申请时必须带能力集，普通键路径不读它
 	Principal auth.Principal
+	// 仅 MCP 的危险批次工具传入显式幂等键；普通工具不传，管理台仍由服务派生。
+	MCPIdempotencyKey *string
 	// 本次写入在审批通过后执行时回填的审批申请 ID（仅审批路径使用，入审计）
 	ApprovalRequestID string
 }
@@ -201,7 +203,17 @@ func (s *AgentSettingsService) UpdateBatch(p AgentSettingsWriteParams) (*AgentSe
 	if err != nil {
 		return nil, err
 	}
-	if dangerous := dangerousAgentSettingKeys(pending); len(dangerous) > 0 {
+	dangerous := len(dangerousAgentSettingKeys(pending)) > 0
+	if p.Principal.Kind == auth.PrincipalKindMCP {
+		// 两个工具的门禁不同，必须按归一化后的整批键核对，不能借普通入口申请危险键或反向直写。
+		if dangerous != (p.MCPIdempotencyKey != nil) {
+			return nil, apperr.New(400, "AGENT_SETTING_TOOL_MISMATCH", "含高危键的整批变更须使用危险批次工具，普通批次须使用普通工具")
+		}
+		if key := p.MCPIdempotencyKey; key != nil && (*key == "" || strings.TrimSpace(*key) != *key || len(*key) > 64) {
+			return nil, apperr.ErrInvalidParam
+		}
+	}
+	if dangerous {
 		return s.requestDangerousBatch(p, ns, serverID, pending)
 	}
 	return s.commitDirectWrite(p, ns, serverID, pending)

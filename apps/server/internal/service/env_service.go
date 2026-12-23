@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,7 +30,7 @@ type EnvService struct {
 	auditRepo *repository.AuditLogRepository
 }
 
-// NewEnvService 构造服务。nsRepo 供解析映射 namespace 名与校验存在性（namespace 数量小，一次全量取无 N+1 顾虑）。
+// NewEnvService 构造服务；按映射批量解析命名空间摘要并校验目标。
 func NewEnvService(
 	db *gorm.DB,
 	repo *repository.EnvRepository,
@@ -40,8 +42,10 @@ func NewEnvService(
 
 // EnvNamespaceRef 是 env 映射到的单个 namespace 摘要（id + 展示名，名取 namespace.code 与 /namespaces 列表口径一致）。
 type EnvNamespaceRef struct {
-	ID   uint   `json:"id"`
-	Name string `json:"name"`
+	ID          uint   `json:"id"`
+	Name        string `json:"name"`
+	Code        string `json:"code"`
+	DisplayName string `json:"displayName"`
 }
 
 // EnvView 是 env 对外视图（camelCase），含映射的 namespace 摘要。
@@ -51,10 +55,34 @@ type EnvView struct {
 	Code           string            `json:"code"`
 	DisplayName    string            `json:"displayName"`
 	Description    string            `json:"description"`
+	MappingVersion string            `json:"mappingVersion,omitempty"`
 	Namespaces     []EnvNamespaceRef `json:"namespaces"`
 	NamespaceCount int               `json:"namespaceCount"`
 	CreatedAt      time.Time         `json:"createdAt"`
 	UpdatedAt      time.Time         `json:"updatedAt"`
+}
+
+// EnvListParams 是环境目录的服务端筛选与分页参数。
+type EnvListParams struct {
+	Keyword  string
+	ID       *uint
+	Page     int
+	PageSize int
+}
+
+// EnvListPage 是环境目录分页结果。
+type EnvListPage struct {
+	Items []EnvView
+	Total int64
+}
+
+// SetNamespacesParams 描述环境映射整体替换请求。
+type SetNamespacesParams struct {
+	ID              uint
+	NamespaceIDs    []uint
+	ExpectedVersion string
+	Operator        string
+	ClientIP        string
 }
 
 // List 返回全部 env 及其映射的 namespace 摘要：一次取 env / 映射 / namespace 三表内存拼装，禁循环内查库（N+1）。
@@ -67,16 +95,61 @@ func (s *EnvService) List() ([]EnvView, error) {
 	if err != nil {
 		return nil, err
 	}
-	nameByID, err := s.namespaceNamesByID()
+	nameByID, displayNameByID, err := s.mappingNames(mappings)
 	if err != nil {
 		return nil, err
 	}
-	refsByEnv := groupNamespaceRefs(mappings, nameByID)
+	refsByEnv := groupNamespaceRefs(mappings, nameByID, displayNameByID)
 	views := make([]EnvView, 0, len(envs))
 	for i := range envs {
 		views = append(views, buildEnvView(&envs[i], refsByEnv[envs[i].ID]))
 	}
 	return views, nil
+}
+
+// validateDirectoryQuery 三类目录共用分页边界，拒绝溢出偏移和显式无效标识，不能退回首页或全量。
+func validateDirectoryQuery(page, size int, ids ...*uint) error {
+	if page < 0 || size < 0 || (page > 1 && page-1 > math.MaxInt/pageSize(size)) {
+		return apperr.ErrInvalidParam
+	}
+	for _, id := range ids {
+		if id != nil && *id == 0 {
+			return apperr.ErrInvalidParam
+		}
+	}
+	return nil
+}
+
+// ListPage 返回按关键字和主键过滤后的环境分页；总数在分页前统计。
+func (s *EnvService) ListPage(p EnvListParams) (EnvListPage, error) {
+	if err := validateDirectoryQuery(p.Page, p.PageSize, p.ID); err != nil {
+		return EnvListPage{}, err
+	}
+	p.PageSize = pageSize(p.PageSize)
+	envs, total, err := s.repo.ListPage(repository.EnvListFilter{
+		Keyword: p.Keyword, ID: p.ID, Page: p.Page, PageSize: p.PageSize,
+	})
+	if err != nil {
+		return EnvListPage{}, err
+	}
+	envIDs := make([]uint, 0, len(envs))
+	for i := range envs {
+		envIDs = append(envIDs, envs[i].ID)
+	}
+	mappings, err := s.repo.ListMappingsByEnvIDs(envIDs)
+	if err != nil {
+		return EnvListPage{}, err
+	}
+	nameByID, displayNameByID, err := s.mappingNames(mappings)
+	if err != nil {
+		return EnvListPage{}, err
+	}
+	refsByEnv := groupNamespaceRefs(mappings, nameByID, displayNameByID)
+	views := make([]EnvView, 0, len(envs))
+	for i := range envs {
+		views = append(views, buildEnvView(&envs[i], refsByEnv[envs[i].ID]))
+	}
+	return EnvListPage{Items: views, Total: total}, nil
 }
 
 type CreateEnvParams struct {
@@ -278,54 +351,87 @@ func (s *EnvService) Delete(id uint, operator, clientIP string) error {
 	return nil
 }
 
-// SetNamespaces 整体替换 env→namespace 映射（PUT 幂等，spec §4.1）：事务内先删该 env 全部映射再插新集合。
-// 被其他 env 占用的 namespace 报 409 并指明冲突方；不存在的 namespace 报 400。映射变更入审计。
+// SetNamespaces 保留旧调用方的无版本整体替换语义。
 func (s *EnvService) SetNamespaces(id uint, namespaceIDs []uint, operator, clientIP string) (*EnvView, error) {
-	if id == 0 {
+	return s.SetNamespacesWithParams(SetNamespacesParams{ID: id, NamespaceIDs: namespaceIDs, Operator: operator, ClientIP: clientIP})
+}
+
+// SetNamespacesWithParams 整体替换环境映射，并在提供版本时执行事务内并发校验。
+// 被其他 env 占用的 namespace 报 409 并指明冲突方；不存在的 namespace 报 400。
+func (s *EnvService) SetNamespacesWithParams(p SetNamespacesParams) (*EnvView, error) {
+	if p.ID == 0 {
 		return nil, apperr.ErrInvalidParam
 	}
-	env, err := s.repo.FindByID(id)
+	var expected *uint64
+	if p.ExpectedVersion != "" {
+		version, err := strconv.ParseUint(p.ExpectedVersion, 10, 64)
+		if err != nil || version == 0 || strconv.FormatUint(version, 10) != p.ExpectedVersion {
+			return nil, envMappingConflict()
+		}
+		expected = &version
+	}
+	for _, id := range p.NamespaceIDs {
+		if id == 0 {
+			return nil, apperr.ErrInvalidParam
+		}
+	}
+	wanted := dedupeUints(p.NamespaceIDs)
+	detail, err := json.Marshal(map[string]any{"namespaceIds": wanted})
 	if err != nil {
 		return nil, err
 	}
-	if env == nil {
-		return nil, apperr.ErrEnvNotFound
-	}
-	wanted := dedupeUints(namespaceIDs)
-	nameByID, err := s.namespaceNamesByID()
-	if err != nil {
-		return nil, err
-	}
-	if err := ensureNamespaceRefsExist(wanted, nameByID); err != nil {
-		return nil, err
-	}
-	if err := s.ensureNoEnvConflict(id, wanted, nameByID); err != nil {
-		return nil, err
-	}
-	detail, _ := json.Marshal(map[string]any{"namespaceIds": wanted})
+	var view EnvView
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
 		txRepo := s.repo.WithTx(tx)
-		if err := txRepo.DeleteMappingsByEnv(id); err != nil {
+		advanced, err := txRepo.AdvanceMappingVersion(p.ID, expected)
+		if err != nil {
 			return err
 		}
-		if err := txRepo.CreateMappings(buildMappingRows(id, wanted)); err != nil {
+		env, err := txRepo.FindByID(p.ID)
+		if err != nil {
+			return err
+		}
+		if env == nil {
+			return apperr.ErrEnvNotFound
+		}
+		if !advanced {
+			return envMappingConflict()
+		}
+		txSvc := *s
+		txSvc.repo, txSvc.nsRepo = txRepo, s.nsRepo.WithTx(tx)
+		rows := buildMappingRows(p.ID, wanted)
+		names, displays, err := txSvc.mappingNames(rows)
+		if err != nil {
+			return err
+		}
+		if err := ensureNamespaceRefsExist(wanted, names); err != nil {
+			return err
+		}
+		if err := txSvc.ensureNoEnvConflict(p.ID, wanted, names); err != nil {
+			return err
+		}
+		refs := groupNamespaceRefs(rows, names, displays)
+		view = buildEnvView(env, refs[p.ID])
+		if err := txRepo.DeleteMappingsByEnv(p.ID); err != nil {
+			return err
+		}
+		if err := txRepo.CreateMappings(rows); err != nil {
 			// 唯一索引兜底：并发下另一 env 抢先占用某 namespace，插入撞唯一约束也归一为映射冲突。
 			if errors.Is(err, gorm.ErrDuplicatedKey) {
 				return apperr.ErrEnvNamespaceConflict
 			}
 			return err
 		}
-		return s.writeAudit(tx, model.ActionEnvSetNamespaces, id, string(detail), operator, clientIP)
+		return s.writeAudit(tx, model.ActionEnvSetNamespaces, p.ID, string(detail), p.Operator, p.ClientIP)
 	}); err != nil {
 		return nil, err
 	}
-	slog.Info("整体替换 env 映射", "id", id, "name", env.Name, "namespaceCount", len(wanted), "operator", operatorOrSystem(operator))
-	refs := make([]EnvNamespaceRef, 0, len(wanted))
-	for _, nsID := range wanted {
-		refs = append(refs, EnvNamespaceRef{ID: nsID, Name: nameByID[nsID]})
-	}
-	view := buildEnvView(env, refs)
+	slog.Info("整体替换 env 映射", "id", p.ID, "namespaceCount", len(wanted), "operator", operatorOrSystem(p.Operator))
 	return &view, nil
+}
+
+func envMappingConflict() error {
+	return apperr.New(http.StatusConflict, "ENV_MAPPING_VERSION_CONFLICT", "环境映射已被其他请求更新，请刷新后重试")
 }
 
 // ensureNoEnvConflict 校验待映射 namespace 未被其他 env 占用；命中则构造同码 409 错误并指明冲突方（namespace 名 + 占用 env 名）。
@@ -353,17 +459,26 @@ func (s *EnvService) ensureNoEnvConflict(envID uint, namespaceIDs []uint, nameBy
 		"以下 namespace 已归属其他 env，请先从对方移除："+strings.Join(conflicts, "、"))
 }
 
-// namespaceNamesByID 一次取全部 namespace 建 id→name 映射（名取 code，与 v2 /namespaces 列表口径一致）。
-func (s *EnvService) namespaceNamesByID() (map[uint]string, error) {
-	namespaces, err := s.nsRepo.List()
+// mappingNames 仅批量读取被引用的空间。失效映射保留原主键以便移除，但不能充当可用身份。
+func (s *EnvService) mappingNames(mappings []model.EnvNamespace) (map[uint]string, map[uint]string, error) {
+	ids := make([]uint, len(mappings))
+	for i := range mappings {
+		ids[i] = mappings[i].NamespaceID
+	}
+	namespaces, err := s.nsRepo.FindByIDs(ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	nameByID := make(map[uint]string, len(namespaces))
+	displayNameByID := make(map[uint]string, len(namespaces))
 	for i := range namespaces {
+		if namespaceLifecycleValue(&namespaces[i]) == model.NamespaceLifecycleTombstoned {
+			continue
+		}
 		nameByID[namespaces[i].ID] = namespaces[i].Code
+		displayNameByID[namespaces[i].ID] = namespaces[i].Name
 	}
-	return nameByID, nil
+	return nameByID, displayNameByID, nil
 }
 
 // envNamesByID 一次取全部 env 建 id→name 映射（冲突提示解析占用 env 名）。
@@ -385,13 +500,14 @@ func (s *EnvService) viewOf(env *model.Env) (*EnvView, error) {
 	if err != nil {
 		return nil, err
 	}
-	nameByID, err := s.namespaceNamesByID()
+	nameByID, displayNameByID, err := s.mappingNames(mappings)
 	if err != nil {
 		return nil, err
 	}
 	refs := make([]EnvNamespaceRef, 0, len(mappings))
 	for i := range mappings {
-		refs = append(refs, EnvNamespaceRef{ID: mappings[i].NamespaceID, Name: nameByID[mappings[i].NamespaceID]})
+		id := mappings[i].NamespaceID
+		refs = append(refs, EnvNamespaceRef{ID: id, Name: nameByID[id], Code: nameByID[id], DisplayName: displayNameByID[id]})
 	}
 	view := buildEnvView(env, refs)
 	return &view, nil
@@ -415,19 +531,21 @@ func buildEnvView(env *model.Env, refs []EnvNamespaceRef) EnvView {
 	if refs == nil {
 		refs = []EnvNamespaceRef{}
 	}
+	sort.Slice(refs, func(i, j int) bool { return refs[i].ID < refs[j].ID })
 	return EnvView{
 		ID: env.ID, Name: env.Code, Code: env.Code, DisplayName: env.Name, Description: env.Description,
-		Namespaces: refs, NamespaceCount: len(refs),
+		MappingVersion: strconv.FormatUint(env.MappingVersion, 10), Namespaces: refs, NamespaceCount: len(refs),
 		CreatedAt: env.CreatedAt, UpdatedAt: env.UpdatedAt,
 	}
 }
 
 // groupNamespaceRefs 把映射行按 env 分组为 namespace 摘要（名取自 id→name 映射，未知名回退空串）。
-func groupNamespaceRefs(mappings []model.EnvNamespace, nameByID map[uint]string) map[uint][]EnvNamespaceRef {
+func groupNamespaceRefs(mappings []model.EnvNamespace, nameByID, displayNameByID map[uint]string) map[uint][]EnvNamespaceRef {
 	byEnv := make(map[uint][]EnvNamespaceRef)
 	for i := range mappings {
 		envID := mappings[i].EnvID
-		byEnv[envID] = append(byEnv[envID], EnvNamespaceRef{ID: mappings[i].NamespaceID, Name: nameByID[mappings[i].NamespaceID]})
+		id := mappings[i].NamespaceID
+		byEnv[envID] = append(byEnv[envID], EnvNamespaceRef{ID: id, Name: nameByID[id], Code: nameByID[id], DisplayName: displayNameByID[id]})
 	}
 	return byEnv
 }

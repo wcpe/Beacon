@@ -54,12 +54,16 @@ type filePendingPayload struct {
 	IDs             []uint                `json:"ids,omitempty"`
 	Enabled         *bool                 `json:"enabled,omitempty"`
 	Expected        []filePendingExpected `json:"expected,omitempty"`
+	// 机器侧文件创建和批量操作冻结同一空间；空值沿用既有票据的结构和摘要。
+	NamespaceID   *uint  `json:"namespaceId,omitempty"`
+	NamespaceCode string `json:"namespaceCode,omitempty"`
 }
 
 type filePendingExpected struct {
 	Path    string `json:"path,omitempty"`
 	ID      uint   `json:"id,omitempty"`
 	Version int64  `json:"version"`
+	Enabled *bool  `json:"enabled,omitempty"`
 }
 
 func (s *FileService) SetApprovalService(approval *ApprovalService)        { s.approval = approval }
@@ -101,6 +105,11 @@ func (s *FileService) RequestCreate(p CreateFileParams, reason, key string, prin
 		return FileApprovalTicket{}, apperr.ErrFileConflict
 	}
 	pending := filePendingPayload{Create: &p, Operator: p.Operator, Comment: p.Comment, ClientIP: p.ClientIP}
+	if principal.Kind == auth.PrincipalKindMCP {
+		if err := bindFileCreateScope(s.db, &pending); err != nil {
+			return FileApprovalTicket{}, err
+		}
+	}
 	return s.requestChange(authz.OperationFileCreate, pendingTargetFileChange, 0, 0, pendingHash(pending), pending, reason, key, principal, p.ClientIP)
 }
 
@@ -155,6 +164,13 @@ func (s *FileService) requestBatchChange(kind string, ids []uint, enabled *bool,
 		return FileApprovalTicket{}, apperr.ErrInvalidParam
 	}
 	unique := dedupIDs(ids)
+	if principal.Kind == auth.PrincipalKindMCP {
+		pending := filePendingPayload{IDs: unique, Enabled: enabled, Operator: operator, ClientIP: clientIP}
+		if err := bindFileBatchScope(s.db, &pending); err != nil {
+			return FileApprovalTicket{}, err
+		}
+		return s.requestChange(kind, pendingTargetFileChange, 0, 0, pendingHash(pending), pending, reason, key, principal, clientIP)
+	}
 	objects, err := s.fileRepo.FindByIDs(unique)
 	if err != nil {
 		return FileApprovalTicket{}, err
@@ -250,7 +266,7 @@ func (s *FileService) requestChange(kind, target string, id uint, expected int64
 		return FileApprovalTicket{}, err
 	}
 	payload := fileApprovalPayload{SchemaVersion: approvalSchemaVersion, ChangeID: changeID, TargetType: target, TargetID: id, Expected: expected, SHA256: hash}
-	req, err := s.approval.request(authz.Operation{Kind: kind, Resource: target, ResourceID: fmt.Sprintf("%d", id), IdempotencyKey: key, Reason: reason, PreconditionSummary: fmt.Sprintf("当前版本为 %d", expected), ImpactSummary: "将变更线上文件状态"}, payloadMap(payload), principal, clientIP, func(tx *gorm.DB, req authz.ApprovalRequest) error {
+	req, err := s.approval.request(authz.Operation{Kind: kind, NamespaceID: pending.NamespaceID, Resource: target, ResourceID: fmt.Sprintf("%d", id), IdempotencyKey: key, Reason: reason, PreconditionSummary: fmt.Sprintf("当前版本为 %d", expected), ImpactSummary: "将变更线上文件状态"}, payloadMap(payload), principal, clientIP, func(tx *gorm.DB, req authz.ApprovalRequest) error {
 		return s.pending.WithTx(tx).Create(&model.FilePendingChange{ChangeID: changeID, ApprovalRequestID: req.RequestID, TargetType: target, TargetID: id, ChangeType: kind, ExpectedVersion: expected, ContentSHA256: hash, Ciphertext: ciphertext, Status: model.FilePendingChangePending})
 	})
 	if err != nil {
@@ -292,6 +308,9 @@ func (fileOverrideApprovalAdapter) Execute(authz.ApprovalRequest, authz.Permit) 
 func (a fileOverrideApprovalAdapter) ExecuteInTx(tx *gorm.DB, req authz.ApprovalRequest, permit authz.Permit) (func(), error) {
 	p, change, pending, err := a.load(tx, req, permit)
 	if err != nil {
+		return nil, err
+	}
+	if err := verifyFileApprovalScope(tx, req, pending); err != nil {
 		return nil, err
 	}
 	fileBefore, _ := a.files.GetInTx(tx, p.TargetID)

@@ -16,6 +16,11 @@ export interface NamespaceItem {
   serverCount: number
   bcClusterCount: number
   activeTrustCount: number
+  /** 归属与双向生效信任总数由服务端提供，缺失表示旧响应，不用当前页推断。 */
+  envId?: number | null
+  envName?: string | null
+  incomingTrustCount?: number
+  outgoingTrustCount?: number
   lifecycle?: LifecycleStatus
   effectiveActive?: boolean
   tombstone?: TombstoneSummary | null
@@ -28,7 +33,7 @@ export type NamespaceListResponse = Paged<NamespaceItem>
 export interface NamespaceLifecycleImpact {
   namespaceId: number
   code: string
-  action: LifecycleAction
+  action: LifecycleAction | 'namespace.permanent_delete'
   currentLifecycle: LifecycleStatus
   targetLifecycle: LifecycleStatus
   serverCount: number

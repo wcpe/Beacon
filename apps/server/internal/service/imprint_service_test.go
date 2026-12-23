@@ -116,6 +116,10 @@ func TestImprintReceiveMissingPathFails(t *testing.T) {
 // TestImprintDiff 解期望合并值（FR-45）与本地实际值组装 diff；非 ready 拒。
 func TestImprintDiff(t *testing.T) {
 	db := newCommandSvcTestDB(t)
+	// 未指派也要执行归属联查，独立运行不能依赖其他测试提前创建这些表。
+	if err := db.AutoMigrate(&model.Namespace{}, &model.Server{}, &model.Zone{}, &model.Region{}); err != nil {
+		t.Fatal(err)
+	}
 	svc := newImprintSvc(db)
 	// 组级已有该文件 {a:1}，server 实际盘上是 {a:99}
 	seedGroupFile(t, db, "prod", "area1", "AllinCore/config.yml", "a: 1\n")

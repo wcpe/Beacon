@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sort"
 	"sync"
 
@@ -44,11 +45,14 @@ type mcpToolSpec struct {
 	OperationKind string
 }
 
-// mcpToolCatalog 登记全部 MCP 工具，切片顺序即 MCPToolNames 的返回顺序。
-//
-// 维护要求：新增 MCP 工具时必须在此登记，否则覆盖测试失败（fail-closed）。
-// 风险等级的定级依据见 docs/specs/mcp-tool-risk-grading.md §3.3。
-var mcpToolCatalog = []mcpToolSpec{
+// 工具目录集中合并各领域的固定声明，保持同一份索引和部署门禁。
+var mcpToolCatalog = slices.Concat(
+	mcpCoreCatalog, mcpSpaceCatalog, mcpAgentCatalog, mcpObserveCatalog, mcpOperationsCatalog,
+	mcpConfigDomainCatalog, mcpTransferCatalog, mcpAssetDeliveryCatalog,
+)
+
+// 核心工具按发布时的相对顺序保留，以兼容已有客户端。
+var mcpCoreCatalog = []mcpToolSpec{
 	// ── 只读查询：observer 与 automation 共用 ──
 	{Name: "beacon.approvals.own.list", RiskLevel: MCPRiskLow},
 	{Name: "beacon.approvals.own.get", RiskLevel: MCPRiskLow},
@@ -67,6 +71,20 @@ var mcpToolCatalog = []mcpToolSpec{
 	// 告警事件摘要读取：只读、分页、按状态 / 级别 / 环境 / 实例 / 时间过滤，
 	// 且**不透传 detail**（该列含状态前后与地址上下文），故定 low。
 	{Name: "beacon.alerts.events.list", RiskLevel: MCPRiskLow},
+
+	// 通知中心只读与排障诊断视图（自动化排障专用）：均要求填写查看理由并写审计；
+	// 只读、范围化/脱敏/截断，不开放原始日志或 pprof。
+	{Name: "beacon.notifications.list", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.notifications.unread-count", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.system.logs.recent", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.system.errors.recent", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.system.tasks.failures", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.system.runtime.diagnostic", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.invocations.list", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.invocations.get", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.approvals.list", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.approvals.get", RiskLevel: MCPRiskLow, AutomationOnly: true},
+	{Name: "beacon.messages.payload.view", RiskLevel: MCPRiskHigh, AutomationOnly: true},
 
 	// 交付编排只读（FR-245）：列表 / 详情 / 目标 / 影响 / 观察窗 / 事件六个工具无副作用、
 	// 返回均为有界投影（列表强制分页、详情只回摘要与计数、事件回有界条数）。

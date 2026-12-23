@@ -1,42 +1,49 @@
-// MCP 工具调用流水页（/mcp-invocations，系统大域）：外部 Agent 工具调用的取证与安全观测。
-//
-// 布局沿用已拍板的主从范式（UX.md §5）：主列 = 吸顶筛选条 + 自区滚列表 + 吸底游标分页，
-// 右侧 = 非模态详情抽屉（行点击打开，Esc / 点外部收起）。列表与详情各管各的取数状态。
-//
-// 范围说明：本页只读（契约 §3.7 无写入端点），只呈现**脱敏摘要**的调用流水，不展示参数正文。
-import { useState } from 'react'
+// MCP 调用流水只读追溯：列表显示本页统计，详情按调用 ID 独立读取，不从受理结果猜测执行结果。
 import { useTranslation } from 'react-i18next'
-
-import MasterDetail from '../features/shared/master-detail'
-import PageTitle from '../shell/page-title'
+import { Activity, CircleAlert, RefreshCw, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react'
+import { Badge, Button, Checkbox, PageHeader } from '@beacon/ui'
+import { McpDocs, Metrics } from './mcp-shared/presentation'
+import { Workspace } from './mcp-shared/workspace'
 import InvocationDetailPanel from './mcp-invocations/invocation-detail-panel'
 import InvocationList from './mcp-invocations/invocation-list'
+import { isDangerous } from './mcp-invocations/invocation-visuals'
+import { useInvocations } from './mcp-invocations/use-invocations'
 
 export default function McpInvocationsPage() {
   const { t } = useTranslation()
-  // 当前查看详情的调用 ID（null 表示右侧详情列收起）
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-
+  const trail = useInvocations()
+  const { query, filters, update, selectedId, select, refresh } = trail
+  const rows = query.isSuccess ? query.data.items : undefined
   return (
-    <section className="grid gap-4">
-      {/* 页面级 h1（sr-only）：本页无可见大标题，只补语义，不参与布局 */}
-      <PageTitle titleKey="nav.mcpInvocations" />
-      <MasterDetail
-        master={
-          <InvocationList
-            selectedId={selectedId}
-            onView={(row) => {
-              setSelectedId(row.invocationId)
-            }}
-          />
-        }
-        detail={selectedId === null ? null : <InvocationDetailPanel invocationId={selectedId} />}
-        detailTitle={t('system.mcpInvocations.detailTitle')}
-        closeLabel={t('system.common.close')}
-        onClose={() => {
-          setSelectedId(null)
-        }}
+    <section className="grid min-w-0 grid-cols-1 gap-4 pb-10">
+      <PageHeader
+        className="[&>div]:max-w-full [&_p]:whitespace-normal"
+        icon={<Activity />} title={t('nav.mcpInvocations')} description={t('system.mcpInvocations.mission')}
+        actions={<>
+          <Badge variant="outline" className="h-7 gap-1.5 px-2.5"><ShieldCheck />{t('system.mcpInvocations.readonly')}</Badge>
+          <label className={`flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium ${filters.dangerOnly ? 'border-crit-bd bg-crit-bg text-crit' : 'border-border bg-card text-ink-2'}`}>
+            <Checkbox checked={filters.dangerOnly} aria-label={t('system.mcpInvocations.danger.view')}
+              onCheckedChange={(checked) => { update({ dangerOnly: checked === true }) }} />
+            {t('system.mcpInvocations.danger.view')}
+            {rows && <span className="font-normal tabular-nums">{t('system.mcpInvocations.danger.page', { count: rows.filter(isDangerous).length })}</span>}
+          </label>
+          <Button variant="ghost" size="icon-sm" aria-label={t('system.mcpInvocations.refresh')} onClick={refresh}><RefreshCw /></Button>
+          <McpDocs />
+        </>}
       />
+      <Metrics items={[
+        { label: t('system.mcpInvocations.summary.rows'), value: rows?.length, icon: <Activity /> },
+        { label: t('system.mcpInvocations.summary.rejected'), value: rows?.filter((row) => row.result === 'rejected').length, icon: <XCircle />, color: 'text-crit' },
+        { label: t('system.mcpInvocations.summary.critical'), value: rows?.filter((row) => row.riskLevel === 'critical').length, icon: <ShieldAlert />, color: 'text-warn' },
+        { label: t('system.mcpInvocations.summary.fail'), value: rows?.filter((row) => row.result === 'fail').length, icon: <CircleAlert />, color: 'text-crit' },
+      ]} />
+      <Workspace
+        title={t('system.mcpInvocations.detailTitle')} hint={t('system.mcpInvocations.selectHint')}
+        icon={<Activity />} onClose={() => { select() }}
+        detail={selectedId ? <InvocationDetailPanel invocationId={selectedId} /> : null}
+      >
+        <InvocationList {...trail} />
+      </Workspace>
     </section>
   )
 }

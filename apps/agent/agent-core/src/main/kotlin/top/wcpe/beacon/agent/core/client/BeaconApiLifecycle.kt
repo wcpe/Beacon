@@ -80,8 +80,8 @@ fun BeaconApiClient.pollEffective(
 /**
  * 连接明细批上报：POST /beacon/v2/agent/connections/batch（FR-145 §5.1，proxy 专用）。同步调用，请在异步线程使用。
  *
- * 报文 `{bootId, droppedCount, events[]}`；events 为 open/close 混合（单批 ≤500，全 camelCase 键），
- * 时间字段上线为 UTC ISO8601。202 受理（accepted / duplicated 计数）；429 队列忙、403 未确认、其它失败——
+ * 报文 `{bootId, droppedCount, events[], agentTimeMs}`；每次尝试发送时取当前毫秒数，不写入事件缓冲。
+ * 事件时间仍为 UTC ISO8601。202 受理（accepted / duplicated 计数）；429 队列忙、403 未确认、其它失败——
  * 均保留缓冲由上报循环重试（仅 202 才 ack 移除已上报事件）。
  */
 fun BeaconApiClient.reportConnectionsBatch(
@@ -89,12 +89,14 @@ fun BeaconApiClient.reportConnectionsBatch(
     bootId: String,
     droppedCount: Long,
     events: List<ConnectionEvent>,
+    agentTimeMs: Long = System.currentTimeMillis(),
 ): ConnectionsReportOutcome {
     val body =
         buildMap<String, Any?> {
             put("bootId", bootId)
             put("droppedCount", droppedCount)
             put("events", events.map { connectionEventBody(it) })
+            put("agentTimeMs", agentTimeMs)
         }
     val resp =
         exec(

@@ -52,17 +52,29 @@ func toMCPClientView(client *model.MCPOAuthClient) mcpClientView {
 }
 
 // List 处理 GET /admin/v2/mcp-clients。
+// 完全无查询参数时保留旧接口的全量返回语义；显式传入筛选或分页参数后启用分页。
 func (h *MCPOAuthHandler) List(w http.ResponseWriter, r *http.Request) {
-	clients, err := h.svc.ListClients(requestPrincipal(r))
+	q := r.URL.Query()
+	var page service.MCPClientListPage
+	var err error
+	if q.Has("keyword") || q.Has("profile") || q.Has("status") || q.Has("page") || q.Has("pageSize") {
+		page, err = h.svc.ListClientsPage(service.MCPClientListParams{
+			Keyword: q.Get("keyword"), Profile: q.Get("profile"), Status: q.Get("status"),
+			Page: intQuery(q.Get("page")), PageSize: intQuery(q.Get("pageSize")),
+		}, requestPrincipal(r))
+	} else {
+		page.Items, err = h.svc.ListClients(requestPrincipal(r))
+		page.Total = int64(len(page.Items))
+	}
 	if err != nil {
 		render.WriteError(w, r, err)
 		return
 	}
-	items := make([]mcpClientView, 0, len(clients))
-	for i := range clients {
-		items = append(items, toMCPClientView(&clients[i]))
+	items := make([]mcpClientView, 0, len(page.Items))
+	for i := range page.Items {
+		items = append(items, toMCPClientView(&page.Items[i]))
 	}
-	render.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	render.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": page.Total})
 }
 
 // Get 处理 GET /admin/v2/mcp-clients/{clientId}。

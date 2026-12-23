@@ -1,7 +1,7 @@
 // MCP 工具调用流水 mock（FR-240 §3.7）：六维过滤 / 游标分页 / 详情 404 / 被拒原因区分，
 // 以及空 / 常规 / 超大量 / 异常四态与非法参数边界。断言口径与真端点冻结语义一致。
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import type { MCPInvocationItem, MCPInvocationListResponse } from '@beacon/contracts'
+import type { MCPClientListResponse, MCPInvocationItem, MCPInvocationListResponse } from '@beacon/contracts'
 import { BASE_MS, MOCK_TRACE_ID, setMockScenario } from '../index'
 import { callJson, resetMockWorld, server } from './msw-server'
 
@@ -12,6 +12,8 @@ const NORMAL_ROWS = 18
 const HUGE_ROWS = 620
 /** 详情项字段全集（§3.2 一一对应，出现多余键即契约漂移） */
 const ITEM_FIELDS = [
+  'approvalRequestId',
+  'executionPolicy',
   'argBytes',
   'argKeys',
   'clientId',
@@ -37,6 +39,84 @@ afterEach(() => {
 })
 afterAll(() => {
   server.close()
+})
+
+describe('MCP 部署模式：只读配置', () => {
+  it.each([
+    ['empty', false, false],
+    ['normal', true, false],
+    ['huge', true, true],
+  ] as const)('%s 场景反映实际启用的开发策略', async (scenario, enabled, developmentMode) => {
+    setMockScenario(scenario)
+    const { status, json } = await callJson('GET', '/admin/v2/mcp/config')
+    expect(status).toBe(200)
+    expect(json).toMatchObject({ enabled, developmentMode, productionMode: false })
+    const { toolCounts } = json as { toolCounts: { observer: number; automation: number } }
+    if (enabled) {
+      expect(toolCounts.observer).toBeGreaterThan(0)
+      expect(toolCounts.automation).toBeGreaterThan(toolCounts.observer)
+    } else {
+      expect(toolCounts).toEqual({ observer: 0, automation: 0 })
+    }
+  })
+})
+
+describe('客户端目录：服务端交集过滤与分页', () => {
+  async function clients(query = '') {
+    const { status, json } = await callJson('GET', `/admin/v2/mcp-clients${query}`)
+    expect(status).toBe(200)
+    return json as MCPClientListResponse
+  }
+
+  it('无参仍返回全部；筛选后分页并返回筛选总数，支持名称、标识与前缀', async () => {
+    setMockScenario('huge')
+    const all = await clients()
+    expect(all.items).toHaveLength(60)
+    const matches = all.items.filter((row) => row.profile === 'automation' && row.status === 'revoked')
+    const second = await clients('?page=2&pageSize=2&profile=automation&status=revoked&keyword=外部集成')
+    expect(second).toEqual({ total: matches.length, items: matches.slice(2, 4) })
+    for (const keyword of [all.items[59].clientId, all.items[59].secretPrefix, '集成 60']) {
+      expect(await clients(`?keyword=${encodeURIComponent(keyword)}`)).toEqual({ total: 1, items: [all.items[59]] })
+    }
+  })
+
+  it('创建首响仅展示一次明文，审批可追溯且执行完成后才更新目录', async () => {
+    const body = { displayName: '新客户端', profile: 'observer', reason: '运维接入' }
+    const submit = () => callJson('POST', '/admin/v2/mcp-clients', body, { 'Idempotency-Key': 'test-key' })
+    const { json } = await submit()
+    const ticket = json as { approvalRequestId: string; clientSecret: string; clientId: string }
+    expect(ticket.clientSecret).toMatch(/^mcs_/)
+    const replay = await submit()
+    expect(replay.json).not.toHaveProperty('clientSecret')
+    expect(replay.json).toMatchObject({ approvalRequestId: ticket.approvalRequestId })
+    const path = `/admin/v2/approval-requests/${ticket.approvalRequestId}`
+    const request = await callJson('GET', path)
+    expect(request.json).toMatchObject({ status: 'pending', operationKey: 'mcp.client.create', resourceId: ticket.clientId })
+    expect(JSON.stringify(request.json)).not.toContain(ticket.clientSecret)
+    expect((await callJson('POST', `${path}/approve`, {})).status).toBe(202)
+    await callJson('GET', path)
+    expect((await callJson('GET', path)).json).toMatchObject({ status: 'succeeded' })
+    const after = await clients(`?keyword=${ticket.clientId}`)
+    expect(after.items).toHaveLength(1)
+    expect(after.items[0].secretPrefix).toBe(ticket.clientSecret.slice(0, 8))
+    expect(JSON.stringify(after)).not.toContain(ticket.clientSecret)
+  })
+
+  it('开发部署也仅返回待审批票据，创建、轮换与启用不改变已生效的目录', async () => {
+    setMockScenario('huge')
+    const before = await clients()
+    const actions = [
+      ['', { displayName: '审批中的新端', profile: 'automation', reason: '创建' }],
+      [`/${before.items[1].clientId}/rotate`, { reason: '轮换' }],
+      [`/${before.items[0].clientId}/enable`, { reason: '启用' }],
+    ] as const
+    for (const [path, body] of actions) {
+      const response = await callJson('POST', `/admin/v2/mcp-clients${path}`, body, { 'Idempotency-Key': body.reason === '创建' ? 'create' : path })
+      expect(response.status).toBe(202)
+      expect(response.json).toMatchObject({ status: 'pending' })
+    }
+    expect(await clients()).toEqual(before)
+  })
 })
 
 /** 请求列表端点并要求 200（非法参数与异常场景由各自用例单独断言状态码） */
@@ -245,6 +325,30 @@ describe('流水列表：非法参数', () => {
     )
     expect(status).toBe(400)
     expect((json as { code: string }).code).toBe('INVALID_PARAM')
+  })
+})
+
+describe('跨页危险视图与执行追溯', () => {
+  it('在游标分页前按「被拒或关键」筛选，与其他条件求交', async () => {
+    setMockScenario('huge')
+    const rows = await listAll('?limit=100')
+    const expected = rows.filter((row) => row.result === 'rejected' || row.riskLevel === 'critical')
+    expect(expected.length).toBeGreaterThan(40)
+    expect(await listAll('?dangerOnly=true&limit=17')).toEqual(expected)
+    expect(await listAll('?dangerOnly=true&result=ok')).toEqual(expected.filter((row) => row.result === 'ok'))
+  })
+
+  it('列表只给策略和关联标识，详情另给执行状态与脱敏回执，不以受理成功推断完成', async () => {
+    const [row] = (await list('?tool=beacon.config.publish')).items
+    expect(row).toMatchObject({ result: 'ok', executionPolicy: 'approval' })
+    expect(row.approvalRequestId).toBeTypeOf('string')
+    expect(Object.keys(row).sort()).toEqual(ITEM_FIELDS)
+    const { json } = await callJson('GET', `${LIST_PATH}/${row.invocationId}`)
+    expect(json).toMatchObject({ ...row, executionStatus: 'executing' })
+    expect(json).toHaveProperty('resultRef', `config:${row.invocationId}`)
+    const approval = await callJson('GET', `/admin/v2/approval-requests/${row.approvalRequestId ?? ''}`)
+    expect(approval.json).toMatchObject({ status: 'executing', requesterType: 'mcp', requesterId: row.clientId })
+    expect(Object.keys(json as object).sort()).toEqual([...ITEM_FIELDS, 'executionStatus', 'resultRef', 'failureSummary'].sort())
   })
 })
 

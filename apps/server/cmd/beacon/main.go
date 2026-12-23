@@ -123,6 +123,33 @@ func mcpProductionModeEnabled(cfg config.MCPConfig) bool {
 	return cfg.Enabled && cfg.ProductionMode
 }
 
+// configureMCPApprovalPolicy 只在启动时装配三个独立的开关，不从非生产状态推导开发模式。
+func configureMCPApprovalPolicy(cfg config.MCPConfig, developmentMode bool, registry *authz.ApprovalRegistry) {
+	auth.SetMCPApprovalDecide(mcpApprovalDecideEnabled(cfg))
+	auth.SetMCPProductionMode(mcpProductionModeEnabled(cfg))
+	if cfg.DevelopmentModeEnabled(developmentMode) {
+		registry.SetMCPDevelopmentPolicy(server.MCPDevelopmentOperationAllowed)
+		slog.Warn("MCP 开发免审已开启：本部署已授权的 MCP 新申请将自动执行，包含关键风险操作，仅限隔离开发环境")
+	}
+}
+
+// 旧配置保留显式的单连接限制，仅在启动时提醒，不输出数据库路径或连接串。
+func logSQLitePoolHint(db config.DatabaseConfig) {
+	if !db.IsSingleConnectionSQLiteFile() {
+		return
+	}
+	defaults := config.Default().Database
+	slog.Warn("文件型 SQLite 仅配置一个连接，并发请求可能排队；请评估调整连接池并重启",
+		"建议最大连接数", defaults.MaxOpenConns, "建议最大空闲连接数", defaults.MaxIdleConns)
+}
+
+// logDevelopmentMode 在全局开发模式开启时打一行启动警示（启动项，运行时不可热改）。
+func logDevelopmentMode(enabled bool) {
+	if enabled {
+		slog.Warn("全局开发模式已开启（development-mode=true）：仅限隔离开发环境，部分功能会放宽人工步骤")
+	}
+}
+
 // logConfigDeliveryFeature 在能力关闭时打一行启动提示（FR-284 / FR-285）。
 //
 // 抽成独立函数而不是写在 run 里：run 的分支数已到 gocyclo 上限，
@@ -180,6 +207,7 @@ func run() error {
 
 	log.Setup(cfg.Log.Level)
 	slog.Info("Beacon 控制面启动中", "版本", version.Version, "监听地址", cfg.HTTPAddr)
+	logSQLitePoolHint(cfg.Database)
 
 	// 管理面鉴权：单操作者认证器（凭据/密钥走配置，env 注入）
 	authn, err := auth.New(cfg.Auth.Username, cfg.Auth.Password, cfg.Auth.Secret,
@@ -310,10 +338,11 @@ func run() error {
 	envService := service.NewEnvService(db, repository.NewEnvRepository(db), nsRepo, auditRepo)
 	envHandler := handler.NewEnvHandler(envService)
 
-	// 心跳周期仍为启动期固定项（agent 注册时一次性下发，非热改白名单内）；
-	// ttl 供实例服务做注册期重复守卫，取设置 store 当前值（FR-61 健康阈值已移入 store）。
+	// 心跳周期为启动项；注册守卫和回包与健康扫描共用运行时阈值。
 	heartbeatInterval := time.Duration(cfg.Health.HeartbeatIntervalSec) * time.Second
-	ttl := time.Duration(settingsService.GetInt(service.SettingHealthTTLSec)) * time.Second
+	currentTTL := func() time.Duration {
+		return time.Duration(settingsService.GetInt(service.SettingHealthTTLSec)) * time.Second
+	}
 
 	// 告警事件留痕（FR-89，ADR-0041）：把每条告警额外落 alert_event 供管理台「事件」页历史信息流。
 	alertEventService := service.NewAlertEventService(db, repository.NewAlertEventRepository(db), auditRepo)
@@ -335,7 +364,8 @@ func run() error {
 	// 健康告警通道（FR-28，ADR-0019）：站内信常驻；webhook 通道恒挂载、靠设置 store 的 url 空与否动态启停（FR-61）；
 	// persist 通道把告警额外留痕（FR-89，落库失败仅 WARN、不阻断扫描，见 Dispatcher 兜错）。
 	inbox := alert.NewInboxAlerter(cfg.Alert.InboxCapacity)
-	alertChannels := []alert.Alerter{inbox, alert.NewWebhookAlerter(settingsService), alert.NewPersistAlerter(alertEventService)}
+	// 先留痕再请求外部通道，避免慢回调期间实例已恢复而事件还未写入。
+	alertChannels := []alert.Alerter{inbox, alert.NewPersistAlerter(alertEventService), alert.NewWebhookAlerter(settingsService)}
 	// 健康告警分发器提到变量：关停时要 drain，不能让它随进程退出静默吞掉最后一批告警。
 	healthAlertDispatcher := alert.NewDispatcher(alertChannels...)
 	// 健康阈值 / 扫描周期由健康扫描器每轮从设置 store 读、热生效（FR-61）。
@@ -345,7 +375,8 @@ func run() error {
 	// 可观测性指标（注册/健康 gauge 抓取时读内存注册表；发布/推送 counter 由事件处自增，见 ADR-0020）
 	metricsSet := metrics.New(registry)
 
-	instanceService := service.NewInstanceService(db, registry, placementRepo, offlineRepo, auditRepo, heartbeatInterval, ttl)
+	instanceService := service.NewInstanceService(db, registry, placementRepo, offlineRepo, auditRepo, heartbeatInterval, currentTTL())
+	instanceService.SetTTLProvider(currentTTL)
 	// 机器注册通道（FR-222，见 specs/internal-trust-channel.md）：默认关闭；仅显式开启时，受信内部调用方
 	// （命中 X-Beacon-Token 共享 token，由 agentTokenMiddleware 判定并透传）经 v1 数据面挂载端点
 	// /beacon/v1/agent/data-plane/attach（FR-233 更名后的规范路径，见 ADR-0084；旧名
@@ -396,6 +427,7 @@ func run() error {
 	// 只在 enabled=false 时有意义；enabled=true 时全部端点本来就在，网关判定直接跳过它。
 	server.SetConfigDeliveryReadOnlyGateway(cfg.Features.ConfigDelivery.ReadOnlyGateway)
 	logConfigDeliveryFeature(cfg.Features.ConfigDelivery)
+	logDevelopmentMode(cfg.DevelopmentMode)
 
 	systemService := service.NewSystemService(version.Version, startedAt, store.NewBoundedPinger(db), registry,
 		func() bool { return settingsService.GetBool(service.SettingMetricEnabled) }, cpuSampler)
@@ -404,6 +436,8 @@ func run() error {
 	// 关闭态只读网关（FR-285，spec §9.3）：前端据此渲染「历史查看」入口，
 	// 而不是把整组菜单藏起来——历史可查是审计追溯的前提。
 	systemService.SetConfigDeliveryReadOnlyGateway(func() bool { return cfg.Features.ConfigDelivery.ReadOnlyGateway })
+	// 全局开发模式供系统状态与前端只读查询；启动期固定，运行期不热改。
+	systemService.SetDevelopmentMode(func() bool { return cfg.DevelopmentMode })
 	systemHandler := handler.NewSystemHandler(systemService)
 
 	// 流量调度（FR-10）：drain 标记落 DB + 落位建议（query-only），控制面只给决策不执行玩家连接（ADR-0017）
@@ -507,6 +541,8 @@ func run() error {
 	// 不会在「能力已关闭」的部署上继续写入；终态簿记与善后回调则始终可用。
 	approvalRegistry.SetFeatureGateEnabled(authz.FeatureConfigDelivery, cfg.Features.ConfigDelivery.Enabled)
 	service.RegisterConfigApprovalAdapters(approvalRegistry, configService)
+	service.RegisterConfigCenterApprovalAdapters(approvalRegistry, configCenterService)
+	service.RegisterMCPArchiveApproval(approvalRegistry, archiveService)
 	service.RegisterSensitiveConfigApprovalAdapter(approvalRegistry, configService, sensitiveAccessGrants)
 	service.RegisterFileOverrideApprovalAdapters(approvalRegistry, fileService, overrideSetService)
 	service.RegisterAPIKeyApprovalAdapters(approvalRegistry, apiKeyService)
@@ -517,7 +553,7 @@ func run() error {
 	mcpOAuthHandler := handler.NewMCPOAuthHandler(mcpOAuthService)
 	// MCP 入口部署配置只读视图（启动项、无写入端点）：始终装配，使 MCP 未启用时
 	// 管理台也能读到 enabled=false 并展示配置指引。
-	mcpConfigHandler := handler.NewMCPConfigHandler(cfg.MCP)
+	mcpConfigHandler := handler.NewMCPConfigHandler(cfg.MCP, cfg.DevelopmentMode, server.MCPToolNames)
 	mcpProxyPolicy, err := server.NewMCPProxyPolicy(
 		cfg.MCP.Enabled, cfg.MCP.PublicBaseURL, cfg.MCP.TrustedProxyCIDRs,
 		server.MCPProxyOptions{
@@ -528,10 +564,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// automation 客户端的审批决定能力默认关闭；仅显式配置时开启（内网单操作者闭环）。
-	auth.SetMCPApprovalDecide(mcpApprovalDecideEnabled(cfg.MCP))
-	// MCP 生产模式（FR-237）：开启后隐藏 critical 风险等级的工具，默认关闭。
-	auth.SetMCPProductionMode(mcpProductionModeEnabled(cfg.MCP))
+	configureMCPApprovalPolicy(cfg.MCP, cfg.DevelopmentMode, approvalRegistry)
 	mcpToolRegistry := server.NewMCPToolRegistry(approvalService, apiKeyService, v2ControlPlaneService, settingsService)
 	mcpToolRegistry.SetConfigService(configService)
 	mcpToolRegistry.SetFileOverrideServices(fileService, overrideSetService)
@@ -592,10 +625,12 @@ func run() error {
 	assetPreviewService.SetSensitiveAccessApproval(approvalService, sensitiveAccessGrants)
 	service.RegisterAssetPreviewApprovalAdapter(approvalRegistry, assetPreviewService, sensitiveAccessGrants)
 	mcpToolRegistry.SetSensitiveReadServices(assetPreviewService, nil)
+	service.RegisterMCPAssetApprovalAdapters(approvalRegistry, assetService, assetPreviewService)
 	assetHandler := handler.NewAssetHandler(assetPreviewService)
 
 	// 多级灰度文件同步中心（FR-129/FR-131）：当前切片只装配任务真源、目标规划、控制动作与管理台 SSE。
 	fileSyncService := service.NewFileSyncService(db, repository.NewFileSyncRepository(db), instanceService, auditRepo, service.NewFileSyncEventHub())
+	fileSyncService.SetCommandQueue(commandRepo, notifier)
 	fileSyncHandler := handler.NewFileSyncHandler(fileSyncService)
 	// v1 数据面四条 file-sync 端点同样要求权威身份：共享 token 下不校验即可用他人 taskId 写清单/灌 blob/改任务状态。
 	fileSyncHandler.SetReportAuthenticator(v2ControlPlaneService)
@@ -808,6 +843,10 @@ func run() error {
 	service.RegisterFlusher(asyncDailyWriter, service.RouteKindConnEvent, connDetailRepo.FlushDaily)
 	playerRoster := roster.NewStore()
 	connIngestService := service.NewConnIngestService(service.ConnEventEnqueuer{Writer: asyncDailyWriter}, playerRoster, connDetailRepo)
+	connIngestService.SetTimingProvider(func() (time.Duration, int) {
+		return time.Duration(settingsService.GetInt(service.SettingConnectionClockSkewWarnSec)) * time.Second,
+			settingsService.GetInt(service.SettingArchiveRetentionConnDetail)
+	})
 	v2ConnectionHandler := handler.NewV2ConnectionHandler(connIngestService)
 
 	// P5a 装配点：跨服消息控制面中转（FR-149/150，见 v2-connection-message-storage.md §4.2、ADR-0063）。
@@ -833,6 +872,7 @@ func run() error {
 	mcpInvocationRepo := repository.NewMCPInvocationRepository(db)
 	service.RegisterFlusher(asyncDailyWriter, service.RouteKindMCPInvocation, mcpInvocationRepo.FlushDaily)
 	mcpInvocationService := service.NewMCPInvocationService(asyncDailyWriter, mcpInvocationRepo)
+	mcpInvocationService.SetApprovalReader(repository.NewApprovalRequestRepository(db))
 	mcpInvocationHandler := handler.NewMCPInvocationHandler(mcpInvocationService)
 
 	// 连接明细 / 消息元数据 / payload 查看管理面查询装配（FR-145/149/150，见 §5.2）：复用 P5a 的
@@ -852,6 +892,7 @@ func run() error {
 	mcpToolRegistry.SetSensitiveReadServices(assetPreviewService, messagePayloadService)
 	// 告警事件能力（FR-157 / FR-229 的 MCP 面）：只读列表走 reads，单条 / 批量处置走 registry 直执服务。
 	mcpToolRegistry.SetAlertEventService(alertEventService)
+	mcpToolRegistry.SetNotificationService(notificationService)
 	observationScopeResolver := service.NewObservationScopeResolver(repository.NewEnvRepository(db), nsRepo)
 	mcpToolRegistry.SetReadServices(server.NewMCPReadServices(v2ControlPlaneService, topologyService, healthQueryService, messageQueryService, connQueryService, commandObserveService, schedDecisionQueryService, auditService, alertEventService, deliveryDiffService, observationScopeResolver))
 	// 工具调用流水写入方（FR-240）：装配在注册表构造之后、HTTP 对外之前；写入不阻塞调用主路径。
@@ -939,6 +980,17 @@ func run() error {
 	// 状态（读内存进度）/ 触发应用（写、readonly 403 + 审计）。渠道 / 代理 / 缓存 TTL 从设置 store 读、热生效（FR-101）。
 	updateAPIService := service.NewUpdateService(updateService, settingsService)
 	mcpToolRegistry.SetUpdateService(updateAPIService)
+	mcpToolRegistry.SetManagementServices(server.MCPManagementServices{
+		Inbox:    service.NewMCPObserveInbox(inbox),
+		AgentLog: agentLogService,
+		Env:      envService, Namespace: nsService, AgentSettings: agentSettingsService, Instances: instanceService,
+		Scheduling: schedulingService, Metrics: metricService, Weights: healthWeightsService,
+		Archive: archiveService, System: systemService, Observability: observabilityService,
+		Invocations: mcpInvocationService, ConfigCenter: configCenterService, Gray: configGrayService,
+		Effective: effectiveService, Impact: impactService, FileEffective: fileEffectiveService,
+		OverrideEffective: overrideEffectiveService, Reversible: reversibleOpService, AssetIndex: assetService,
+		FileSync: fileSyncService, ReverseFetch: reverseFetchTaskService, IgnoreRules: reverseFetchIgnoreRuleService,
+	})
 	updateAPIService.SetApprovalService(approvalService)
 	settingsService.SetApprovalService(approvalService)
 	// agent 运行配置高危键（override.command-whitelist 等）的下发走审批链路（FR-277 #4）：

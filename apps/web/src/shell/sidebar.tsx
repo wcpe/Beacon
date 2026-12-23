@@ -8,6 +8,7 @@ import { Link, NavLink } from 'react-router-dom'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 import { fetchSystemStatus } from '../api/system'
+import { retryQueryOnce } from '../lib/query-retry'
 import { APPROVALS_PAGE, NAV_GROUPS, TOP_LEVEL_PAGES, type NavPage } from '../routes'
 import { useShellStore } from '../store'
 import { useFeatureGates, visibleNavGroups } from './use-feature-gates'
@@ -96,7 +97,7 @@ function SidebarFooter({ collapsed }: { collapsed: boolean }) {
     queryFn: fetchSystemStatus,
     staleTime: 60_000,
     refetchInterval: 120_000,
-    retry: 1,
+    retry: retryQueryOnce,
   })
   const version = statusQuery.data?.version
   const versionLabel = version === undefined || version === '' ? '—' : version.startsWith('v') ? version : `v${version}`

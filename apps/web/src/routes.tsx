@@ -1,5 +1,5 @@
 // 全站路由与导航信息架构配置（真源：docs/UX.md §2）：
-// 顶层运维总览与全局审批 + 集群 / 可观测 / 交付 / 系统四大域，共 20 页。
+// 顶层运维总览与全局审批，另设集群、可观测、交付、接入与自动化、系统五大域。
 // 后续页面 agent 只改 src/pages/ 下自己的页面文件与 src/i18n/ 下所属域资源文件，勿改本文件结构。
 import type { ComponentType } from 'react'
 import {
@@ -116,11 +116,11 @@ export const APPROVALS_PAGE: NavPage = {
   Badge: ApprovalNavBadge,
 }
 
-// 顶层页面（无分组标题）：侧栏与命令面板都按此顺序排在四大域之前。
+// 顶层页面（无分组标题）：侧栏与命令面板都按此顺序排在五大域之前。
 // 顺序即展示顺序：运维总览在前，全局审批紧随其后。
 export const TOP_LEVEL_PAGES: NavPage[] = [DASHBOARD_PAGE, APPROVALS_PAGE]
 
-// 四大域分组（集群 / 可观测 / 交付 / 系统）
+// 五大域分组（集群 / 可观测 / 交付 / 接入与自动化 / 系统）
 export const NAV_GROUPS: NavGroup[] = [
   {
     titleKey: 'nav.groups.cluster',
@@ -136,6 +136,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { path: '/zones', titleKey: 'nav.zones', icon: Boxes, Component: ZonesPage },
       { path: '/lobby-clusters', titleKey: 'nav.lobbyClusters', icon: DoorOpen, Component: LobbyClustersPage },
       { path: '/topology', titleKey: 'nav.topology', icon: Workflow, Component: TopologyPage },
+      { path: '/envs', titleKey: 'nav.envs', icon: Layers, Component: EnvsPage },
+      { path: '/namespaces', titleKey: 'nav.namespaces', icon: Globe, Component: NamespacesPage },
     ],
   },
   {
@@ -198,6 +200,25 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    titleKey: 'nav.groups.accessAutomation',
+    pages: [
+      // Agent 接入与配置排在自动化组首位，便于从接入入口继续处理 MCP 流程。
+      {
+        path: '/agent-settings',
+        titleKey: 'nav.agentSettings',
+        icon: Bot,
+        Component: AgentSettingsPage,
+      },
+      { path: '/mcp-clients', titleKey: 'nav.mcpClients', icon: Plug, Component: McpClientsPage },
+      {
+        path: '/mcp-invocations',
+        titleKey: 'nav.mcpInvocations',
+        icon: Activity,
+        Component: McpInvocationsPage,
+      },
+    ],
+  },
+  {
     titleKey: 'nav.groups.system',
     pages: [
       { path: '/settings', titleKey: 'nav.settings', icon: Settings, Component: SettingsPage },
@@ -209,22 +230,6 @@ export const NAV_GROUPS: NavGroup[] = [
         Component: SystemVersionPage,
       },
       { path: '/api-keys', titleKey: 'nav.apiKeys', icon: KeyRound, Component: ApiKeysPage },
-      { path: '/mcp-clients', titleKey: 'nav.mcpClients', icon: Plug, Component: McpClientsPage },
-      {
-        path: '/mcp-invocations',
-        titleKey: 'nav.mcpInvocations',
-        icon: Activity,
-        Component: McpInvocationsPage,
-      },
-      // Agent 接入与配置（FR-279）：紧邻 MCP 两页，同属「外部 Agent 接入」主题
-      {
-        path: '/agent-settings',
-        titleKey: 'nav.agentSettings',
-        icon: Bot,
-        Component: AgentSettingsPage,
-      },
-      { path: '/namespaces', titleKey: 'nav.namespaces', icon: Globe, Component: NamespacesPage },
-      { path: '/envs', titleKey: 'nav.envs', icon: Layers, Component: EnvsPage },
     ],
   },
 ]

@@ -49,13 +49,57 @@ func (r *MCPOAuthRepository) FindClientsBySecretPrefix(prefix string) ([]model.M
 	return clients, nil
 }
 
-// ListClients 按创建倒序读取客户端元数据。
+// MCPOAuthClientListFilter 描述管理面客户端列表的安全筛选与分页参数。
+type MCPOAuthClientListFilter struct {
+	Keyword  string
+	Profile  string
+	Status   string
+	Page     int
+	PageSize int
+}
+
+// ListClients 按创建倒序读取全部客户端元数据，保留旧调用方的无分页语义。
 func (r *MCPOAuthRepository) ListClients() ([]model.MCPOAuthClient, error) {
 	var clients []model.MCPOAuthClient
-	if err := r.db.Order("created_at DESC, id DESC").Find(&clients).Error; err != nil {
+	if err := r.db.Omit("secret_hash").Order("created_at DESC, id DESC").Find(&clients).Error; err != nil {
 		return nil, err
 	}
 	return clients, nil
+}
+
+// ListClientsPage 按客户端标识、展示名或 secret 前缀搜索，并返回稳定排序的分页结果与总数。
+func (r *MCPOAuthRepository) ListClientsPage(filter MCPOAuthClientListFilter) ([]model.MCPOAuthClient, int64, error) {
+	query := r.db.Model(&model.MCPOAuthClient{})
+	if filter.Keyword != "" {
+		pattern := "%" + escapeLikeHash(filter.Keyword) + "%"
+		query = query.Where("(client_id LIKE ? ESCAPE '#' OR display_name LIKE ? ESCAPE '#' OR secret_prefix LIKE ? ESCAPE '#')", pattern, pattern, pattern)
+	}
+	if filter.Profile != "" {
+		query = query.Where("profile = ?", filter.Profile)
+	}
+	if filter.Status != "" {
+		query = query.Where("status = ?", filter.Status)
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	const defaultSize, maxSize = 20, 100
+	filter.Page = max(1, filter.Page)
+	if filter.PageSize <= 0 {
+		filter.PageSize = defaultSize
+	}
+	filter.PageSize = min(maxSize, filter.PageSize)
+	// 先与总数比较再乘页大小，防止超大页码溢出回到第一页。
+	if total == 0 || int64(filter.Page-1) > (total-1)/int64(filter.PageSize) {
+		return []model.MCPOAuthClient{}, total, nil
+	}
+	var clients []model.MCPOAuthClient
+	if err := query.Omit("secret_hash").Order("created_at DESC, id DESC").Limit(filter.PageSize).Offset((filter.Page - 1) * filter.PageSize).Find(&clients).Error; err != nil {
+		return nil, 0, err
+	}
+	return clients, total, nil
 }
 
 // CreateChange 落库待审批凭据变更。

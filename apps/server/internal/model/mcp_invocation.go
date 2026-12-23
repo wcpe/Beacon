@@ -21,6 +21,13 @@ const (
 	MCPInvocationRiskUnknown  = "unknown"
 )
 
+// MCP 工具调用流水的执行方式（仅在服务端能从真实结果确认时记录）。
+const (
+	MCPInvocationExecutionPolicyDirect         = "direct"
+	MCPInvocationExecutionPolicyApproval       = "approval"
+	MCPInvocationExecutionPolicyMCPDevelopment = ApprovalPolicyMCPDevelopment
+)
+
 // MCP 工具调用流水的拒绝 / 失败原因码（FR-240，spec §3.4 冻结；成功时为空串）。
 const (
 	// MCPInvocationReasonUnknownTool 工具名不在 mcpToolCatalog（与 SDK 的 unknown tool 判定同源）。
@@ -91,6 +98,10 @@ type MCPInvocation struct {
 	Result string `gorm:"column:result;size:16;not null;index:,composite:result_created,priority:1"`
 	// 原因码（受控枚举，成功为空串）
 	Reason string `gorm:"column:reason;size:32;not null;default:''"`
+	// 关联的审批申请公开 ID；无法从真实工具结果确认时保持空串。
+	ApprovalRequestID string `gorm:"column:approval_request_id;size:48;not null;default:''"`
+	// 执行方式：direct / approval / mcp.development-mode；未知时保持空串。
+	ExecutionPolicy string `gorm:"column:execution_policy;size:32;not null;default:''"`
 	// 目标标识摘要 k1=v1;k2=v2（≤3 项，≤255 字符）
 	TargetDigest string `gorm:"column:target_digest;size:255;not null;default:''"`
 	// 顶层参数键名清单（≤24 项，≤512 字符）
