@@ -69,7 +69,7 @@ docker compose exec beacon cat /data/config.yml    # 看 auth.username / auth.pa
 
 先在管理台「命名空间」创建一个 namespace，取得该 namespace 的接入 token（明文只展示一次）。
 
-把 **BeaconAgent**（Bukkit / Paper）或 **BeaconAgentProxy**（BungeeCord）放进插件目录，只配置控制面地址与这个 token：
+把 **BeaconAgent**（Bukkit / Paper）、**BeaconAgentProxy**（BungeeCord）或 **BeaconAgentVelocity**（Velocity）放进对应的插件目录。Velocity 版在 `apps/agent` 下运行 `./gradlew :agent-velocity:jar` 构建，插件 ID 为 `beaconagentproxy`，数据目录为 `plugins/beaconagentproxy/`。同一逻辑代理只启用其中一个代理版；两种代理对既有子服均以 `role=bungee` 发现。只需配置控制面地址与这个 token：
 
 ```yaml
 beacon:

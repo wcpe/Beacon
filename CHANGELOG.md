@@ -7,6 +7,7 @@
 ### 新增
 
 - **失联提醒与排障（FR-299～302）**：同一次失联可合并站内信与 webhook 提醒，保留全部事件变化；新增提醒间隔和连接时间差的热设置。MCP 排障默认查看近一小时，可显式查看历史。数据库连接池支持环境变量覆盖，文件型 SQLite 单连接时启动提示。
+- **Velocity 代理接入（FR-303）**：新增独立的 `BeaconAgentVelocity` 制品（插件 ID `beaconagentproxy`），与 BungeeCord 代理共用核心、配置格式和 `role=bungee` 协议。支持受管目录、首次大厅选服、断线回退、跨服消息、运维命令与连接/指标上报。
 - **配置下发功能总开关（FR-284）**：分层定位调整后，Beacon 只做集群路由控制面（拓扑 / 调度 / 消息 / 健康 / agent 身份 / 审计 / 告警），配置下发迁入 JianManager。但「只用 Beacon」的部署仍需自带配置能力，故不删代码，改为一个**默认关闭**的开关统一收敛。
   - **新增配置项 `features.config-delivery.enabled`，默认 `false`**；也可用环境变量 `BEACON_FEATURE_CONFIG_DELIVERY_ENABLED=true` 打开（env 优先）。属**启动项、非热改**，改后须重启才生效。
   - **关闭时的收敛范围**（四组能力）：配置中心（`/admin/v1/configs/*`、`/admin/v2/config-files/*`）、文件资产（`/admin/v1/files/*`、`/admin/v2/assets/*`）、交付变更单（`/admin/v2/change-orders/*`、`/beacon/v2/stream/delivery/*`）、覆盖集（`/admin/v1/override-sets/*`），以及它们对应的 agent 侧下发通道（`/beacon/v1/agent/config/effective`、`/files/manifest`、`/files/content`、`/override-sets*`、`/beacon/v2/agent/assets/*`、`/beacon/v2/agent/delivery/*`）。

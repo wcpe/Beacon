@@ -1,0 +1,13 @@
+# BeaconAgentProxy（Velocity）引导配置。除接入信息外沿用代理端默认设置。
+# 控制面接入参数；保留占位值时等待管理员执行 /beacon join。
+beacon:
+  # 控制面地址列表，按优先级填写 HTTP 或 HTTPS 地址。
+  endpoints:
+    - "<CONTROL_PLANE_URL>"
+  # 目标命名空间的接入令牌，禁止将实际值纳入版本库。
+  bootstrap-token: "<NAMESPACE_ACCESS_TOKEN>"
+
+# 交付参数；在线时优先采用控制面下发值。
+delivery:
+  # 并发重载插件数上限，默认 64，范围 1 至 256。
+  reload-pool-size: 64

@@ -46,5 +46,7 @@ include("agent-core")
 include("agent-adapters")
 include("agent-bukkit")
 include("agent-bungee")
+// Velocity 单独打包，与 BungeeCord 共享代理源集，不互相依赖平台 API。
+include("agent-velocity")
 include("agent-e2e")
 include("agent-e2e-bungee")

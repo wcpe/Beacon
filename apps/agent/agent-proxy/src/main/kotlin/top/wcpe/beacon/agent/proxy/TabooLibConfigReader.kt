@@ -1,4 +1,4 @@
-package top.wcpe.beacon.agent.bungee
+package top.wcpe.beacon.agent.proxy
 
 import taboolib.module.configuration.Configuration
 import top.wcpe.beacon.agent.core.settings.ConfigReader

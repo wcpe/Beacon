@@ -1,6 +1,10 @@
-# BC/Bungee Agent 全量可选配置
+# BungeeCord / Velocity 代理 Agent 全量可选配置
+
+BungeeCord 使用 `plugins/BeaconAgentProxy/config.yml`；Velocity 使用 `plugins/beaconagentproxy/config.yml`。后者从 `velocity.toml` 的 `bind` 自动获取唯一监听地址，不修改 `servers.try`。业务插件应显式依赖 `beaconagentproxy`，仅以 `compileOnly` 引入 Beacon API / kit，待 `BeaconAgentProvider.isAvailable()` 为真后再获取门面。
 
 默认 `BeaconAgentProxy` 模板只保留控制面 endpoint 与 namespace 接入 token。以下内容是**按需追加**到同一 `config.yml` 的完整参考：未写出的字段会使用标明的默认值。
+
+Velocity 的异常断线回退依赖 `velocity.toml` 中 `[advanced]` 的 `failover-on-unexpected-server-disconnect = true`。关闭后，代理会直接断开玩家而不发出可供插件改写的事件。首次选服只接受受管大厅；切服请求被拒绝时不会触发大厅回退。
 
 这份文件只描述 Beacon Agent 配置；BC 原生 `config.yml` 仍负责定义 listener。Agent 会自动上报全部 listener，控制面负责拓扑、全局大厅和首次落脚。完整拓扑流程见[全局大厅与 BC 接入操作手册](global-lobby-operations.md)。
 
