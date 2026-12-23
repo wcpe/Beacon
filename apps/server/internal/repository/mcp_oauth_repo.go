@@ -2,12 +2,22 @@ package repository
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 )
+
+// escapeLikeHash 用 '#' 转义 LIKE 元字符（# % _），配合 `ESCAPE '#'` 使子串条件按字面匹配。
+// 刻意不用反斜杠做转义符：MySQL 字符串字面量本身消费反斜杠，`ESCAPE '\'` 会成为语法错误。
+func escapeLikeHash(s string) string {
+	s = strings.ReplaceAll(s, "#", "##")
+	s = strings.ReplaceAll(s, "%", "#%")
+	s = strings.ReplaceAll(s, "_", "#_")
+	return s
+}
 
 // MCPOAuthRepository 管理 MCP OAuth 客户端、待应用变更与短期 token 的持久化。
 type MCPOAuthRepository struct{ db *gorm.DB }

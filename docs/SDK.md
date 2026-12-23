@@ -67,7 +67,7 @@ object MyEconomyPlugin : Plugin() {
         }
         // sub 由你保管，DISABLE 时 sub.close()；按需周期调用 sub.pump()
 
-        // 若要上报重载结果（交付据此做一票否决），实现 ReportingConfigChangeListener 而非裸 lambda：
+        // 若要上报插件配置重载结果（供本地日志与观测），实现 ReportingConfigChangeListener 而非裸 lambda：
         // 无关变更必须 return ConfigReloadResult.ok()，见 §6 第 5 条
     }
 
@@ -112,8 +112,8 @@ object MyEconomyPlugin : Plugin() {
 2. **业务插件的身份/zone/ORM 走 CoreLib**：普通业务插件经 `CoreLibApi` 取 serverId/zone，不把本 SDK 的 `identity()` 当身份真源；`BeaconAccess.identity()` 仅薄转发，SDK 不重复 CoreLib 的数据访问职责。**例外（CoreLib 自身）**：CoreLib 的 serverId/zone 来源方向是**优先取自 Beacon agent**——agent 在场则用 `awaitIdentity` 持续等待至注册就绪、**必须取得确切 serverId + zone**（zone 未指派则打 ERROR 并中止启动，不兜底、不超时降级）；仅 agent **不在场**（`isBeaconPresent()`=false，须先用平台 API 探测插件在场再碰 SDK 类防 `NoClassDefFoundError`）才降级读取本地配置 + WARN。
 3. **发现是同步 HTTP**：务必在异步线程调用；变更回调在 agent 异步线程触发，重活自行切线程。
 4. **本地文件回退由下游决定**：agent 不在场时便捷方法返回空，要不要读本地默认、怎么读由下游自理（kit 只用 `isBeaconPresent()` 告知是否在场）。
-5. **变更通知是广播的：与己无关必须返回 `ok()`**——最容易把整批交付打挂的一条。
+5. **变更通知是广播的：与己无关必须返回 `ok()`**——最容易把无关回调误判成重载失败的一条。
    - agent 向**所有**注册监听器广播本次变更，不替任何人推断「你关心哪个 dataId」。插件必须**自己**判断相关性；下发集合里出现别人的配置是正常现象，不是异常。
-   - **与己无关时必须返回 `ConfigReloadResult.ok()`**（老式 `void` 回调则直接 `return`）。返回 `failed()` 会触发交付的**一票否决**：整单目标判 failed 并**熔断停批**——等于一个插件的无关判断把整批交付打挂。同理也**别抛异常**（抛异常按 failed 计）。
+   - **与己无关时必须返回 `ConfigReloadResult.ok()`**（老式 `void` 回调则直接 `return`）。返回 `failed()` 会被记录为插件配置重载失败（原交付链路的熔断已随配置能力移除，但失败回执仍会进入日志与观测），等于一个插件的无关判断污染整次重载结果。同理也**别抛异常**（抛异常按 failed 计）。
    - 用带前缀的 `subscribeConfig(pathPrefix, listener)` 可让 agent **先把不相关的挡掉**（连回调都不发生），省掉这层判断与唤醒；但它是省事，不替代纪律——自己注册时仍可能收到同目录内的多种变更。
    - 相关性判断建议用**目录前缀**，且**前缀结尾带 `/`**：`plugins/Foo` 会误匹配 `plugins/Foo2/config.yml`。`dataId` 就是配置文件登记时填的**逻辑名**，即目标机上的相对路径（如 `plugins/Foo/config.yml`），可直接当前缀用。

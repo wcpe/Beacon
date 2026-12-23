@@ -70,7 +70,7 @@ func TestInstanceHeartbeatNotifiesTopologyOnlyOnRecovery(t *testing.T) {
 	reg := runtime.NewRegistry()
 	svc := NewInstanceService(nil, reg, nil, nil, nil, 10*time.Second, 30*time.Second)
 	hub := longpoll.NewHub()
-	svc.SetNotifier(NewChangeNotifier(nil, nil, hub, nil, reg, nil))
+	svc.SetNotifier(NewChangeNotifier(hub, nil))
 	if _, err := reg.Register(&runtime.Instance{Namespace: "prod", ServerID: "a"}, time.Minute, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func (r *recoveryPushCounter) IncPushNotify() { r.calls.Add(1) }
 func TestInstanceConcurrentHeartbeatNotifiesExactlyOnce(t *testing.T) {
 	reg := runtime.NewRegistry()
 	svc := NewInstanceService(nil, reg, nil, nil, nil, 10*time.Second, 30*time.Second)
-	notifier := NewChangeNotifier(nil, nil, longpoll.NewHub(), nil, reg, nil)
+	notifier := NewChangeNotifier(longpoll.NewHub(), nil)
 	counter := &recoveryPushCounter{}
 	notifier.SetMetrics(counter)
 	svc.SetNotifier(notifier)

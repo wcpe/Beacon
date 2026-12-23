@@ -15,14 +15,12 @@
 | 面 | base path | 说明 |
 |---|---|---|
 | 管理面 | `/admin/v2/*` | 管理台 / 脚本 / 外部服务；归档域挂 `/admin/v2/archive/*` |
-| agent 面 | `/beacon/v2/agent/*` | agent 控制通道（注册 / 上报 / 调度 / 消息 / 资产 / 交付回执），沿用 Legacy `/beacon/v1/agent` 前缀惯例 |
-| 流式数据面 | `/beacon/v2/stream/*` | 大文件流式传输（不过命令通道），当前仅交付域 `/beacon/v2/stream/delivery/*`（[v2-delivery-orchestration](specs/v2-delivery-orchestration.md) §5.3） |
+| agent 面 | `/beacon/v2/agent/*` | agent 控制通道（注册 / 上报 / 调度 / 消息 / 运行参数），沿用 Legacy `/beacon/v1/agent` 前缀惯例 |
 
 ### 认证
 
 - **管理面**：沿用第一版机制——登录令牌（`Authorization: Bearer`）或 API 密钥（`bk_` 前缀，`full` / `readonly` 两级角色，readonly 拒写）。
 - **agent 面**：namespace 级接入 token 头 `X-Beacon-Token`（token↔namespace 一致性校验，规则见 [v2-namespace-isolation](specs/v2-namespace-isolation.md)）+ 绑定身份头 `X-Beacon-Identity`（注册期另带 `X-Beacon-Boot`）；身份确认前 agent 仅可调 register / registration 两端点，其余端点一律 403（细则见 [v2-agent-identity](specs/v2-agent-identity.md) §5.1）。
-- **流式数据面**：同 agent 面双 header，另校验请求身份属于持有该 blob 引用的活动变更单（模板源仅可上传、目标仅可下载本单清单内 sha256）。
 
 ### 错误体 / 时间 / 状态码惯例
 
@@ -40,19 +38,19 @@
 
 - **状态长轮询**（agent 面）：`GET /beacon/v2/agent/registration?wait=<sec>`，状态无变化超时 `304`（身份域）。
 - **队列长轮询**（agent 面）：`POST /beacon/v2/agent/messages/poll`（`waitSec`），无消息超时 `204`（消息域）。挂起时长参数命名以各域规格为准。
-- **SSE**（管理面实时进度）：`GET /admin/v2/change-orders/{id}/events`（交付域），断线后轮询可恢复。
-- **agent 命令下发**沿用既有长轮询命令通道机制（ADR-0006 一脉），v2 各域只登记新命令类型（如 `asset-rescan` / `asset-read`），不另建通道；命令 payload 与审计 detail 不携带文件内容。
+- **SSE**（管理面实时进度）：文件同步等任务事件流（如 `GET /admin/v2/file-sync/tasks/{id}/events`），断线后轮询可恢复。
+- **agent 命令下发**沿用既有长轮询命令通道机制（ADR-0006 一脉），v2 各域只登记新命令类型（如 `bc-directory-resync`、日志拉取与目录浏览），不另建通道；命令 payload 与审计 detail 不携带正文内容。
 
 ### 命名风格（含裁决记录）
 
-- **路径**：kebab-case 复数资源名（`agent-identities`、`change-orders`、`config-files`）；子动作用 `/{id}/<动词>` 路径段（`/approve`、`/rollback`、`/token/rotate`），**不用 `:verb` 冒号风格**。
+- **路径**：kebab-case 复数资源名（`agent-identities`、`namespaces`、`zones`）；子动作用 `/{id}/<动词>` 路径段（`/approve`、`/rollback`、`/token/rotate`），**不用 `:verb` 冒号风格**。
 - **query 参数与 JSON 字段**：一律 camelCase（`namespaceId`、`pageSize`、`includeArchived`）。
 - **枚举值 / 错误码等字段值**：snake_case 小写（`pending_approval`、`zone_not_found`、`cross_namespace`），不受 camelCase 约束；审计事件名用点分小写（`identity.approve`、`cross_namespace.*`）。
 - **管理面 namespace 过滤参数**：统一 `namespaceId`（值为 namespace 主键）。观测端点可附加 `envId`：服务端将其解析为冻结的 namespace 集合；`envId` 与 `namespaceId` 同传时后者必须属于该 env，非法值为 `400 invalid_observation_scope`，失效或不匹配为 `409 observation_scope_stale`，不会回退全量。
-- **观测 SSE 边界**：当前 `/admin/v2/change-orders/{id}/events` 与文件同步 SSE 是任务事件流，`/beacon/v1/agent/stream` 是数据面流；它们不属于 env/namespace 观测查询，不接受观测范围参数。新增管理面观测 SSE 时必须冻结 scope fingerprint，并在 env 映射漂移后发送 `observation-scope-stale` 后断开。
+- **观测 SSE 边界**：当前文件同步 SSE 是任务事件流，`/beacon/v1/agent/stream` 是数据面流；它们不属于 env/namespace 观测查询，不接受观测范围参数。新增管理面观测 SSE 时必须冻结 scope fingerprint，并在 env 映射漂移后发送 `observation-scope-stale` 后断开。
 - **内容指纹**：v2 统一 `sha256`（全新通道，不沿用 Legacy md5）。
 
-> 裁决记录：以上为各规格收口时的**多数派**用法。起草期少数规格用了 snake_case 参数（zone-authority / namespace-isolation / config-center 的 §5 表、hot-cold 的 `include_archived`）、`:verb` 冒号路径（namespace-isolation 的 `token:rotate` / `{id}:revoke`）与 `namespace` 过滤参数（metrics 的 sched-decisions、file-assets 管理面），均已按本裁决回改对应规格；**DB 列名仍为 snake_case，不受本约定约束**。
+> 裁决记录：以上为各规格收口时的**多数派**用法。起草期少数规格用了 snake_case 参数（zone-authority / namespace-isolation 的 §5 表、hot-cold 的 `include_archived`）、`:verb` 冒号路径（namespace-isolation 的 `token:rotate` / `{id}:revoke`）与 `namespace` 过滤参数（metrics 的 sched-decisions），均已按本裁决回改对应规格；**DB 列名仍为 snake_case，不受本约定约束**。
 
 ### agent-api（业务插件本机接口）
 
@@ -61,7 +59,7 @@
 - 调度 / 健康门面 `BeaconScheduling`（`acquireCandidate` / `candidatesInZone` / `healthOf` / `selfHealth` / `dataSource`）：真源 [v2-metrics-health-scheduling](specs/v2-metrics-health-scheduling.md) §5.3。
 - **准入作用域（FR-244）**：`BeaconScheduling` 新增 `acquireCandidate(zone, purpose, scope)` / `candidatesInZone(zone, scope)` 两条 `default` 重载（缺省抛「不支持」，**绝不静默忽略作用域**），作用域类型为 `AdmissionScope`（OR 备选 / 备选内 AND / 逐项精确相等；本仓**不解释**任何 key 的语义，也**不**解释值结构）；结论三态由 `ScheduleResult.state()`（`CHOSEN` / `NO_CANDIDATE` / `UNAVAILABLE`）给出，`admissionExcludedCount()` 回报「因作用域被排除」的台数；候选视图经 `CandidateView.labels()` 带出该节点**自己声明**的标签。既有三个方法与两个构造器签名**一字未动**（接入方是反射调用；本次以 `javap` 人工逐条比对，仓内暂无自动化二进制兼容门禁）。语义细节见 [sched-admission-scope](specs/sched-admission-scope.md)（线上键名与三态），决策见 [ADR-0087](adr/0087-scheduling-admission-scope-over-self-declared-labels.md)（取代 ADR-0086 决策 4 的「不进入调度决策」一条）。
 - 消息门面（`send` / `call` / `on` / `isAvailable`）：真源 [v2-connection-message-storage](specs/v2-connection-message-storage.md) §5.1。
-- 节点自声明门面 `SelfDeclaration`（`declare`）：门面里**唯一的写面**——只能声明**自己节点**的容量与键值标签，改配置 / 改 zone / 写他人不可达；真源 [agent-self-declaration-runtime-refresh](specs/agent-self-declaration-runtime-refresh.md) §3.3，决策见 [ADR-0086](adr/0086-agent-self-declaration-narrow-write-surface.md)。
+- 节点自声明门面 `SelfDeclaration`（`declare`）：门面里**唯一的写面**——只能声明**自己节点**的容量与键值标签，改 zone / 写他人不可达；真源 [agent-self-declaration-runtime-refresh](specs/agent-self-declaration-runtime-refresh.md) §3.3，决策见 [ADR-0086](adr/0086-agent-self-declaration-narrow-write-surface.md)。
 - 声明 / 标签的**读回**：发现门面返回的实例值对象 `ServiceInstance` 暴露 `capacity()` 与 `metadata()`（不可变副本，旧控制面缺键 → 空 map）。标签是**节点声明的只读事实**，门面**不解释任何 key 的语义**；键值上限对齐 FR-227（`key ≤ 32` / `value ≤ 128` / 单节点 `≤ 20`）。
 
 ## 端点索引（按域）
@@ -76,15 +74,12 @@
 | 指标健康调度 | P4 · 0.24.x | FR-144/146/147/148 | [v2-metrics-health-scheduling.md](specs/v2-metrics-health-scheduling.md) §5 | 14 |
 | 连接消息存储 | P5 · 0.25.x | FR-145/149/150 | [v2-connection-message-storage.md](specs/v2-connection-message-storage.md) §5 | 14 |
 | 热冷归档 | P6 · 0.26.x | FR-151/152/153 | [v2-hot-cold-archive.md](specs/v2-hot-cold-archive.md) §5 | 6 |
-| 配置中心 V2 | P7 · 0.27.x | FR-160/161 | [v2-config-center.md](specs/v2-config-center.md) §5 | 17 |
-| 文件资产 V2 | P8 · 0.28.x | FR-163/164 | [v2-file-assets.md](specs/v2-file-assets.md) §5 | 14 |
-| 交付编排 V2 | P9 · 0.29.x | FR-162/165/166/167/168/171 | [v2-delivery-orchestration.md](specs/v2-delivery-orchestration.md) §5 | 27 |
 | 审批中心 | P10 RC · v1.1.0 | FR-207/212 | [dangerous-operation-approval-core.md](specs/dangerous-operation-approval-core.md) §7 | 13 |
 | 生命周期：归档 / 永久删除 | P10 RC · v1.1.0 | FR-216/217/218 | [namespace-archive-and-restore.md](specs/namespace-archive-and-restore.md) §3.4 等 | 3 |
 | 大厅集群 | P10 RC · v1.1.0 | FR-199 | [lobby-cluster-authority.md](specs/lobby-cluster-authority.md) §3.4 | 2 |
 | BC 受管目录重同步 | P10 RC · v1.1.0 | FR-201 | [bc-managed-directory-resync.md](specs/bc-managed-directory-resync.md) §3.2 | 2 |
 
-当前表内合计 157 个端点（按各域小节登记的端点条数计，含 env / 标签 / 大厅迁移等子表）；其中 P1 基础三段（Agent 身份 / namespace 隔离 / 区服权威）共 45 个，第二版全量规划仍以各规格为准。
+当前表内合计 99 个端点（按各域小节登记的端点条数计，含 env / 标签 / 大厅迁移等子表）；原表 157 个中已移除配置中心 17 / 文件资产 14 / 交付编排 27，共 58 个端点（配置文件、文件资产、变更单、覆盖集等相关路由均已删除，不再对外提供）。P1 基础三段（Agent 身份 / namespace 隔离 / 区服权威）共 45 个，第二版全量规划仍以各规格为准。
 
 ### Agent 身份（P1 · 0.21.x，真源 [v2-agent-identity.md](specs/v2-agent-identity.md) §5）
 
@@ -166,7 +161,7 @@ agent 面：
 |---|---|---|
 | POST | `/admin/v2/server-placement-transfers` | 申请变更 server 归属（**经统一审批**：`202` + 票据，批准后由 worker 原子落库）：body `{serverId,target:{kind,id}\|null,reason}`，`target.kind` 仅 `lobby_cluster` / `zone`，`target:null` 解除大厅归属转未分配；只受理「未分配→大厅」「Zone→大厅」「大厅→Zone」「大厅→未分配」四种，Zone→Zone 仍走既有换区工单、未分配→Zone 仍走首次分配，集合外 → 409。**这是大厅归属的单服入口**（一次一台、`serverId` 为业务字符串）；批量场景可继续用 `POST /admin/v2/server-assignments` 的 `target.kind=lobby_cluster`，该端点会把数字 `serverIds` 逐台转发到这里，两者语义与审计口径完全一致 |
 
-env 展示维度（FR-178 · P8 · 0.28.x）：纯展示 / 过滤维度，不参与隔离 / 调度 / 配置作用域链；映射整体替换、一个 namespace 至多属一个 env。
+env 展示维度（FR-178 · P8 · 0.28.x）：纯展示 / 过滤维度，不参与隔离 / 调度；映射整体替换、一个 namespace 至多属一个 env。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
@@ -272,112 +267,14 @@ agent 面：
 
 > 保留期等设置走运维设置域端点（`archive.*` 键已入 `/admin/v1/settings` 白名单，≥7 天守卫，**【已实现·FR-151】**）；冷查询参数 `includeArchived=true`（强制时间范围 ≤ `archive.cold-query-max-days` 默认 31、归档不可达 503、应用层归并去重保热侧；**归档侧读取按次绑定 30 分钟期限**——归档连接带秒级运行期预算，冷查询是无 LIMIT 的全区间读、必须豁免，否则「可能较慢」的承诺会被秒级掐断）已挂各查询域端点 `/audits`、`/admin/v2/{metrics/series,sched-decisions,health/snapshots,connections,messages}`（§4.4 跨域契约，**【已实现·FR-152】**），均不在 `/archive/*` 下。归档到同实例独立 database `beacon_archive`（或独立 DSN）走双连接应用层搬运 + sha256 校验门（[ADR-0066](adr/0066-hot-cold-archive-dual-connection.md)）。前端页面接真（归档清理块 / 冷查询「包含归档」勾选 / 设置页归档策略）随后续版本。
 
-### 配置中心 V2（P7 · 0.27.x，真源 [v2-config-center.md](specs/v2-config-center.md) §5）
+### 已移除域：配置中心 / 文件资产 / 交付编排（含覆盖集）
 
-| 方法 | 路径 | 用途 |
-|---|---|---|
-| GET | `/admin/v2/config-files` | 配置文件分页列表 **【已实现·FR-160/161】** |
-| POST | `/admin/v2/config-files` | 创建配置文件（格式 / schema / 敏感路径） **【已实现·FR-160/161】** |
-| GET | `/admin/v2/config-files/{id}` | 文件元数据 + 各层覆盖概览 **【已实现·FR-160/161】** |
-| PATCH | `/admin/v2/config-files/{id}` | 更新描述 / schema / 敏感路径 **【已实现·FR-160/161】** |
-| DELETE | `/admin/v2/config-files/{id}` | 移入回收站（软删除，版本链保留） **【已实现·FR-160/161】** |
-| GET | `/admin/v2/config-files/trash` | 回收站分页列表 **【已实现·FR-160/161】** |
-| POST | `/admin/v2/config-files/{id}/restore` | 从回收站恢复（名称被占用 409） **【已实现·FR-160/161】** |
-| POST | `/admin/v2/config-files/{id}/purge` | 彻底删除（物理删除连带版本链，原因必填） **【已实现·FR-160/161】** |
-| GET | `/admin/v2/config-files/{id}/scopes` | 各层贡献链概览 **【已实现·FR-160/161】** |
-| GET | `/admin/v2/config-files/{id}/versions` | 某链版本列表 **【已实现·FR-160/161】** |
-| GET | `/admin/v2/config-versions/{versionId}` | 版本详情（内容脱敏） **【已实现·FR-160/161】** |
-| POST | `/admin/v2/config-files/{id}/versions` | 保存新版本（语法 / schema 校验 + 并发守卫） **【已实现·FR-160/161】** |
-| POST | `/admin/v2/config-versions/{versionId}/rollback` | 回退（生成内容等于历史版本的新版本） **【已实现·FR-160/161】** |
-| DELETE | `/admin/v2/config-files/{id}/scopes/{scopeLevel}/{scopeRefId}` | 撤销某层贡献（生成 removal 版本） **【已实现·FR-160/161】** |
-| POST | `/admin/v2/config-files/{id}/validate` | 只读校验（不落库不审计） **【已实现·FR-160/161】** |
-| GET | `/admin/v2/config-files/{id}/effective` | 有效配置预览（五层合并 + 逐键来源） **【已实现·FR-160/161】** |
-| GET | `/admin/v2/config-files/{id}/diff` | 版本间 / 层间 / 目标间键级 diff **【已实现·FR-160/161】** |
+配置中心 V1 与 V2（配置文件、作用域覆盖链、版本与回收站、有效配置预览、敏感配置明文）、文件树与文件资产（清单上报、检索、比对、预览与差异、敏感规则、`asset-rescan` / `asset-read`）、交付变更单与编排（变更单、批次灰度、观察窗、回滚记录、已交付版本、`/beacon/v2/agent/delivery/*`、`/beacon/v2/stream/delivery/*`）以及覆盖集，已随配置能力移除**整体从控制面删除**。
 
-> 本域**无 agent 面端点**：配置下发 / 生效 / 灰度全部归交付编排域（变更单）。合并语义为键级深合并（标量覆盖 / map 深合并 / list 整替 / null 删键，spec §4.1）；schema 用 JSON Schema Draft 2020-12 子集（`santhosh-tekuri/jsonschema/v6`）做部分校验（required 仅 namespace 基线层强制）；敏感值 write-only（读出口统一 `__BEACON_MASKED__`、保存占位符回填 head 明文）；`/configs` 页面接真随 0.27.1。
-
-### 文件资产 V2（P8 · 0.28.x，真源 [v2-file-assets.md](specs/v2-file-assets.md) §5）
-
-agent 面：
-
-| 方法 | 路径 | 用途 |
-|---|---|---|
-| POST | `/beacon/v2/agent/assets/manifest` | 上报文件清单（增量 / 全量分片，摘要校准） |
-| POST | `/beacon/v2/agent/assets/content` | 回传单文件内容（响应 `asset-read` 命令） |
-
-管理面：
-
-| 方法 | 路径 | 用途 |
-|---|---|---|
-| GET | `/admin/v2/assets` | 资产搜索分页（路径 / 扩展名 / 哈希组合条件） |
-| GET | `/admin/v2/assets/scan-status` | 每服扫描概要（摘要 / 文件数 / 耗时） |
-| GET | `/admin/v2/assets/compare` | 跨服同路径哈希分组比对 + 缺失服列表 |
-| POST | `/admin/v2/assets/rescan` | 批量下发重扫命令 |
-| POST | `/admin/v2/assets/preview` | 直接读取 `{serverId,path,reason?}` 指定的文件资产；敏感路径仍需 reason；返回正文/截断/二进制元数据，service 先写元数据审计 **【FR-164/ADR-0093】** |
-| POST | `/admin/v2/assets/preview/approval-requests` | 兼容旧路径名，直接读取 `{serverId,path,reason?}`，返回同 preview 响应，不创建审批 **【FR-164/ADR-0093】** |
-| POST | `/admin/v2/assets/preview/grants/{grantId}/consume` | 兼容旧 grant 路径，body `{commandId,reason?}` 通过命令定位路径并重新 direct 读取；`grantId` 不作授权依据 **【FR-164/ADR-0093】** |
-| POST | `/admin/v2/assets/diff` | 直接比较 `{left:{serverId,path},right:{serverId,path},reason?}`，返回差异两侧正文与哈希；敏感路径仍需 reason，审计只记目标与比较元数据 **【FR-164/ADR-0093】** |
-| POST | `/admin/v2/assets/pair-read/approval-requests` | 兼容旧路径名，直接执行双侧文件差异读取并返回 diff 响应；敏感路径仍需 reason，不创建两份审批 **【FR-164/ADR-0093】** |
-| POST | `/admin/v2/assets/pair-read/grants/{grantId}/consume` | 兼容旧 pair grant 路径，body `{commandId,reason?}` 定位两侧目标并 direct 比较；仅返回 `{identical,changed,unsupported,left:{serverId,path,sha256,size},right:{...}}` 元数据摘要 **【FR-164/ADR-0093】** |
-| GET | `/admin/v2/assets/sensitive-rules` | 敏感路径规则清单 |
-| PUT | `/admin/v2/assets/sensitive-rules` | 整体替换敏感路径规则（审计） |
-
-> 下行命令 `asset-rescan` / `asset-read` 经既有长轮询命令通道，非独立端点。
-
-### 交付编排 V2（P9 · 0.29.x，真源 [v2-delivery-orchestration.md](specs/v2-delivery-orchestration.md) §5）
-
-管理面 `/admin/v2/change-orders`：
-
-| 方法 | 路径 | 用途 |
-|---|---|---|
-| POST | `/admin/v2/change-orders` | 创建 draft 变更单（含扫描目录范围 scanDir）；请求体可携带 `configChanges` **一次成型**写入配置变更项（与 PATCH 同语义，`configFromVersionId` 由服务端按 ADR-0071 计算；任一配置项非法则整单不落） |
-| GET | `/admin/v2/change-orders` | 变更单列表 |
-| GET | `/admin/v2/change-orders/{id}` | 详情（单 + items + 批次概要） |
-| PATCH | `/admin/v2/change-orders/{id}` | 编辑（approved 编辑触发回 draft） |
-| DELETE | `/admin/v2/change-orders/{id}` | 创建 draft 删除统一审批申请，返回 `202 + approvalRequestId` |
-| POST | `/admin/v2/change-orders/{id}/diff-scan` | 同步读最新快照重算差异返回 items；重扫另设（复用文件资产域 asset-rescan） |
-| GET | `/admin/v2/change-orders/{id}/impact` | 影响预览（汇总 + 逐目标分页） |
-| POST | `/admin/v2/change-orders/{id}/submit` | 冻结变更单并创建唯一统一审批申请（**两步在同一事务内**：原因必填，缺则 `400 approval_reason_required`；须带 `Idempotency-Key`，缺或非法则 `400 INVALID_PARAM`），返回 `202 + approvalRequestId`。建申请失败时**单仍为 `draft`**（不被冻结、无审批申请与提审计残留），补上幂等键后可原样重试。`pending_approval` 单在**无未终结（`pending`/`executing`）审批申请**时可重提自愈（补建申请）；仍有未终结申请时重提回 `409 illegal_state`（FR-259） |
-| POST | `/admin/v2/change-orders/{id}/withdraw` | 旧入口，统一返回 `403`；创建人应调用对应统一审批申请的 withdraw |
-| POST | `/admin/v2/change-orders/{id}/approve` | 旧第二步审批入口，统一返回 `403`；审批决定只能在审批中心完成 |
-| POST | `/admin/v2/change-orders/{id}/reject` | 旧入口，统一返回 `403`；审批人应调用对应统一审批申请的 reject |
-| POST | `/admin/v2/change-orders/{id}/pause` | 人工暂停 |
-| POST | `/admin/v2/change-orders/{id}/resume` | 创建继续灰度审批申请，返回 `202 + approvalRequestId`；批准 worker 执行冻结的 mode / reason |
-| POST | `/admin/v2/change-orders/{id}/cancel` | 紧急终止（原因必填）。除未开始的 `pending` 目标置 `skipped` 外，**在途目标（`pushing` / `pushed` / `activating`）一并收口为 `failed`** 并落「已紧急终止」脱敏原因（保留 `pushed_at` 以维持回滚资格），承载它们的活动批（`running` / `observing` / `awaiting_confirm`）同样收 `skipped` + `finished_at`；收口计数进审计 `detail.settled`（FR-260） |
-| POST | `/admin/v2/change-orders/{id}/batches/{batchNo}/confirm` | 创建推进门审批申请，返回 `202 + approvalRequestId`；批准 worker 核对冻结批和目标状态后执行 |
-| POST | `/admin/v2/change-orders/{id}/rollback` | 创建整单回滚审批申请，返回 `202 + approvalRequestId`；批准 worker 事务内执行。**单已在 `rolling_back` 时同端点即回滚重试**（原因必填；只重置失败目标重推，不重做配置版本回退、不改单主状态）；单内无失败目标时拒绝 `400 no_failed_rollback_target` |
-| POST | `/admin/v2/change-orders/{id}/rollback/finish` | 残留失败时人工结束回滚 |
-| POST | `/admin/v2/change-orders/{id}/rollback/targets` | 目标级（子集）回滚审批申请（FR-270）：体 `{reason, serverIds}`（原因必填、目标去重后上限 1000、必须都曾推送过）。只回滚选中目标的**文件**，**配置版本不回退**、单主状态不变；选中集合覆盖全部可回滚目标时执行期回落整单回滚（含配置回退）。拒绝：越界目标 `400 invalid_rollback_target`、选中目标在途 `409 rollback_in_progress`（申请期与执行期两道守卫，执行期为逐台 CAS）——均**整单拒绝**，不部分执行 |
-| GET | `/admin/v2/change-orders/{id}/rollback-records` | 回滚动作记录（FR-271）：倒序返回每次整单 / 子集 / 重试动作的 `{id, kind, reason, operator, configRolledBack, targetCount, createdAt, targets:[{serverId, result, error}]}`；与审计同事务写入、`recordId` 互指。人工「结束回滚」是收单动作、不落记录（只写审计） |
-| GET | `/admin/v2/change-orders/{id}/targets` | 目标分页（批次 / 状态过滤）；每行附 `deliveredVersion` = 该服当前交付版本（FR-271，`{serverId, orderId, orderTitle, activatedAt}`，无记录为 `null`）。响应顶层另有 `rollbackEligibleCount` = 本单**可回滚目标数**（曾推送）；它与 `total`（含从未推送的台）不同，是界面「全选等价整单回滚」判定的基数，用 `total` 判会与执行期语义相反 |
-| GET | `/admin/v2/change-orders/delivered-versions` | 批量查各服当前交付版本（FR-271）：`serverIds` 逗号分隔、必填、上限 100（缺参 `400 missing_server_ids`、超限 `400 too_many_server_ids`）；口径 = 该服最近一条 `activated` 且未被回滚的目标记录所属变更单。**无交付记录的服不回行**（由调用方展示「无交付记录」） |
-| GET | `/admin/v2/change-orders/{id}/observe` | 当前批观察窗数据（健康 / TPS / 告警） |
-| GET | `/admin/v2/change-orders/{id}/events` | SSE 实时进度 |
-| GET | `/admin/v2/change-orders/{id}/items/{itemId}/file-diff` | 旧变更项正文预览入口，固定 `409 operation_requires_approval` |
-
-> 文件内容结果只能经 FR-209 批准后的命令与一次性 grant 返回；旧 file-diff 不再下发 `asset-read`、不再写内容查看审计。双文件 diff 的受控结果契约尚未接入前保持失败关闭。
-
-**观察窗与生效方式的组合防呆（FR-265）**：创建（`POST /change-orders`）与编辑（`PATCH /change-orders/{id}`）的策略字段里，`observeWindowSec` 除取值范围 `1~86400` 外另有一条组合约束——`activationMethod=restart` 且 `unhealthyRateThresholdPercent > 0` 时 `observeWindowSec` 必须 **≥ 90**（`restartHealthWarmup`，重启预热宽限），否则 `400 invalid_param`。原因是 restart 目标在重启预热期内被整体排除出健康恶化评估，观察窗短于 90s 会让该目标在**整段**观察窗里都被排除，健康恶化熔断恒不触发（分母恒为 0），而界面完全看不出「配了但永不生效」。关闭健康恶化阈值（设为 0）或改用 `push_only` / `hot_reload` 生效方式时短观察窗不受此约束（无重启预热期 / 熔断本就不评健康）。
-
-**交付申请票据（FR-249）**：上表中六类申请入口——`DELETE /change-orders/{id}`、`/submit`、`/resume`、`/batches/{batchNo}/confirm`、`/rollback`、`/rollback/finish`——的 `202` 票据统一为 `{approvalRequestId, status, operationKey, orderId, impactSummary}`（规格见 [delivery-mcp-tools](specs/delivery-mcp-tools.md) §3.6）。`operationKey` 为**本面键名**，MCP 侧同值为 `operation`（既有键名两侧都不变，只新增后两键）。`orderId` 是票据归属的变更单号（六类交付申请恒有）。`impactSummary` 为**对象** `{targetCount, batchCount, payloadFiles, payloadConfigs}`，取值是**创建申请那一刻**的即时读数：只统计当前落库的 targets / batches 行与 items（`file_diff` / `config_change` 分计），故 draft 阶段的提交与删除两类计数为 0（目标与批次要等启动才固化），计数为 0 时保留 0 而不省略键。该摘要**不写入冻结 payload**，不随后续推进漂移——需要最新影响面请读 `GET /change-orders/{id}/impact`。
-
-agent 面 `/beacon/v2/agent/delivery`（命令经既有长轮询通道下发）：
-
-| 方法 | 路径 | 用途 |
-|---|---|---|
-| GET | `/beacon/v2/agent/delivery/orders/{id}/upload-manifest` | 模板源拉取待上传 blob 清单 |
-| GET | `/beacon/v2/agent/delivery/orders/{id}/manifest` | 目标拉取本服文件清单（含普通文件差异与配置冻结工件） |
-| POST | `/beacon/v2/agent/delivery/orders/{id}/result` | 阶段回执（upload / push / activate / rollback） |
-
-> 目标 manifest 的 `files[]` additive 字段 `sourceKind` 取 `file_diff` / `config_artifact`，分别标记普通文件差异与配置冻结渲染工件；旧 Agent 对缺失字段按 `file_diff` 兼容，当前 Agent 对未知值 fail-closed。`configs` 保留为历史兼容字段且恒为空数组。含配置项时，控制面会校验预期配置路径集合与该目标冻结工件完全一致，缺任一工件返回 `409 config_artifact_missing`，不下发残缺清单；混合单同一路径同时出现普通文件差异与配置工件时，以 `config_artifact` 为准，保证每路径只下发一次。`hot_reload` 仅把 `config_artifact` 路径集合交给 Agent 既有配置变更回调，回调摘要按通知时磁盘实际状态确定；无配置工件成功 no-op，普通文件与 JAR 仅落盘。其 activate 回执状态机固定为：success→命令 `done`→目标 `activated`，failed→命令 `failed`→目标 `failed`，命令 `expired`→目标 `failed`，`pending` / `fetched` 超过 `activateTimeoutSec`→目标 `failed` 且控制面尽力将命令置 `expired`。
-
-流式数据面 `/beacon/v2/stream/delivery`：
-
-| 方法 | 路径 | 用途 |
-|---|---|---|
-| HEAD | `/beacon/v2/stream/delivery/blobs/{sha256}` | blob 存在性 / 就绪查询（去重与断点判断） |
-| PUT | `/beacon/v2/stream/delivery/blobs/{sha256}` | 模板源流式上传（服务端校验 sha256） |
-| GET | `/beacon/v2/stream/delivery/blobs/{sha256}` | 目标流式下载（Range 断点续传） |
+- 以上路由全部不再注册，请求返回 404（不是开关关闭态的只读保留，而是没有该能力，也没有重新开启的开关）。
+- 对应的 agent 命令类型（`asset-rescan` / `asset-read` / `delivery_push` / `delivery_activate` 等）与 MCP 工具（`beacon.config.*` / `beacon.files.*` / `beacon.assets.*` / `beacon.delivery.*` / `beacon.override-sets.*`）同步移除。
+- 连带的反向抓取、拓印、可逆操作与 git 导出配置镜像也已移除。
+- 数据库旧表不自动 DROP；配置 / 文件 / 交付由 JianManager 或其他外部配置系统承担，历史接口契约见各历史规格（仅作追溯）。
 
 ### 审批中心（P10 RC · v1.1.0，真源 [dangerous-operation-approval-core.md](specs/dangerous-operation-approval-core.md) §7 + [approval-center.md](specs/approval-center.md) §3.1）
 
@@ -433,35 +330,9 @@ agent 面 `/beacon/v2/agent/delivery`（命令经既有长轮询通道下发）�
 
 > 命令历史与后续状态查询复用 Legacy `GET /admin/v1/commands?namespace=&serverId=&type=bc-directory-resync&status=`（[API-v1-legacy](API-v1-legacy.md)），响应投影不含 `payload`。
 
-### 配置下发数据导出与只读网关（FR-285，真源 [config-delivery-feature-gate](specs/config-delivery-feature-gate/spec.md) §9）
+### 配置下发数据导出与只读网关（已移除）
 
-配置下发能力关闭后（`features.config-delivery.enabled=false`，默认），四组业务路由不注册。此时仍有两个面可用：
-
-| 方法 | 路径 | 用途 |
-|---|---|---|
-| POST | `/admin/v1/export/config-delivery` | 全量数据导出（**不随开关消失**）：`{include?: ["config","file-assets","delivery","override-sets"], format?: "bundle"\|"ndjson"}` → 流式 `tar.gz`（或 `ndjson.gz`）。含全部历史版本、内容按 sha256 寻址去重、保留 `created_by`/`created_at`；敏感值**原样导出**（迁移用途）。要求 `management.direct` 能力，写审计 `export.config-delivery`（detail 含分组 / 行数 / 字节数，**不含正文**）。收集阶段在单个只读快照事务内完成，失败回正常 JSON 错误体；写出阶段失败只记日志。 |
-| GET | 配置下发四组的只读子集 | 关闭态且 `features.config-delivery.read-only-gateway=true`（默认）时注册，用于审计追溯：`/admin/v1/configs*`、`/admin/v1/files*`、`/admin/v1/override-sets*`、`/admin/v2/config-files*`、`/admin/v2/config-versions/{id}`、`/admin/v2/assets`（搜索 / 扫描概要 / 比对）、`/admin/v2/change-orders*`（单据 / 影响 / 目标 / 观察窗 / 事件 / 回滚记录 / 已交付版本）、`/admin/v2/assets/sensitive-rules`。**所有 `POST`/`PUT`/`PATCH`/`DELETE` 在这些前缀上一律 404**（不是 403，也不是 chi 默认的 405）。 |
-
-导出包结构（`format=bundle`，`manifest.json` 置于 tar 首位以便流式读取先拿到元信息）：
-
-```
-manifest.json                     # formatVersion / exportedAt / beaconVersion / include / format /
-                                  # groups[].tables[]（表名·路径·行数）/ contents[]（sha256·路径·字节数）/
-                                  # contentCount / contentBytes / rowCount / note
-config/config_file.ndjson
-config/config_layer_version.ndjson
-config/contents/<sha256>           # 原始内容，按内容自身 sha256 命名，天然去重
-file-assets/file_asset.ndjson
-delivery/change_order.ndjson
-delivery/change_order_item.ndjson
-delivery/delivery_config_artifact.ndjson
-override-sets/file_override_set.ndjson
-override-sets/file_override_set_revision.ndjson
-```
-
-行一律按主键升序、tar 条目 `ModTime` 固定为零值，故同内容两次导出可逐字节比对。`format=ndjson` 时每条记录自带 `kind`（`manifest`/`row`/`content`）与 `group`/`table`，`gzcat | head` 即可检视。
-
-> 覆盖边界（spec §9.1 未列出，故本实现**不**导出）：Legacy v1 配置源层 `config_item` / `config_revision` 与文件树 `file_object` / `file_revision`。它们与 V2 配置中心是两代不同真源；若需迁移这部分历史，须先在 spec 补明包结构，否则 JM 侧导入器会拿到未定义数据。
+原 `POST /admin/v1/export/config-delivery` 导出端点与 `features.config-delivery.read-only-gateway` 只读网关已随配置能力移除整体删除；`features.config-delivery.*` 开关本身也已不存在。历史数据如需迁移或归档，由部署方按自身运维流程处理，数据库旧表不自动 DROP。详见[退役记录](specs/config-delivery-feature-gate/spec.md)。
 
 ## 契约治理
 
@@ -498,12 +369,13 @@ token 端点按 RFC 6749 §5.2 回写错误码，且与 `mcp.token.denied` 审�
 - **校验失败口径一致**：前缀不合规、secret 不匹配、客户端已吊销一律回 `401` 且不区分内部原因（防枚举探测）。
 - **生产必须 HTTPS**：直连模式下 secret 本身即长期凭据（不再有 15 分钟自然过期），泄露即可长期使用，故**生产环境必须经 HTTPS 反向代理**；`mcp.allow-insecure-internal: true` 的明文直连仅限内网 / 回环部署（见 [OPERATIONS](OPERATIONS.md) §9）。
 
-当前 `automation` profile 还可发现显式审批工具：配置的删除与批量删除/启停、文件创建/导入/发布/回滚/删除/批量删除/启停、覆盖集发布/回滚/删除，以及资产预览和消息正文的审批申请。常规模式下，需审批的工具只创建审批申请并返回 `{approvalRequestId,status}`；不会直接执行领域操作、构造 permit 或代理文件路径。资产预览与消息正文的消费工具仍核验原申请主体、冻结目标和一次性 grant，但响应固定只返回消费状态，绝不回吐敏感正文。`observer` 不可发现这些工具。
+当前 `automation` profile 还可发现显式审批工具（如消息正文读取申请等）。原配置删除 / 批量删除与启停、文件创建 / 导入 / 发布 / 回滚 / 删除 / 批量操作、覆盖集发布 / 回滚 / 删除、资产预览，以及反向抓取与拓印相关 MCP 工具已随配置能力移除整体删除。常规模式下，需审批的工具只创建审批申请并返回 `{approvalRequestId,status}`；不会直接执行领域操作、构造 permit 或代理文件路径。保留的敏感正文消费工具仍核验原申请主体、冻结目标和一次性 grant，但响应固定只返回消费状态，绝不回吐敏感正文。`observer` 不可发现这些工具。
 
 **管理领域工具（FR-289～294）**：在完整装配下，`tools/list` 按角色、功能开关和生产策略给出实际可见工具与类型化参数，获取完整清单必须读取所有游标页；不以首 100 条作为全集。按[覆盖清单](specs/mcp-management-coverage.md)核对管理方法、工具及明确受限原因。`beacon.invocations.own.*` 和 `beacon.approvals.own.*` 默认只查询当前客户端本人的记录；排障专用的全局只读工具 `beacon.invocations.list/get`、`beacon.approvals.list/get` 仅对 `automation` 开放，必须填写 `reason` 并写审计，只返回脱敏投影，不代替管理台完整记录。`beacon.metadata.envs.*` 只管理展示分组，`beacon.trust.namespace.*` 才处理跨空间授权。目标按稳定主键、编码及服务器复合身份定位，不能使用显示名，也不会使用管理台页眉的隐式状态。
 
-`beacon.agent.settings.get` 给出目标确认串和配置来源；普通整批写用 `beacon.agent.settings.update`，涉及危险键时整批走 `beacon.agent.settings.update-dangerous`，不能下发接入地址、身份或凭据。`beacon.transfer.*` 处理受控的反向抓取、拓印和同步任务，与可选的配置交付工具分开；查询不透传文件内容、日志、消息正文或一次性授权。`beacon.config.files.*`、`beacon.config.versions.*` 是 V2 定稿链，与旧配置发布操作不同。回收、恢复、彻底清理、版本回退在 MCP 中使用独立的审批操作，常规模式先冻结目标和版本；开发模式仍复核同一批事实。
-**自有审批视图两档投影（FR-249）**：`beacon.approvals.own.list` / `own.get` 投影审批申请（`own.withdraw` 与 `approve` / `reject` 沿用列表档）。**列表档**为轻量：`{approvalRequestId, status, operation, resultRef, createdAt, expiresAt, failureSummary, finishedAt}`，其中失败摘要按 **200 字符**截断（列表一次可能回多行）。**详情档**（`own.get`）在列表档之上补完整失败摘要、`rejectReason`、`decisionReason`、`approvedBy`、`decidedAt`、`approvedAt`、`executedAt`、`finishedAt`——各时间字段**有值即返**（无值回空串），不组装数组，由客户端按字段名自行解读时序。失败摘要取自 `FailureSummary`（缺失时退回 `FailureReason`），已按 [ADR-0057](adr/0057-surface-desensitized-errors.md) 脱敏，原样透出。两档都**不投影**审批申请的 `impactSummary` / `safeSummary` 文本列——那会与交付票据的 `impactSummary` 对象同名两型（见交付编排 V2 的票据段）。机器主体仍只可见自己创建的申请（服务端强制注入 `RequesterType` / `RequesterID`）。
+`beacon.agent.settings.get` 给出目标确认串和配置来源；普通整批写用 `beacon.agent.settings.update`，涉及危险键时整批走 `beacon.agent.settings.update-dangerous`，不能下发接入地址、身份或凭据。`beacon.transfer.*` 只保留受控的文件同步任务（反向抓取与拓印工具已随配置能力移除）；查询不透传文件内容、日志、消息正文或一次性授权。原 `beacon.config.files.*`、`beacon.config.versions.*` 等配置与文件资产工具已整体删除。回收、恢复、彻底清理在 MCP 中使用独立的审批操作，常规模式先冻结目标；开发模式仍复核同一批事实。
+
+**自有审批视图两档投影（FR-249）**：`beacon.approvals.own.list` / `own.get` 投影审批申请（`own.withdraw` 与 `approve` / `reject` 沿用列表档）。**列表档**为轻量：`{approvalRequestId, status, operation, resultRef, createdAt, expiresAt, failureSummary, finishedAt}`，其中失败摘要按 **200 字符**截断（列表一次可能回多行）。**详情档**（`own.get`）在列表档之上补完整失败摘要、`rejectReason`、`decisionReason`、`approvedBy`、`decidedAt`、`approvedAt`、`executedAt`、`finishedAt`——各时间字段**有值即返**（无值回空串），不组装数组，由客户端按字段名自行解读时序。失败摘要取自 `FailureSummary`（缺失时退回 `FailureReason`），已按 [ADR-0057](adr/0057-surface-desensitized-errors.md) 脱敏，原样透出。两档都**不投影**审批申请的 `impactSummary` / `safeSummary` 文本列，避免与领域票据同名两型。机器主体仍只可见自己创建的申请（服务端强制注入 `RequesterType` / `RequesterID`）。
 
 **拓扑建树工具（FR-221）**：`automation` 另可发现九个低风险结构写工具——`beacon.topology.bc-clusters.create/update/delete`、`beacon.topology.regions.create/update/delete`、`beacon.topology.zones.create/update/delete`，语义与既有 `/admin/v2` HTTP 端点逐一对齐。与分配/换区等高风险动作**刻意不同**：建树按 FR-220 的「低风险按能力直执」原则**直接执行并写审计**，不产生审批票据。删除非空节点（大区下含小区、小区下含服务器、集群下含大区或已分配代理）按既有约束拒绝。`regions.create` 须 `parentId` = 所属 BC 集群 id，`zones.create` 须 `parentId` = 所属大区 id。`observer` 不可发现写工具。
 
@@ -511,21 +383,15 @@ token 端点按 RFC 6749 §5.2 回写错误码，且与 `mcp.token.denied` 审�
 
 **开发模式（FR-288）**：顶层 `development-mode=true`（及 `GET /admin/v1/system/status` 的 `developmentMode=true`）时，已授权的 MCP 新调用不需人工批准；`GET /admin/v2/mcp/config` 的 `developmentMode` 表示 MCP 实际生效条件（全局开发模式、MCP 启用且未开生产模式），未启用 MCP 时为 `false`。原直执工具不变；原申请工具复用相同输入和返回字段，新受理的记录为 `status=executing`，不产生人工待办。请以 `approvalRequestId` 调用 `beacon.approvals.own.get` 查询终态与 `resultRef` 或 `failureSummary`，不要追加 `approve`，也不要把工具调用成功当作业务已经执行成功。开发免审记录在首次受理和自查时附带 `executionPolicy=mcp.development-mode`，不填造人工批准人或批准时间。仅当原调用方持有有效的开发模式敏感授权时，`own.get` 才额外返回 `sensitiveAccessGrant.grantId` 用于原有消费流程，不返回正文。相同幂等键与相同输入重放不改变记录状态；同键异参拒绝。该策略不处理存量待审单，不影响管理台、API 密钥或观察者权限，详见[开发免审规格](specs/mcp-development-mode.md)。
 
-**生产模式（FR-237）**：`mcp.production-mode=true` 时，`automation` 面隐藏 `critical` 风险等级的全部工具，包括最初的十项：`beacon.approvals.approve` / `.reject`、`beacon.credentials.api-key.create` / `.rotate`、`beacon.lifecycle.namespace.permanent-delete`、`beacon.lifecycle.server.permanent-delete`、`beacon.delivery.order.rollback`、`beacon.system.update.apply` / `.rollback`、`beacon.system.settings.update-dangerous`。被收敛工具对客户端表现为**「工具不存在」**（`tools/call` 返回 `unknown tool`，错误码 `-32602`）而非执行被拒；`low` / `high` 档不受影响，`observer` 集合不变。该开关与 `mcp.allow-approval-decide` 正交但**优先**——生产模式下即使开启审批决定开关，`approve` / `reject` 仍不可发现。工具风险分级与隐藏范围由 `mcpToolCatalog` 单一真源驱动（新增工具无需改代码即自动纳入），详见 [mcp-tool-risk-grading](specs/mcp-tool-risk-grading.md) 与 [mcp-production-mode-gate](specs/mcp-production-mode-gate.md)。
+**生产模式（FR-237）**：`mcp.production-mode=true` 时，`automation` 面隐藏 `critical` 风险等级的工具——`beacon.approvals.approve` / `.reject`、`beacon.credentials.api-key.create` / `.rotate`、`beacon.lifecycle.namespace.permanent-delete`、`beacon.lifecycle.server.permanent-delete`、`beacon.system.update.apply` / `.rollback`、`beacon.system.settings.update-dangerous`（原 `beacon.delivery.order.rollback` 已随配置能力移除）。被收敛工具对客户端表现为**「工具不存在」**（`tools/call` 返回 `unknown tool`，错误码 `-32602`）而非执行被拒；`low` / `high` 档不受影响，`observer` 集合不变。该开关与 `mcp.allow-approval-decide` 正交但**优先**——生产模式下即使开启审批决定开关，`approve` / `reject` 仍不可发现。工具风险分级与隐藏范围由 `mcpToolCatalog` 单一真源驱动（新增工具无需改代码即自动纳入），详见 [mcp-tool-risk-grading](specs/mcp-tool-risk-grading.md) 与 [mcp-production-mode-gate](specs/mcp-production-mode-gate.md)。
 
 `observer` 与 `automation` 均可发现 `beacon.metadata.namespaces.list`、`beacon.topology.snapshot.get`、`beacon.metrics.health.list`、`beacon.metrics.summary.get`、`beacon.metrics.series.query`、`beacon.history.messages.list`、`beacon.history.connections.stats`、`beacon.history.commands.list`、`beacon.history.scheduling-decisions.list`、`beacon.alerts.events.list` 与 `beacon.audit.events.list`。列表均分页或受时间窗约束；消息不返回 payload、玩家标识或 hop 原文，连接仅返回受控元数据或聚合，命令不返回结果正文，告警不返回 detail，审计不返回 detail 与客户端地址。
 
-**通知与诊断排障工具（automation-only，只读 + 必填理由 + 审计）**：`automation` 另可发现 11 个受控查看工具。`beacon.notifications.list` / `beacon.notifications.unread-count` 按观测范围（`envId` / `namespaceId` 可选）及 `type` / `level` / `status` 过滤，返回脱敏通知摘要与未读数，不提供已读状态写入；`beacon.system.logs.recent`、`beacon.system.errors.recent`、`beacon.system.tasks.failures`、`beacon.system.runtime.diagnostic` 仅返回最近 WARN/ERROR 日志摘要（脱敏截断）、失败审计 / 失败 MCP 调用 / 严重通知汇总、归档与反向抓取失败摘要、控制面运行状态与观测快照，不开放原始日志文件或 pprof；`beacon.invocations.list/get` 与 `beacon.approvals.list/get` 提供全局脱敏排障视图；`beacon.messages.payload.view`（`high`）仅在观测范围内受控直读消息正文。全部工具必须填写 `reason`（去空白非空、最多 256 字符；消息正文服务沿用既有 255 字符上限）；成功查看后写审计：通知查询记 `notification.view`，系统诊断与调用流水记 `diagnostic.view`，全局审批记 `approval.view`，消息正文由消息服务记 `message.payload.view`（该既有审计不落正文与原因文本，查看失败不写成功审计）。`observer` 不可发现这些工具。凭据明文、MCP 客户端凭据创建 / 轮换 / 吊销、命名空间 token 签发、一次性 secret 兑换，以及配置下发 / 交付（config delivery）域均不提供新的 MCP 工具。
+**通知与诊断排障工具（automation-only，只读 + 必填理由 + 审计）**：`automation` 另可发现 11 个受控查看工具。`beacon.notifications.list` / `beacon.notifications.unread-count` 按观测范围（`envId` / `namespaceId` 可选）及 `type` / `level` / `status` 过滤，返回脱敏通知摘要与未读数，不提供已读状态写入；`beacon.system.logs.recent`、`beacon.system.errors.recent`、`beacon.system.tasks.failures`、`beacon.system.runtime.diagnostic` 仅返回最近 WARN/ERROR 日志摘要（脱敏截断）、失败审计 / 失败 MCP 调用 / 严重通知汇总、归档失败摘要、控制面运行状态与观测快照，不开放原始日志文件或 pprof；`beacon.invocations.list/get` 与 `beacon.approvals.list/get` 提供全局脱敏排障视图；`beacon.messages.payload.view`（`high`）仅在观测范围内受控直读消息正文。全部工具必须填写 `reason`（去空白非空、最多 256 字符；消息正文服务沿用既有 255 字符上限）；成功查看后写审计：通知查询记 `notification.view`，系统诊断与调用流水记 `diagnostic.view`，全局审批记 `approval.view`，消息正文由消息服务记 `message.payload.view`（该既有审计不落正文与原因文本，查看失败不写成功审计）。`observer` 不可发现这些工具。凭据明文、MCP 客户端凭据创建 / 轮换 / 吊销、命名空间 token 签发、一次性 secret 兑换，以及配置下发 / 交付（config delivery）域均不提供新的 MCP 工具。
 
-**近期与历史（FR-301）**：`beacon.system.logs.recent`、`beacon.system.errors.recent` 和 `beacon.system.tasks.failures` 接受 `lookbackMinutes`（缺省 60，1～10080，0 查保留历史），响应 `window` 标明查询窗口。`window.fromMs` / `toMs` 是 UTC 毫秒闭区间，0 分钟时下界为 `null`。先按时间筛选，再统计和限条。日志 `total`（错误摘要中的 `logTotal`）仅指当前进程有限缓冲内的匹配数。`failedMCPInvocations` 保留混合列表，`mcpInvocations.fail` 和 `mcpInvocations.rejected` 单独限条。任务按归档结束时间或反向抓取终态时间筛选，旧记录分别回退到创建或更新时间；每项 `failureTime`、`timeSource` 指明取值和来源。`beacon.system.runtime.diagnostic` 和 `beacon.system.observability.get` 的 `dbPool` 增加 `sampledAt`、`waitScope=process_lifetime`、`avgWaitMs`，均值基于累计等待统计，不代表当前积压量。
+**近期与历史（FR-301）**：`beacon.system.logs.recent`、`beacon.system.errors.recent` 和 `beacon.system.tasks.failures` 接受 `lookbackMinutes`（缺省 60，1～10080，0 查保留历史），响应 `window` 标明查询窗口。`window.fromMs` / `toMs` 是 UTC 毫秒闭区间，0 分钟时下界为 `null`。先按时间筛选，再统计和限条。日志 `total`（错误摘要中的 `logTotal`）仅指当前进程有限缓冲内的匹配数。`failedMCPInvocations` 保留混合列表，`mcpInvocations.fail` 和 `mcpInvocations.rejected` 单独限条。任务按归档结束时间筛选，旧记录回退到创建或更新时间；每项 `failureTime`、`timeSource` 指明取值和来源。`beacon.system.runtime.diagnostic` 和 `beacon.system.observability.get` 的 `dbPool` 增加 `sampledAt`、`waitScope=process_lifetime`、`avgWaitMs`，均值基于累计等待统计，不代表当前积压量。
 
-**交付只读工具（FR-245）**：`observer` 与 `automation` 均可发现 `beacon.delivery.order.list`、`beacon.delivery.order.get`、`beacon.delivery.targets.list`、`beacon.delivery.impact.get`、`beacon.delivery.observe.get`、`beacon.delivery.events.list`——六个工具风险等级均为 `low`、语义与 `/admin/v2/change-orders` 系列 HTTP 读端点逐一对齐，`mcpToolCatalog` 的 `OperationKind` 留空（只读无审批语义）。返回体一律为**有界投影**、输出键名沿用既有 HTTP 视图字段名：`order.list` 须传 `namespaceId`（**字符串形式的数值 ID，必填**——列表按 namespace 定位；可选 `status` / `createdBy` / `keyword` / `page` / `pageSize`）且只回 `id` / `title` / `status` / `pauseKind` / `createdBy` / `createdAt` / `payloadState` 与 `total`；`order.get` 只回摘要字段与 `targetCounts` / `rollbackCounts` 计数，**不回** `items`（逐文件清单）与 `batches`（批次明细）；`targets.list` / `impact.get` 逐目标分页（`pageSize` 上限 100），`observe.get` / `events.list` 沿用 HTTP 端点的有界条数（不含 SSE 流式语义）。除 `order.list` 外五个工具由 `orderId` 定位；`envId` / `namespaceId` 是**调用者声明的收窄条件**（六个工具的这两个入参都是**字符串形式的数值 ID**，传整数会被协议层按 schema 拒绝），缺省即其可观测的全量范围（与告警处置同口径），服务端按单所属 namespace 判归属：**跨 namespace 的 `orderId` 被拒**，且范围外与不存在共用同一条拒绝文案（不泄露范围外单是否存在）。
-
-**交付组单与止损工具（FR-246 / FR-247）**：`automation` 另可发现五个**直接执行**的交付工具——组单三项 `beacon.delivery.order.create` / `.update` / `.diff-scan`（`low`）、止损两项 `beacon.delivery.order.pause` / `.cancel`（`high`）。五项语义与 `/admin/v2/change-orders` 系列 HTTP 端点逐一对齐，**直接执行并写审计、不产生审批票据**（`mcpToolCatalog` 的 `OperationKind` 留空，故不触发「catalog 等级 ≥ descriptor」约束），因此也不收 `Idempotency-Key`（领域动作自身幂等：建单各建一单、编辑是整组覆盖、重扫是整组替换、暂停/终止有状态机 CAS 守卫）；`observer` 不可发现。`create` 须传 `namespaceId`（**字符串形式的数值 ID**，必填）且必须落在调用者观测范围内，请求体可携带 `configChanges`（键名沿用 HTTP 面 `configScopeKind` / `configScopeId` / `configToVersionId`；`configFromVersionId` 由服务端按 ADR-0071 计算）**一次成型**写入配置变更项，未提供即纯文件单，返回 `{orderId, status}`；`update` 由 `orderId` 定位（`approved` 单编辑会作废审批回 `draft`；`configChanges` 整组替换、传空数组即清空）；`diff-scan` 要求 draft 且已指定模板源，只回**计数聚合** `{add, update, delete, total, snapshotAt}`——逐文件明细在大单（上千差异项）下会撑爆返回体，明细仍走 HTTP 面；`pause` 把 `rolling` 打成 `paused(manual)` 且不打断在途目标；`cancel` 把 `rolling` / `paused` 打成 `cancelled`，`reason` **必填**（与 HTTP 面一致）并入审计与单据。除 `create` 外的四项按 `orderId` 定位、按单所属 namespace 判归属：**跨 namespace 的 `orderId` 与不存在的单共用同一条拒绝文案**（`变更单不存在或不在观察范围内`，不把范围校验变成存在性探针）。
-
-**交付工具的拒绝理由（FR-248）**：交付系全部工具（上述五项直执工具 + 六项申请类工具 `beacon.delivery.order.submit` / `.order.delete` / `.order.resume` / `.order.rollback` / `beacon.delivery.batch.confirm` / `beacon.delivery.rollback.finish`）被拒时不再回硬编码文案，而是回**可区分的中文原因**：领域错误码经 `mcpDeliveryRejectedReasons` 单一映射表转成稳定短语（如 `当前状态不允许该操作` / `未指定黄金模板源，无法扫描文件差异` / `变更单没有任何变更项，无法提交审批` / `当前主体无权执行该操作`，全表见 [delivery-mcp-tools](specs/delivery-mcp-tools.md) §3.5），其中 `illegal_state` 额外拼上**当前状态与目标动作**（便于 AI 直接定位卡点）；未列入表的错误沿用领域错误自带的中文说明，非领域错误回统一兜底文案——**任何分支都不回空文案**。入参侧同样先判：`order.resume` 的 `mode` 只接受 `retry_failed` / `skip_failed`（该字段描述随输入 schema 下发给客户端），`order.cancel` 的 `reason`、`order.create` 的 `namespaceId` 亦在调用领域层之前拒绝（其余入参如 `title` / `batchSizes` 由领域层校验，其拒绝说明经「其他」行原样透出）。两处入参收口（FR-250）：`beacon.delivery.rollback.finish` **不再声明 `reason`**（HTTP 面与 service 均不接受调用方原因，申请原因固定为「结束交付回滚」并已进冻结 payload——此前声明后静默丢弃会让 AI 误以为原因已生效），`beacon.delivery.order.delete` 改用**独立入参类型**（与 `order.submit` 解耦，避免任一方字段变更改到另一方契约）。
-
-**MCP 侧审计来源口径**：机器主体经 MCP 调用交付工具时，审计的来源地址列固定记 **`mcp`**（六项申请类的冻结 payload 同样使用该值）。MCP 工具拿不到调用方的网络地址，该列在 MCP 面表达的是**来源类别**（机器主体经 MCP 直执），而非 IP；人类管理台操作仍记真实来源地址，两者因此可在审计里区分。
+**MCP 侧审计来源口径**：机器主体经 MCP 调用高危工具时，审计的来源地址列固定记 **`mcp`**（冻结 payload 同样使用该值）。MCP 工具拿不到调用方的网络地址，该列在 MCP 面表达的是**来源类别**（机器主体经 MCP 直执），而非 IP；人类管理台操作仍记真实来源地址，两者因此可在审计里区分。
 
 **告警处置工具（直接执行 + 同事务写审计）**：`automation` 另可发现 `beacon.alerts.events.handle`（单条处理）与 `beacon.alerts.events.batch-handle`（按筛选批量处理），二者风险等级均为 `high`，语义与 HTTP 面 `POST /admin/v1/alert-events/{id}/handle` / `POST /admin/v1/alert-events/handle` 一致，**直接执行并写审计、不产生审批票据**（`mcpToolCatalog` 的 `OperationKind` 留空）。约束：目标状态仅 `acknowledged` / `resolved`（其余含空值拒绝）；处理说明 `note` 必填、去空白后为空即拒绝；**单条与批量都受调用者观测范围约束**——批量把范围解析成筛选条件后注入（不越界改行），单条没有筛选条件可注入，故先按 `id` 读出目标再按其 `namespace` 判定，范围外即拒且零写；单条的范围外目标与不存在的目标返回**同一条**拒绝文案（`告警不存在或不在观察范围内`，不泄露目标是否存在）；范围参数缺省即全局范围、范围解析失败即拒（`观察范围无效`）；批量只影响 `status='open'` 的行（与审计同事务，故重复调用幂等，第二次 `affected=0`）；单条返回 `{id,status,handledBy,handledAt}`，批量返回 `{affected}`。`observer` 不可发现这两个工具（只能读 `beacon.alerts.events.list`）。
 

@@ -7,7 +7,7 @@ import (
 )
 
 // httpRequestLabels 请求计数指标（beacon_http_requests_total）的标签顺序：方法 / 路由模板 / 状态码。
-// 路由模板取 chi 的 RoutePattern（如 /admin/v2/config-files/{id}）而**非**真实路径，
+// 路由模板取 chi 的 RoutePattern（如 /admin/v2/servers/{id}）而**非**真实路径，
 // 否则 id / serverId 等高基数取值会瞬间打爆 Prometheus 时序数。
 var httpRequestLabels = []string{"method", "route", "status"}
 

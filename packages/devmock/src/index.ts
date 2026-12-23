@@ -10,9 +10,6 @@ import { lobbyClusterHandlers } from './domains/lobby-cluster'
 import { metricsHealthHandlers } from './domains/metrics-health'
 import { connectionsMessagesHandlers } from './domains/connections-messages'
 import { archiveHandlers } from './domains/archive'
-import { configCenterHandlers } from './domains/config-center'
-import { fileAssetsHandlers } from './domains/file-assets'
-import { deliveryHandlers } from './domains/delivery'
 import { approvalHandlers } from './domains/approval'
 import { notificationHandlers } from './domains/notification'
 import { systemHandlers } from './domains/system'
@@ -57,11 +54,6 @@ export * from './domains/lobby-cluster'
 export * from './domains/metrics-health'
 export * from './domains/connections-messages'
 export * from './domains/archive'
-export * from './domains/config-center'
-export * from './domains/config-engine'
-export * from './domains/config-schema'
-export * from './domains/file-assets'
-export * from './domains/delivery'
 export * from './domains/approval'
 export * from './domains/notification'
 export * from './domains/system'
@@ -98,9 +90,6 @@ export const domainHandlers = {
   metricsHealth: metricsHealthHandlers,
   connectionsMessages: connectionsMessagesHandlers,
   archive: archiveHandlers,
-  configCenter: configCenterHandlers,
-  fileAssets: fileAssetsHandlers,
-  delivery: deliveryHandlers,
   approval: approvalHandlers,
   notification: notificationHandlers,
   system: systemHandlers,

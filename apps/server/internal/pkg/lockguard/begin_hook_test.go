@@ -55,4 +55,4 @@ func TestBeginHookDetectsLockHeldTransaction(t *testing.T) {
 	}
 }
 
-var _ = model.ChangeOrder{} // 保持与 openGuardTestDB 的 model 依赖一致
+var _ = model.AuditLog{} // 保持与 openGuardTestDB 的 model 依赖一致

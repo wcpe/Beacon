@@ -127,7 +127,7 @@ function buildConfig(scenario: MockScenario): MCPConfigView {
     allowMachineRegister: false,
     productionMode: false,
     developmentMode: scenario === 'huge',
-    // 模拟开启配置交付的两种部署；真实页面始终取控制面按角色计算的数量。
+    // 模拟不同部署规模下的工具发现数量；真实页面始终取控制面按角色计算的数量。
     toolCounts: { observer: 110, automation: scenario === 'huge' ? 246 : 248 },
     directMode: false,
   }
@@ -302,16 +302,16 @@ const MCP_INVOCATION_RECIPES: readonly InvocationRecipe[] = [
   {
     minutesAgo: 11,
     clientIndex: 1,
-    toolName: 'beacon.config.publish',
+    toolName: 'beacon.topology.servers.assign',
     executionPolicy: 'approval',
     riskLevel: 'high',
     result: 'ok',
     reason: '',
-    targetDigest: 'namespaceCode=lobby;path=plugins/Essentials/config.yml',
-    argKeys: 'comment:24,namespaceCode:5,path:35',
+    targetDigest: 'serverRowIds=1004;targetKind=zone',
+    argKeys: 'isDefaultEntry:14,reason:24,serverRowIds:8',
   },
   { minutesAgo: 73, clientIndex: 0, toolName: 'beacon.metrics.series.query', riskLevel: 'low', result: 'ok', reason: '', targetDigest: 'serverId=game-1', argKeys: 'serverId:6,windowMinutes:3' },
-  { minutesAgo: 96, clientIndex: 1, toolName: 'beacon.files.create', riskLevel: 'high', result: 'ok', reason: '', targetDigest: 'path=plugins/Beacon/notes.yml', argKeys: 'content:412,path:24', executionPolicy: 'mcp.development-mode' },
+  { minutesAgo: 96, clientIndex: 1, toolName: 'beacon.topology.servers.rezone', riskLevel: 'high', result: 'ok', reason: '', targetDigest: 'serverRowIds=1007;targetKind=zone', argKeys: 'reason:24,serverRowIds:8,targetKind:4', executionPolicy: 'mcp.development-mode' },
   // 生产模式开关为关时的 critical 工具成功行（与下方拒执行互为对照）
   {
     minutesAgo: 132,
@@ -340,19 +340,19 @@ const MCP_INVOCATION_RECIPES: readonly InvocationRecipe[] = [
   {
     minutesAgo: 175,
     clientIndex: 1,
-    toolName: 'beacon.config.rollback',
+    toolName: 'beacon.identity.agent.unbind',
     riskLevel: 'high',
     result: 'fail',
     reason: 'handler_error',
-    targetDigest: 'id=318;namespaceId=1;version=12',
-    argKeys: 'id:2,namespaceId:1,version:2',
-    errorSummary: '回滚目标版本不存在',
+    targetDigest: 'identityId=identity-318',
+    argKeys: 'identityId:20,reason:15',
+    errorSummary: '身份状态不允许解绑',
   },
   // 多轮交互未完成与流水层 panic 属枚举覆盖样例（现网通常不出现，仅用于演示筛选项）
   {
     minutesAgo: 1_620,
     clientIndex: 1,
-    toolName: 'beacon.files.import',
+    toolName: 'beacon.trust.namespace.grant',
     riskLevel: 'high',
     result: 'fail',
     reason: 'input_required',
@@ -396,13 +396,13 @@ const MCP_INVOCATION_RECIPES: readonly InvocationRecipe[] = [
   {
     minutesAgo: 23,
     clientIndex: 2,
-    toolName: 'beacon.files.create',
+    toolName: 'beacon.topology.servers.rezone',
     riskLevel: 'high',
     result: 'rejected',
     reason: 'handler_rejected',
-    targetDigest: 'path=plugins/Bad/config.yml',
-    argKeys: 'content:1180,path:23,reason:18',
-    errorSummary: '目标路径不在运维放行目录内',
+    targetDigest: 'toNamespaceId=2',
+    argKeys: 'note:20,reason:24,toNamespaceId:1',
+    errorSummary: '目标命名空间不存在',
   },
   {
     minutesAgo: 305,
@@ -494,26 +494,26 @@ function parseInvocationTime(url: URL, name: string): number | null {
 // 历史样本各有独立审批记录。按需登记，不因浏览列表就批量生成上千条审批。
 function invocationDetail(row: MCPInvocationItem): MCPInvocationDetail {
   if (!row.approvalRequestId) return row
-  const published = row.toolName === 'beacon.config.publish'
+  const development = row.executionPolicy === 'mcp.development-mode'
   const approval = registerMcpApproval({
     requestId: row.approvalRequestId, operationKey: row.toolName.slice('beacon.'.length),
-    resourceType: published ? 'config' : 'file', resourceId: row.targetDigest,
-    riskLevel: 'high', status: published ? 'executing' : 'failed',
+    resourceType: 'topology', resourceId: row.targetDigest,
+    riskLevel: 'high', status: development ? 'failed' : 'executing',
     requesterType: 'mcp', requesterId: row.clientId, namespaceId: 1,
     safeSummary: row.targetDigest, ageMs: BASE_MS - Date.parse(row.createdAt),
-    resultRef: published ? `config:${row.invocationId}` : undefined,
+    resultRef: development ? undefined : `topology:${row.invocationId}`,
   })
-  if (row.executionPolicy === 'mcp.development-mode') {
+  if (development) {
     // 该样本仅免除人工决定，并没有人工审批人。
     approval.deciderId = approval.deciderType = approval.approvedBy = null
     approval.riskSummary = '开发免审仅适用于授权的 MCP 业务调用'
     approval.timeline = approval.timeline?.map((step) => step.type === 'requested' ? step : {
-      ...step, actorType: 'system', actorId: 'mcp.development-mode', note: '执行时目标文件已存在',
+      ...step, actorType: 'system', actorId: 'mcp.development-mode', note: '执行时目标服务器状态已变化',
     })
   }
   return {
     ...row, executionStatus: approval.status, resultRef: approval.resultRef ?? '',
-    failureSummary: approval.status === 'failed' ? '执行时目标文件已存在' : '',
+    failureSummary: approval.status === 'failed' ? '执行时目标服务器状态已变化' : '',
   }
 }
 

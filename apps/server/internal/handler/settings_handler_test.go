@@ -84,9 +84,9 @@ func TestSettingsListReturnsHotKeys(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("解析响应失败: %v", err)
 	}
-	// 含失联重复提醒间隔和连接钟差告警阈值，口径详见设置服务测试。
-	if len(resp.Items) != 44 {
-		t.Fatalf("应列出 44 个热改项，实际 %d", len(resp.Items))
+	// 35 项：在移除配置交付与相关设置后保留核心热改项，并包含 FR-302 新增项。
+	if len(resp.Items) != 35 {
+		t.Fatalf("应列出 35 个热改项，实际 %d", len(resp.Items))
 	}
 	for _, item := range resp.Items {
 		if item.Dangerous == nil || *item.Dangerous != service.SettingDangerous(item.Key) {

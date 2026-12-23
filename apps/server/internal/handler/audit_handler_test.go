@@ -58,8 +58,8 @@ func newAuditResultRouter(t *testing.T, name string) (chi.Router, *repository.Au
 func seedAuditResult(t *testing.T, repo *repository.AuditLogRepository, result string, at time.Time) {
 	t.Helper()
 	if err := repo.Create(&model.AuditLog{
-		NamespaceCode: "prod", Operator: "alice", Action: model.ActionConfigPublish,
-		TargetType: model.TargetTypeConfig, TargetRef: "prod/__GLOBAL__/app.yml@global:",
+		NamespaceCode: "prod", Operator: "alice", Action: model.ActionServerArchive,
+		TargetType: model.TargetTypeServer, TargetRef: "prod/__GLOBAL__/app.yml@global:",
 		Result: result, CreatedAt: at,
 	}); err != nil {
 		t.Fatalf("写审计失败: %v", err)

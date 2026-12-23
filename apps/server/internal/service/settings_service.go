@@ -353,7 +353,7 @@ func validateSettingValue(meta settingMeta, value string) error {
 }
 
 // settingAuditDetail 组装设置更新审计 detail（json 文本）：仅 key + 新值。
-// 多数 key 白名单不含密钥（auth.* / agent-token / git-export token 绝不进 store），value 直记安全；
+// 多数 key 白名单不含密钥（auth.* / agent-token 等绝不含密钥），value 直记安全；
 // 但含凭据项（如 update.proxy-url，FR-98 见 ADR-0047）的 value 可能含 user:pass，须脱敏后再记。
 func settingAuditDetail(key, value string) string {
 	recorded := value

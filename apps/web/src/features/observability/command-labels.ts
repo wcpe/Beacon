@@ -5,20 +5,12 @@ import type { TFunction } from 'i18next'
 
 /** 后端权威命令类型字面值（筛选下拉 + 文档对齐） */
 export const COMMAND_TYPES = [
-  'ingest-plugins',
   'tail-logs',
-  'resync-config',
   'bc-directory-resync',
   'fs-browse',
   'file-sync-source',
   'file-sync-apply',
   'file-sync-rollback',
-  'asset-rescan',
-  'asset-read',
-  'delivery_upload',
-  'delivery_push',
-  'delivery_activate',
-  'delivery_rollback',
 ] as const
 
 export type CommandType = (typeof COMMAND_TYPES)[number]

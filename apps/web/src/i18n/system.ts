@@ -58,23 +58,13 @@ export const system = {
       'log.level': '日志级别：ERROR / WARN / INFO / DEBUG',
       'debug.lock-db-guard-enabled':
         '「持锁期间 DB 访问」运行时守卫：开启时命中即记 ERROR 日志（不 panic），用于排查死锁与回归验证；默认关',
-      'reverse-fetch.max-file-bytes': '反向抓取单文件内容上限（字节）；超此上限的文件须显式确认才纳入选定集',
       'update.proxy-url':
         '更新出站代理地址（http://host:port 或 https://...，可含 user:pass）；留空=直连。仅作用于控制面更新检查/下载出站，不影响 webhook',
       'update.channel': '更新渠道：stable（仅合法 GA 正式版）',
       'update.auto-check-enabled': '是否启用自动检查更新；false 时不后台轮询、仅手动检查',
       'update.check-interval-hours': '自动检查更新周期（小时）：每隔多少小时查一次有无新版本',
-      'undo.window-hours': '配置操作可撤回时间窗（小时）：下发 / 发布 / 反向抓取超此时长不可撤回（FR-116）',
       'identity.conflict-window-sec':
         '并发身份冲突检测窗口（秒）：窗口内同一 identityId 出现 bootId 往复活跃即判并发双实例并冻结待处置（FR-177）',
-      'delivery.approver-separation-enabled':
-        '变更单审批职责分离：开启时审批人不得是创建人；单管理员部署可关闭（关闭动作入审计）',
-      'delivery.blob-retention-days': '交付中转 blob 保留天数：引用它的变更单全部终结且超此天数未被引用才清理',
-      'delivery.blob-capacity-bytes': '交付中转存储容量上限（字节）：已存量 + 新上传声明大小超限即拒绝新上传',
-      'delivery.upload-concurrency': '交付流式上传全局并发上限（同时进行的 PUT 流数），超限新上传返回 429',
-      'delivery.download-concurrency': '交付流式下载全局并发上限（同时进行的 GET 流数），超限新下载返回 429',
-      'delivery.cleanup-interval-minutes': '交付中转 blob 后台清理周期（分钟）',
-      'delivery.min-agent-version': '交付命令要求的最低 Agent 版本。低于此版本或未上报版本时拒绝下发；留空不校验。',
       'archive.retention-days.metric-sample': '指标批（metric_sample）热库保留天数；到期后归档并从热库删除',
       'archive.retention-days.health-snapshot': '健康快照（health_snapshot）热库保留天数；到期后归档并从热库删除',
       'archive.retention-days.sched-decision': '调度决策（sched_decision）热库保留天数；到期后归档并从热库删除',

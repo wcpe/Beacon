@@ -183,10 +183,10 @@ describe('流水列表：游标分页与边界', () => {
 
 describe('流水列表：六维过滤', () => {
   it('按 tool 精确匹配（含未登记工具名）', async () => {
-    const ok = await list(`?tool=${encodeURIComponent('beacon.files.create')}`)
+    const ok = await list(`?tool=${encodeURIComponent('beacon.topology.servers.rezone')}`)
     expect(ok.items.length).toBeGreaterThan(0)
     for (const row of ok.items) {
-      expect(row.toolName).toBe('beacon.files.create')
+      expect(row.toolName).toBe('beacon.topology.servers.rezone')
     }
 
     const unknown = await list(`?tool=${encodeURIComponent('beacon.ops.undeclared_tool')}`)
@@ -339,13 +339,13 @@ describe('跨页危险视图与执行追溯', () => {
   })
 
   it('列表只给策略和关联标识，详情另给执行状态与脱敏回执，不以受理成功推断完成', async () => {
-    const [row] = (await list('?tool=beacon.config.publish')).items
+    const [row] = (await list('?tool=beacon.topology.servers.assign')).items
     expect(row).toMatchObject({ result: 'ok', executionPolicy: 'approval' })
     expect(row.approvalRequestId).toBeTypeOf('string')
     expect(Object.keys(row).sort()).toEqual(ITEM_FIELDS)
     const { json } = await callJson('GET', `${LIST_PATH}/${row.invocationId}`)
     expect(json).toMatchObject({ ...row, executionStatus: 'executing' })
-    expect(json).toHaveProperty('resultRef', `config:${row.invocationId}`)
+    expect(json).toHaveProperty('resultRef', `topology:${row.invocationId}`)
     const approval = await callJson('GET', `/admin/v2/approval-requests/${row.approvalRequestId ?? ''}`)
     expect(approval.json).toMatchObject({ status: 'executing', requesterType: 'mcp', requesterId: row.clientId })
     expect(Object.keys(json as object).sort()).toEqual([...ITEM_FIELDS, 'executionStatus', 'resultRef', 'failureSummary'].sort())

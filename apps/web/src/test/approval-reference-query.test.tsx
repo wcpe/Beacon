@@ -202,49 +202,25 @@ describe('审批引用只读查询', () => {
     expect(document.body).not.toHaveTextContent('不应显示')
   })
 
-  it.each(['disabled', 'readonly', 'enabled'])('变更单遵守 %s 门禁，跨范围不回显，只展示条目、批次与目标总数', async (mode) => {
+  it('变更单页下线后，变更单引用不再发起查询，只给出只读说明', () => {
     let reads = 0
     api.use(
-      http.get('*/admin/v1/system/status', () => HttpResponse.json({
-        configDeliveryEnabled: mode === 'enabled', configDeliveryReadOnly: mode === 'readonly',
-      })),
-      http.get('*/admin/v2/change-orders/18', () => {
+      http.get('*/admin/v1/system/status', () => {
         reads++
-        return HttpResponse.json({
-          id: 18, namespaceId: 3, status: 'rolling', title: '灰度配置', description: '不应显示',
-          batches: [{}, {}], items: [{ path: '不应显示' }], targetCounts: { pending: 12, activated: 15 },
-        })
+        return HttpResponse.json({})
+      }),
+      http.get('*/admin/v2/change-orders/:id', () => {
+        reads++
+        return HttpResponse.json({})
       }),
     )
     const { client, change } = show({ kind: 'change-order', id: 18, namespaceId: 3 })
-    if (mode === 'disabled') {
-      expect(await screen.findByText(/未开放/)).toBeInTheDocument()
-      expect(reads).toBe(0)
-      return
-    }
-    expect(await screen.findByText('灰度配置')).toBeInTheDocument()
-    expect(screen.getByText('批次数').nextElementSibling).toHaveTextContent('2')
-    expect(screen.getByText('变更项数').nextElementSibling).toHaveTextContent('1')
-    expect(screen.getByText('目标总数').nextElementSibling).toHaveTextContent('27')
-    expect(JSON.stringify(client.getQueriesData({}))).not.toContain('不应显示')
-    change({ kind: 'change-order', id: 18, namespaceId: 8 })
-    expect(await screen.findByRole('button', { name: '重试' })).toBeEnabled()
-    expect(screen.queryByText('灰度配置')).not.toBeInTheDocument()
-  })
-
-  it('全局申请按变更单唯一编号查询并显示实际命名空间，错误编号不回显', async () => {
-    api.use(
-      http.get('*/admin/v1/system/status', () => HttpResponse.json({ configDeliveryReadOnly: true })),
-      http.get('*/admin/v2/change-orders/:id', () => HttpResponse.json({
-        id: 18, namespaceId: 7, title: '历史变更', status: 'completed', batches: [], items: [], targetCounts: {},
-      })),
-    )
-    const { change } = show({ kind: 'change-order', id: 18, namespaceId: null })
-    expect(await screen.findByText('历史变更')).toBeInTheDocument()
-    expect(screen.getByText('命名空间').nextElementSibling).toHaveTextContent('#7')
+    expect(screen.getByRole('status')).toHaveTextContent(/只读查询/)
+    expect(reads).toBe(0)
+    expect(client.getQueryCache().getAll()).toHaveLength(0)
     change({ kind: 'change-order', id: 19, namespaceId: null })
-    expect(await screen.findByText(/无法唯一匹配/)).toBeInTheDocument()
-    expect(screen.queryByText('历史变更')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/只读查询/)
+    expect(client.getQueryCache().getAll()).toHaveLength(0)
   })
 
   it('范围或标识不可靠时不创建查询，也不把多个业务编号拼成一次查询', () => {

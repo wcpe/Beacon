@@ -146,39 +146,6 @@ func applyRuntimeEnv(cfg *Config) {
 	if v := os.Getenv("BEACON_METRICS_ENDPOINT_BEARER_TOKEN"); v != "" {
 		cfg.MetricsEndpoint.BearerToken = v
 	}
-	// git 单向导出（FR-47）：开关布尔显式解析，仓路径 / 远程地址 / 分支字符串覆盖；
-	// 远程凭据为敏感项，仅从 env 注入、不入库 yaml（rule #14）
-	if v := os.Getenv("BEACON_GIT_EXPORT_ENABLED"); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			cfg.GitExport.Enabled = b
-		}
-	}
-	// 配置下发能力总开关（FR-284）：布尔显式解析。
-	// 容器 / e2e 部署常用 env 而不是改挂载进来的 yaml，本项也必须能经 env 打开。
-	if v := os.Getenv("BEACON_FEATURE_CONFIG_DELIVERY_ENABLED"); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			cfg.Features.ConfigDelivery.Enabled = b
-		}
-	}
-	// 关闭态只读网关（FR-285，spec §9.3）：默认 true，故用 LookupEnv 区分「未设」与「显式 false」，
-	// 否则运维无法经 env 把它关掉（Getenv 空串会被当作未设而保留默认值）。
-	if v, ok := os.LookupEnv("BEACON_FEATURE_CONFIG_DELIVERY_READ_ONLY_GATEWAY"); ok {
-		if b, err := strconv.ParseBool(v); err == nil {
-			cfg.Features.ConfigDelivery.ReadOnlyGateway = b
-		}
-	}
-	if v := os.Getenv("BEACON_GIT_EXPORT_REPO_PATH"); v != "" {
-		cfg.GitExport.RepoPath = v
-	}
-	if v := os.Getenv("BEACON_GIT_EXPORT_REMOTE_URL"); v != "" {
-		cfg.GitExport.RemoteURL = v
-	}
-	if v := os.Getenv("BEACON_GIT_EXPORT_REMOTE_BRANCH"); v != "" {
-		cfg.GitExport.RemoteBranch = v
-	}
-	if v := os.Getenv("BEACON_GIT_EXPORT_REMOTE_TOKEN"); v != "" {
-		cfg.GitExport.RemoteToken = v
-	}
 }
 
 // UnmarshalYAML 严格核对开发模式和告警阈值的类型，避免隐式布尔、空值或小数截断改变策略。

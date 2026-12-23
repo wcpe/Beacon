@@ -41,7 +41,17 @@
 
 - **全局开发模式与 MCP 开发免审（FR-288）**：顶层 `development-mode`（或 `BEACON_DEVELOPMENT_MODE`）默认关闭，开启后可让需要开发便利的功能共用同一项目级开关，当前用于免去新 MCP 业务调用的人工审批。全局模式与 MCP 生产模式互斥；保留原有权限检查、请求 ID、执行回执和审计，不生成等待人工裁决的通知。管理台和 API 密钥的审批方式不变。
 
-- **MCP 管理读写（FR-289～294）**：新增 156 个显式工具，涵盖环境与命名空间、实例身份与参数、拓扑与调度、观测与告警、系统维护、配置版本、文件与交付任务。增加管理路由、操作与实际 SDK 注册的双向覆盖检查。按角色和开关返回可见清单；配置交付仍默认关闭。涉及明文、仅人工与跨主体内容的限制见 [管理操作覆盖](docs/specs/mcp-management-coverage.md)。
+- **MCP 管理读写（FR-289～294）**：在既有工具基础上补齐显式管理工具，涵盖环境与命名空间、实例身份与参数、拓扑与调度、观测与告警、系统维护与文件同步（原配置版本、文件资产与交付任务类工具已随配置能力移除）。增加管理路由、操作与实际 SDK 注册的双向覆盖检查。按角色和开关返回可见清单。涉及明文、仅人工与跨主体内容的限制见 [管理操作覆盖](docs/specs/mcp-management-coverage.md)。
+
+### 移除
+
+- **配置能力移除（整体删除，不再保留开关）**：按分层定位（Beacon 仅集群路由控制面，配置 / 文件 / 交付由 JianManager 或其他外部配置系统承担），原 `features.config-delivery` 开关方案的配置能力已从控制面与前端**整体删除**，不再是「默认关闭、可开启」：
+  - **删除域**：配置中心 v1/v2（配置文件、作用域覆盖链、版本、回收站、有效配置预览、敏感配置明文）、文件树与文件资产（清单上报 / 检索 / 比对 / 预览 / 差异 / 敏感规则、`asset-rescan` / `asset-read`）、交付变更单与编排（变更单、批次灰度、观察窗、回滚记录、已交付版本、`/beacon/v2/agent/delivery/*`、`/beacon/v2/stream/delivery/*`）、覆盖集，以及 `features.config-delivery.enabled` 与 `features.config-delivery.read-only-gateway` 配置项与 `POST /admin/v1/export/config-delivery` 导出端点。
+  - **连带删除**：反向抓取（`reverse-fetch`）、拓印（`imprint`）、可逆操作（`reversible-operations`）、git 导出配置镜像（`gitexport`）与配置时间线等相关后端路由、服务、模型与测试。
+  - **前端与 MCP**：管理台删除「交付」大域（`/assets`、`/configs`、`/changes`、`/changes/history`）及其导航、命令面板与门禁开关，现行导航为运维总览 + 全局审批 + 四大域（集群 / 可观测 / 接入与自动化 / 系统）；MCP 侧 `beacon.config.*` / `beacon.files.*` / `beacon.assets.*` / `beacon.delivery.*` / `beacon.override-sets.*` 工具及其审批适配同步移除。
+  - **保留**：Beacon 启动配置（`config.yml`）、Agent 身份 / 拓扑 / 调度 / 健康 / 消息 / 审批 / 通知 / 审计 / 告警、Agent 运行参数下发（`/beacon/v2/agent/settings` 与 `/agent-settings`）、文件同步中心（file-sync）、受限目录浏览（browse）、agent logs。
+  - **数据库**：旧表与历史数据**不自动 DROP**，需要迁移或归档时由部署方按自身运维流程处理；旧配置能力路由请求一律 404。
+  - **文档**：README、`docs/ARCHITECTURE.md`、`docs/PRD.md`（相关 FR 标为已移除、保留历史编号）、`docs/UX.md`、`docs/API.md`、`docs/OPERATIONS.md`、`docs/wiki/*` 与 `docs/specs/config-delivery-feature-gate/spec.md`（改为退役记录）同步更新；已接受 ADR 正文保持不可变。
 
 ### 变更
 

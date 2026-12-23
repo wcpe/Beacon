@@ -23,8 +23,6 @@ func TestSensitiveAccessTargetRejectsUnstableReference(t *testing.T) {
 func TestSensitiveAccessOperationsRequireApproval(t *testing.T) {
 	operations := []string{
 		OperationMessagePayloadRead,
-		OperationSensitiveFileContentRead,
-		OperationSensitiveConfigPlaintextRead,
 	}
 	for _, operation := range operations {
 		if got := capabilityFor(operation); got != "approval.request" {

@@ -32,7 +32,7 @@ func TestMultipleAttachShareSameProbes(t *testing.T) {
 
 	// 一次不持锁的 DB 访问：两份 Watcher 都应观察到（探针被触发）。
 	var n int64
-	if err := db.Model(&model.ChangeOrder{}).Count(&n).Error; err != nil {
+	if err := db.Model(&model.AuditLog{}).Count(&n).Error; err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}
 
@@ -46,7 +46,7 @@ func TestMultipleAttachShareSameProbes(t *testing.T) {
 	// 反向：第二份 Watcher 必须仍按**自己**的 guards 判违规。
 	// 只持有 mu2 时做 DB 访问 → w2 报违规、w1 不报（证明并入观测集不是把两份混为一谈）。
 	mu2.Lock()
-	if err := db.Model(&model.ChangeOrder{}).Count(&n).Error; err != nil {
+	if err := db.Model(&model.AuditLog{}).Count(&n).Error; err != nil {
 		mu2.Unlock()
 		t.Fatalf("持锁查询失败: %v", err)
 	}

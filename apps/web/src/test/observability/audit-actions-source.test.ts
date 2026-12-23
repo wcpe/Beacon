@@ -21,8 +21,8 @@ const GENERATED: readonly string[] = AUDIT_ACTIONS
 describe('审计动作生成物：真源可读性（防空转）', () => {
   it('enums.go 可定位且动作数量在合理量级', () => {
     expect(ENUMS_GO_PATH).toContain('enums.go')
-    // 下限 100：远低于当前真实值（157），但足以在正则 / 路径失配时立刻变红
-    expect(BACKEND_ACTIONS.length).toBeGreaterThan(100)
+    // 下限 50：远低于当前真实值（配置交付动作随域下线后为 98），但足以在正则 / 路径失配时立刻变红
+    expect(BACKEND_ACTIONS.length).toBeGreaterThan(50)
     // 真源自身无重复字面值（重复会让「集合比对」掩盖掉数量差异）
     expect(new Set(BACKEND_ACTIONS).size).toBe(BACKEND_ACTIONS.length)
   })

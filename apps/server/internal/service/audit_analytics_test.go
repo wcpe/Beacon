@@ -43,7 +43,7 @@ func seedAudit(t *testing.T, db *gorm.DB, namespace, action, result string, at t
 	t.Helper()
 	if err := db.Create(&model.AuditLog{
 		NamespaceCode: namespace, Operator: "admin", Action: action,
-		TargetType: model.TargetTypeConfig, TargetRef: "ref",
+		TargetType: model.TargetTypeServer, TargetRef: "ref",
 		Result: result, CreatedAt: at,
 	}).Error; err != nil {
 		t.Fatalf("写审计失败: %v", err)
@@ -57,9 +57,9 @@ func TestAnalyticsAggregatesAndOrders(t *testing.T) {
 	d2 := time.Date(2026, 6, 2, 8, 0, 0, 0, time.UTC)
 	d3 := time.Date(2026, 6, 3, 8, 0, 0, 0, time.UTC)
 	// publish×3（其中 1 失败）跨 d1/d2，assign×2 在 d2/d3 → total=5、ok=4、fail=1。
-	seedAudit(t, db, "prod", model.ActionConfigPublish, model.ResultOK, d1)
-	seedAudit(t, db, "prod", model.ActionConfigPublish, model.ResultOK, d2)
-	seedAudit(t, db, "prod", model.ActionConfigPublish, model.ResultFail, d2)
+	seedAudit(t, db, "prod", model.ActionServerArchive, model.ResultOK, d1)
+	seedAudit(t, db, "prod", model.ActionServerArchive, model.ResultOK, d2)
+	seedAudit(t, db, "prod", model.ActionServerArchive, model.ResultFail, d2)
 	seedAudit(t, db, "prod", model.ActionZoneAssign, model.ResultOK, d2)
 	seedAudit(t, db, "prod", model.ActionZoneAssign, model.ResultOK, d3)
 
@@ -74,7 +74,7 @@ func TestAnalyticsAggregatesAndOrders(t *testing.T) {
 		t.Fatalf("计数错误：total=%d ok=%d fail=%d（期望 5/4/1）", res.Total, res.OKCount, res.FailCount)
 	}
 	// byAction 降序：publish(3) 在 assign(2) 前。
-	if len(res.ByAction) != 2 || res.ByAction[0].Action != model.ActionConfigPublish || res.ByAction[0].Count != 3 {
+	if len(res.ByAction) != 2 || res.ByAction[0].Action != model.ActionServerArchive || res.ByAction[0].Count != 3 {
 		t.Fatalf("byAction 首项应为 publish=3，实际 %+v", res.ByAction)
 	}
 	if res.ByAction[1].Action != model.ActionZoneAssign || res.ByAction[1].Count != 2 {
@@ -100,9 +100,9 @@ func TestAnalyticsAggregatesAndOrders(t *testing.T) {
 func TestAnalyticsNamespaceFilter(t *testing.T) {
 	svc, db := newAuditAnalyticsTestService(t)
 	at := time.Date(2026, 6, 10, 8, 0, 0, 0, time.UTC)
-	seedAudit(t, db, "prod", model.ActionConfigPublish, model.ResultOK, at)
-	seedAudit(t, db, "prod", model.ActionConfigPublish, model.ResultOK, at)
-	seedAudit(t, db, "staging", model.ActionConfigPublish, model.ResultOK, at)
+	seedAudit(t, db, "prod", model.ActionServerArchive, model.ResultOK, at)
+	seedAudit(t, db, "prod", model.ActionServerArchive, model.ResultOK, at)
+	seedAudit(t, db, "staging", model.ActionServerArchive, model.ResultOK, at)
 
 	res, err := svc.Analytics(repository.AuditFilter{
 		Namespace: "prod",
@@ -121,8 +121,8 @@ func TestAnalyticsNamespaceFilter(t *testing.T) {
 func TestAnalyticsDayBucketUTC(t *testing.T) {
 	svc, db := newAuditAnalyticsTestService(t)
 	// 23:30Z 与次日 00:30Z 相隔 1 小时，但 UTC 日不同 → 2 个桶各 1。
-	seedAudit(t, db, "prod", model.ActionConfigPublish, model.ResultOK, time.Date(2026, 6, 1, 23, 30, 0, 0, time.UTC))
-	seedAudit(t, db, "prod", model.ActionConfigPublish, model.ResultOK, time.Date(2026, 6, 2, 0, 30, 0, 0, time.UTC))
+	seedAudit(t, db, "prod", model.ActionServerArchive, model.ResultOK, time.Date(2026, 6, 1, 23, 30, 0, 0, time.UTC))
+	seedAudit(t, db, "prod", model.ActionServerArchive, model.ResultOK, time.Date(2026, 6, 2, 0, 30, 0, 0, time.UTC))
 
 	res, err := svc.Analytics(repository.AuditFilter{
 		From: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
@@ -182,8 +182,8 @@ func TestAnalyticsDefaultWindow(t *testing.T) {
 	svc, db := newAuditAnalyticsTestService(t)
 	now := time.Now().UTC()
 	// 近 5 天的一条应被纳入，40 天前的一条应在缺省 30 天窗口外。
-	seedAudit(t, db, "prod", model.ActionConfigPublish, model.ResultOK, now.Add(-5*24*time.Hour))
-	seedAudit(t, db, "prod", model.ActionConfigPublish, model.ResultOK, now.Add(-40*24*time.Hour))
+	seedAudit(t, db, "prod", model.ActionServerArchive, model.ResultOK, now.Add(-5*24*time.Hour))
+	seedAudit(t, db, "prod", model.ActionServerArchive, model.ResultOK, now.Add(-40*24*time.Hour))
 
 	res, err := svc.Analytics(repository.AuditFilter{}) // from/to 全缺省
 	if err != nil {

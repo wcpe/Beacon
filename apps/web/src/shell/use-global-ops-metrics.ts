@@ -1,18 +1,14 @@
-// 全局运维指标（FR-188）：段 1 固定五项，复用现有 list/status API 前端聚合。
+// 全局运维指标（FR-188）：段 1 固定四项，复用现有 list/status API 前端聚合。
 // 单项失败降级为 null（UI 显示「—」），15–30s 低频轮询，不整条崩溃。
 import { useQueries } from '@tanstack/react-query'
 
 import { fetchIdentities, fetchServers } from '../api/cluster'
-import { fetchChangeOrders } from '../api/delivery-changes'
 import { fetchAlertEvents } from '../api/observability'
 import { fetchSystemStatus } from '../api/system'
 import { retryQueryOnce } from '../lib/query-retry'
 
 /** 指标条轮询间隔（ms） */
 export const GLOBAL_METRICS_REFETCH_MS = 20_000
-
-/** 进行中变更单状态（活跃交付） */
-const ACTIVE_CHANGE_STATUSES = new Set(['rolling', 'paused', 'pending_approval', 'approved', 'rolling_back'])
 
 export interface GlobalOpsMetrics {
   /** 控制面是否在线（status 请求成功且库连通时为 true） */
@@ -23,8 +19,6 @@ export interface GlobalOpsMetrics {
   pendingRegistrations: number | null
   /** 未处理告警（open）数 */
   openAlerts: number | null
-  /** 进行中变更单数 */
-  activeChanges: number | null
 }
 
 function asCount(value: number | undefined): number | null {
@@ -35,7 +29,7 @@ function asCount(value: number | undefined): number | null {
 }
 
 /**
- * 并行拉取五项全局态；任一 query 失败不影响其它项。
+ * 并行拉取四项全局态；任一 query 失败不影响其它项。
  * 返回的 metrics 中失败项为 null，供 UI 显示「—」。
  */
 export function useGlobalOpsMetrics(): {
@@ -68,16 +62,10 @@ export function useGlobalOpsMetrics(): {
         refetchInterval: GLOBAL_METRICS_REFETCH_MS,
         retry: retryQueryOnce,
       },
-      {
-        queryKey: ['shell', 'metrics', 'active-changes'],
-        queryFn: () => fetchChangeOrders({ page: 1, pageSize: 100 }),
-        refetchInterval: GLOBAL_METRICS_REFETCH_MS,
-        retry: retryQueryOnce,
-      },
     ],
   })
 
-  const [statusQ, serversQ, pendingQ, alertsQ, changesQ] = results
+  const [statusQ, serversQ, pendingQ, alertsQ] = results
 
   let controlPlaneOnline: boolean | null = null
   if (statusQ.isSuccess) {
@@ -108,20 +96,12 @@ export function useGlobalOpsMetrics(): {
     openAlerts = null
   }
 
-  let activeChanges: number | null = null
-  if (changesQ.isSuccess) {
-    activeChanges = changesQ.data.items.filter((c) => ACTIVE_CHANGE_STATUSES.has(c.status)).length
-  } else if (changesQ.isError) {
-    activeChanges = null
-  }
-
   return {
     metrics: {
       controlPlaneOnline,
       agentOnline,
       pendingRegistrations,
       openAlerts,
-      activeChanges,
     },
     isFetching: results.some((r) => r.isFetching),
   }

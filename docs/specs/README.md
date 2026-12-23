@@ -34,7 +34,7 @@
 | FR-208 | [identity-credential-trust-and-topology-dangerous-operations](identity-credential-trust-and-topology-dangerous-operations.md) | 身份、凭据、信任与拓扑危险操作适配。 |
 | FR-209 | [agent-command-and-sensitive-content-approval](agent-command-and-sensitive-content-approval.md) | Agent 命令与敏感内容访问审批。 |
 | FR-210 | [control-plane-upgrade-rollback-and-settings-approval](control-plane-upgrade-rollback-and-settings-approval.md) | 控制面升级、回滚与系统设置审批。 |
-| FR-211 | [config-file-override-set-and-delivery-approval](config-file-override-set-and-delivery-approval.md) | 配置、文件、覆盖集与交付审批适配。 |
+| FR-211 | [config-file-override-set-and-delivery-approval](config-file-override-set-and-delivery-approval.md) | 配置、文件、覆盖集与交付审批适配。（已移除：相关审批适配随配置能力删除） |
 | FR-212 | [approval-center](approval-center.md) | 顶级全局审批中心。 |
 | FR-213 | [authoritative-observation-scope-contract](authoritative-observation-scope-contract.md) | 服务端权威观测范围契约。 |
 | FR-214 | [header-env-namespace-cascade-filter](header-env-namespace-cascade-filter.md) | 页眉 env→namespace 级联筛选。 |
@@ -44,5 +44,11 @@
 | FR-218 | [namespace-permanent-deletion-and-tombstone](namespace-permanent-deletion-and-tombstone.md) | namespace 永久删除与子树墓碑。 |
 | FR-219 | [built-in-admin-v2-mcp-and-oauth](built-in-admin-v2-mcp-and-oauth.md) | 内置 `/admin/v2/mcp` 与 OAuth Client Credentials。 |
 | FR-220 | [mcp-domain-tools-and-approval-handoff](mcp-domain-tools-and-approval-handoff.md) | MCP 显式领域工具与审批交接。 |
+
+## 已废弃 / 已移除规格
+
+| 工作项 | 规格 | 说明 |
+|---|---|---|
+| FR-284 / FR-285 / FR-286 | [config-delivery-feature-gate](config-delivery-feature-gate/spec.md) | 配置能力已从 Beacon 整体移除，开关、导出与只读网关均不再存在；原规格改为退役记录。配置 / 文件 / 交付相关历史规格（v2-config-center / v2-file-assets / v2-delivery-orchestration 等）仅作追溯。 |
 
 > spec 是 🌡 中频文档：功能开发期动，交付后基本不动。涉及架构决策时在 spec 里**引用** ADR，不重复决策正文。

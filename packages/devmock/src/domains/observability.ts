@@ -44,18 +44,22 @@ interface ObservabilityState {
 const AUDIT_ACTIONS: { action: string; targetType: string }[] = [
   { action: 'identity.approved', targetType: 'agent-identity' },
   { action: 'identity.rejected', targetType: 'agent-identity' },
+  { action: 'identity.registered', targetType: 'agent-identity' },
   { action: 'zone.rezone.initiated', targetType: 'server' },
-  { action: 'config.file.trash', targetType: 'config-file' },
-  { action: 'delivery.order.start', targetType: 'change-order' },
-  { action: 'delivery.order.batch_confirm', targetType: 'change-order' },
+  { action: 'instance.offline', targetType: 'server' },
+  { action: 'instance.online', targetType: 'server' },
   { action: 'cross_namespace.schedule', targetType: 'namespace-trust' },
   { action: 'message.payload.view', targetType: 'message' },
-  { action: 'asset.preview', targetType: 'file-asset' },
   { action: 'settings.update', targetType: 'setting' },
   { action: 'namespace_trust.grant', targetType: 'namespace-trust' },
+  { action: 'namespace_trust.revoke', targetType: 'namespace-trust' },
+  { action: 'namespace.archive', targetType: 'namespace' },
+  { action: 'namespace.restore', targetType: 'namespace' },
+  { action: 'scheduling.drain', targetType: 'server' },
+  { action: 'instance.tail-logs', targetType: 'server' },
 ]
 
-const COMMAND_TYPES = ['asset_rescan', 'asset_read', 'ingest-plugins', 'tail-logs', 'resync-config'] as const
+const COMMAND_TYPES = ['tail-logs', 'bc-directory-resync', 'fs-browse'] as const
 const COMMAND_STATUSES = ['pending', 'fetched', 'done', 'done', 'done', 'done', 'failed', 'expired'] as const
 const OPERATORS = ['admin', 'ops-chen', 'ops-wang', 'system'] as const
 const MINUTE = 60_000

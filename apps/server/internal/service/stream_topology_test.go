@@ -12,7 +12,7 @@ import (
 
 // TestStreamRunReconcileTopologyOnConnect 连接即对账：上报空拓扑摘要、注册表已有可用实例 → 先补发 topology-changed。
 func TestStreamRunReconcileTopologyOnConnect(t *testing.T) {
-	_, stream, reg, _ := streamSqliteStack(t)
+	stream, reg, _ := streamSqliteStack(t)
 	// 注册表预置一个可用实例（在线）。
 	mustRegister(t, reg, "prod", "lobby-1", "10.0.0.1:25565")
 
@@ -31,7 +31,7 @@ func TestStreamRunReconcileTopologyOnConnect(t *testing.T) {
 
 // TestStreamRunLivePushOnInstanceUp 转直播后新实例上线 → 经拓扑唤醒推 topology-changed。
 func TestStreamRunLivePushOnInstanceUp(t *testing.T) {
-	_, stream, reg, notifier := streamSqliteStack(t)
+	stream, reg, notifier := streamSqliteStack(t)
 	mustRegister(t, reg, "prod", "lobby-1", "10.0.0.1:25565")
 
 	// 探针流取当前拓扑摘要，模拟 watcher 已对齐。
@@ -54,7 +54,7 @@ func TestStreamRunLivePushOnInstanceUp(t *testing.T) {
 
 // TestStreamRunLivePushOnReassign 改派 zone → 推 topology-changed。
 func TestStreamRunLivePushOnReassign(t *testing.T) {
-	_, stream, reg, notifier := streamSqliteStack(t)
+	stream, reg, notifier := streamSqliteStack(t)
 	mustRegister(t, reg, "prod", "lobby-1", "10.0.0.1:25565")
 	cur := probeCurrentTopologyDigest(t, stream)
 
@@ -74,7 +74,7 @@ func TestStreamRunLivePushOnReassign(t *testing.T) {
 
 // TestStreamRunNoPushWhenTopologyUnchanged 唤醒但拓扑实际未变（仅运行指标变化）→ 不推 topology-changed。
 func TestStreamRunNoPushWhenTopologyUnchanged(t *testing.T) {
-	_, stream, reg, notifier := streamSqliteStack(t)
+	stream, reg, notifier := streamSqliteStack(t)
 	mustRegister(t, reg, "prod", "lobby-1", "10.0.0.1:25565")
 	cur := probeCurrentTopologyDigest(t, stream)
 

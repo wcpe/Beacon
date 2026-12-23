@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { login } from '../../api/auth'
 import { ApiClientError, request } from '../../api/cluster'
-import { subscribeChangeEvents } from '../../api/delivery-changes'
 import { subscribeNotificationEvents } from '../../api/notifications'
 import { exportAudits } from '../../api/observability'
 import { clearAuth, currentToken, setAuth, setOnUnauthorized } from '../../state/auth'
@@ -40,7 +39,7 @@ describe('请求层鉴权注入与 401 处理', () => {
     { scenario: '当前会话只失效一次', newToken: null },
     { scenario: '重新登录后不影响新令牌', newToken: 'tok-new' },
     { scenario: '重新登录即使令牌相同也不影响新会话', newToken: 'tok-live' },
-  ])('普通请求、导出与两路事件流并发返回 401：$scenario', async ({ newToken }) => {
+  ])('普通请求、导出与通知事件流并发返回 401：$scenario', async ({ newToken }) => {
     const onUnauthorized = vi.fn()
     setOnUnauthorized(onUnauthorized)
     let respond!: () => void
@@ -53,16 +52,12 @@ describe('请求层鉴权注入与 401 处理', () => {
     const notifications = new Promise<unknown>((resolve) => {
       subscribeNotificationEvents({ onEvent: vi.fn(), onClose: resolve })
     })
-    const changes = new Promise<unknown>((resolve) => {
-      subscribeChangeEvents(7, { onEvent: vi.fn(), onClose: resolve })
-    })
     const results = Promise.all([
       expect(request('GET', '/admin/v2/servers')).rejects.toMatchObject({ status: 401, message: '登录已失效' }),
       expect(exportAudits('csv')).rejects.toMatchObject({ status: 401, code: 'ADMIN_UNAUTHORIZED' }),
       expect(notifications).resolves.toMatchObject({ status: 401, code: 'notification_stream_unavailable' }),
-      expect(changes).resolves.toMatchObject({ status: 401, code: 'event_stream_unavailable' }),
     ])
-    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalledTimes(4) })
+    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalledTimes(3) })
     for (const [, init] of fetchMock.mock.calls) {
       expect(init?.headers).toMatchObject({ Authorization: 'Bearer tok-live' })
     }
@@ -75,7 +70,7 @@ describe('请求层鉴权注入与 401 处理', () => {
     expect(currentToken()).toBe(newToken ?? '')
     expect(onUnauthorized).toHaveBeenCalledTimes(invalidations)
     expect(writes.mock.calls.filter(([key]) => key === 'beacon.token')).toHaveLength(invalidations)
-    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
   it('没有携带令牌的请求收到 401 只抛错，不触发全局跳转', async () => {

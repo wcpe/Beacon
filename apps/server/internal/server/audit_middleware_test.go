@@ -61,7 +61,7 @@ func newAuditMiddlewareRouter(creator auditCreator) http.Handler {
 	// 读端点（不应被记）。
 	r.Get("/admin/v1/widgets", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	// 已在覆盖集合内的端点（专项审计已记，中间件不应重复补记）。
-	r.Post("/admin/v1/configs", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) })
+	r.Post("/admin/v1/file-sync/tasks", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) })
 	// v2 前缀·未被专项审计覆盖的合成写端点（应被兜底补记，且 action/target 须由 /admin/v2/ 前缀正确推导）。
 	r.Post("/admin/v2/gadgets", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) })
 	r.Put("/admin/v2/gadgets/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -155,8 +155,8 @@ func TestAuditMiddlewareSkipsCovered(t *testing.T) {
 	creator := &recordingAuditCreator{}
 	h := newAuditMiddlewareRouter(creator)
 
-	if code := doReq(t, h, http.MethodPost, "/admin/v1/configs", `{"k":"v"}`); code != http.StatusCreated {
-		t.Fatalf("POST configs 应 201，实际 %d", code)
+	if code := doReq(t, h, http.MethodPost, "/admin/v1/file-sync/tasks", `{"k":"v"}`); code != http.StatusCreated {
+		t.Fatalf("POST file-sync/tasks 应 201，实际 %d", code)
 	}
 	if n := len(creator.all()); n != 0 {
 		t.Fatalf("已覆盖端点不应兜底补记，实际 %d 条", n)
@@ -291,19 +291,15 @@ func TestAuditCoveredRoutesMatchRegisteredWriteRoutes(t *testing.T) {
 	// 仅用于「枚举路由」的真实路由器：指针处理器留 nil（注册只取方法值、不调用，安全）；
 	// Web 须非 nil（NotFound 调 h.Web.ServeHTTP，nil 接口会 panic）；Metrics/Metric 经 nil 守卫跳过；
 	// authn/apiKeys/audit 仅被中间件闭包捕获、构造期不解引用，故传 nil 安全。
-	// V2/V2Health/V2MessageAdmin/V2Assets/Delivery 传零值指针以触发 /admin/v2 组下各写路由注册（核心域 /
-	// 健康权重 PUT / 消息 payload / 文件资产重扫 / 变更单 M1），供本测试对账 v2 写路由；同理只取方法值、不调用，零值指针安全。
+	// V2/V2Health/V2MessageAdmin 传零值指针以触发 /admin/v2 组下各写路由注册（核心域 / 健康权重 PUT / 消息 payload），
+	// 供本测试对账 v2 写路由；同理只取方法值、不调用，零值指针安全。
 	h := Handlers{
 		Web:            http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
 		V2:             &handler.V2ControlPlaneHandler{},
 		V2Health:       &handler.V2HealthHandler{},
 		V2MessageAdmin: &handler.V2MessageAdminHandler{},
-		V2Assets:       &handler.V2AssetsHandler{},
-		Delivery:       &handler.DeliveryAdminHandler{},
 		Approval:       &handler.ApprovalHandler{},
-		// 配置下发数据导出（FR-285）：写方法、专项审计在 service 内自记，故必须在对账里被枚举到。
-		ConfigDeliveryExport: &handler.ConfigDeliveryExportHandler{},
-		Notification:         &handler.NotificationHandler{},
+		Notification:   &handler.NotificationHandler{},
 	}
 	routes, ok := NewRouter(h, "", nil, nil, nil).(chi.Routes)
 	if !ok {

@@ -24,9 +24,9 @@ func seedExpiredPendingApproval(t *testing.T, db *gorm.DB, requestID string, exp
 	payload := []byte("{}")
 	sum := sha256.Sum256(payload)
 	req := model.ApprovalRequest{
-		RequestID: requestID, OperationKey: authz.OperationDeliveryApprove, OperationKind: authz.OperationDeliveryApprove,
+		RequestID: requestID, OperationKey: authz.OperationServerArchive, OperationKind: authz.OperationServerArchive,
 		SchemaVersion: 1, RequiredCapability: auth.CapabilityApprovalRequest, RiskLevel: "high",
-		ResourceType: model.TargetTypeChangeOrder, ResourceID: "42", Payload: string(payload),
+		ResourceType: model.TargetTypeServer, ResourceID: "42", Payload: string(payload),
 		FrozenPayloadSHA256: hex.EncodeToString(sum[:]), IdempotencyKey: "seed-" + requestID,
 		Status: model.ApprovalStatusPending, RequesterType: auth.PrincipalKindHuman, RequesterID: "alice",
 		RequestedBy: "human:alice", ExpiresAt: expiresAt, Version: 1,
@@ -122,7 +122,7 @@ func TestExpireStalePendingRunsTerminalCallback(t *testing.T) {
 	var calls []string
 	registry := authz.NewApprovalRegistry()
 	registry.RegisterDescriptor(authz.OperationDescriptor{
-		Key: authz.OperationDeliveryApprove, SchemaVersion: 1,
+		Key: authz.OperationServerArchive, SchemaVersion: 1,
 		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high", RequiresTerminalCallback: true,
 	}, terminalRecordingAdapter{calls: &calls})
 	svc.registry = registry
@@ -162,7 +162,7 @@ func TestExpireStalePendingCallbackFailureAbortsRow(t *testing.T) {
 	var calls []string
 	registry := authz.NewApprovalRegistry()
 	registry.RegisterDescriptor(authz.OperationDescriptor{
-		Key: authz.OperationDeliveryApprove, SchemaVersion: 1,
+		Key: authz.OperationServerArchive, SchemaVersion: 1,
 		Capability: auth.CapabilityApprovalRequest, RiskLevel: "high", RequiresTerminalCallback: true,
 	}, terminalRecordingAdapter{calls: &calls, fail: errors.New("领域收敛失败")})
 	svc.registry = registry

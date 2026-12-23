@@ -42,8 +42,8 @@ beforeAll(async () => {
 describe('审计动作真源（enums.go）提取', () => {
   it('真源可读且动作数量在合理量级（防正则失效导致守护空转）', () => {
     expect(ENUMS_GO_PATH).toContain('enums.go')
-    // 下限 100：远低于当前真实值（155），但足以在正则 / 路径失配时立刻变红
-    expect(BACKEND_ACTIONS.length).toBeGreaterThan(100)
+    // 下限 50：远低于当前真实值（配置交付动作随域下线后为 98），但足以在正则 / 路径失配时立刻变红
+    expect(BACKEND_ACTIONS.length).toBeGreaterThan(50)
     expect(new Set(BACKEND_ACTIONS).size).toBe(BACKEND_ACTIONS.length)
   })
 })

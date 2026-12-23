@@ -28,7 +28,7 @@ describe('/commands 命令观测页', () => {
     // 历史区块标题
     expect(await screen.findByText('命令历史')).toBeInTheDocument()
     // 历史列表出现已知命令类型（devmock COMMAND_TYPES 之一）
-    expect((await screen.findAllByText(/asset_rescan|resync-config|tail-logs/)).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText(/拉取日志|重同步 BC 受管目录|文件浏览/)).length).toBeGreaterThan(0)
   }, 20_000)
 
   it('空态给出无记录提示', async () => {
@@ -66,7 +66,7 @@ describe('/commands 命令观测页', () => {
     // 取命令历史列表首行（有 tr 祖先的命令类型单元格）
     let row: HTMLTableRowElement | null = null
     await waitFor(() => {
-      const cells = screen.getAllByText(/asset_rescan|resync-config|tail-logs/)
+      const cells = screen.getAllByText(/拉取日志|重同步 BC 受管目录|文件浏览/)
       row = cells.map((el) => el.closest('tr')).find((tr): tr is HTMLTableRowElement => tr !== null) ?? null
       expect(row).not.toBeNull()
     })

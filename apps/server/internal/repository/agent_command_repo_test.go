@@ -32,7 +32,7 @@ func newCommandTestDB(t *testing.T) *gorm.DB {
 func mkPending(ns, serverID string) *model.AgentCommand {
 	return &model.AgentCommand{
 		NamespaceCode: ns, ServerID: serverID,
-		Type: model.CommandTypeIngestPlugins, Payload: `{"scope":"group","group":"area1"}`,
+		Type: model.CommandTypeFsBrowse, Payload: `{"scope":"group","group":"area1"}`,
 		Status: model.CommandStatusPending, Operator: "admin",
 	}
 }
@@ -51,7 +51,7 @@ func TestCommandCreateAndFindByID(t *testing.T) {
 	if err != nil || got == nil {
 		t.Fatalf("按 ID 查命令失败: %v / %v", err, got)
 	}
-	if got.ServerID != "lobby-1" || got.Type != model.CommandTypeIngestPlugins || got.Status != model.CommandStatusPending {
+	if got.ServerID != "lobby-1" || got.Type != model.CommandTypeFsBrowse || got.Status != model.CommandStatusPending {
 		t.Fatalf("命令字段不一致: %+v", got)
 	}
 	miss, err := repo.FindByID(99999)
@@ -156,16 +156,15 @@ func TestCommandExpireStale(t *testing.T) {
 	}
 }
 
-// TestExpireForTarget 归档目标仅收敛 pending/fetched/ready，清除瞬态且保留其它终态。
+// TestExpireForTarget 归档目标仅收敛 pending/fetched，清除瞬态且保留其它终态。
 func TestExpireForTarget(t *testing.T) {
 	db := newCommandTestDB(t)
 	repo := NewAgentCommandRepository(db)
-	statuses := []string{model.CommandStatusPending, model.CommandStatusFetched, model.CommandStatusReady, model.CommandStatusDone, model.CommandStatusFailed, model.CommandStatusExpired}
+	statuses := []string{model.CommandStatusPending, model.CommandStatusFetched, model.CommandStatusDone, model.CommandStatusFailed, model.CommandStatusExpired}
 	commands := make([]*model.AgentCommand, 0, len(statuses))
 	for _, status := range statuses {
 		cmd := mkPending("prod", "archived")
 		cmd.Status = status
-		cmd.ImprintContent = "imprint"
 		cmd.LogContent = "logs"
 		cmd.BrowseResult = "browse"
 		if err := repo.Create(cmd); err != nil {
@@ -177,8 +176,8 @@ func TestExpireForTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("归档收敛命令失败: %v", err)
 	}
-	if changed != 3 {
-		t.Fatalf("应收敛 3 条命令，实际 %d", changed)
+	if changed != 2 {
+		t.Fatalf("应收敛 2 条命令，实际 %d", changed)
 	}
 	for _, cmd := range commands {
 		got, err := repo.FindByID(cmd.ID)
@@ -186,14 +185,14 @@ func TestExpireForTarget(t *testing.T) {
 			t.Fatalf("读取命令失败: %v", err)
 		}
 		wantStatus := cmd.Status
-		if cmd.Status == model.CommandStatusPending || cmd.Status == model.CommandStatusFetched || cmd.Status == model.CommandStatusReady {
+		if cmd.Status == model.CommandStatusPending || cmd.Status == model.CommandStatusFetched {
 			wantStatus = model.CommandStatusExpired
 		}
 		if got.Status != wantStatus {
 			t.Fatalf("命令收敛结果不符: before=%s got=%+v", cmd.Status, got)
 		}
-		if cmd.Status == model.CommandStatusPending || cmd.Status == model.CommandStatusFetched || cmd.Status == model.CommandStatusReady {
-			if got.ImprintContent != "" || got.LogContent != "" || got.BrowseResult != "" {
+		if cmd.Status == model.CommandStatusPending || cmd.Status == model.CommandStatusFetched {
+			if got.LogContent != "" || got.BrowseResult != "" {
 				t.Fatalf("活跃命令过期后应清除瞬态内容: before=%s got=%+v", cmd.Status, got)
 			}
 		}
@@ -226,9 +225,5 @@ func TestCommandCountByStatus(t *testing.T) {
 	}
 	if counts[model.CommandStatusDone] != 1 {
 		t.Fatalf("done 应为 1，实际 %d（全量 %+v）", counts[model.CommandStatusDone], counts)
-	}
-	// 无 ready 条目时该键缺省（不返回 0 键）。
-	if _, ok := counts[model.CommandStatusReady]; ok {
-		t.Fatalf("无 ready 条目时不应返回该键，实际 %+v", counts)
 	}
 }

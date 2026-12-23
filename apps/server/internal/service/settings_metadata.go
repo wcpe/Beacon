@@ -9,7 +9,7 @@ import (
 )
 
 // 热改设置 key 常量（FR-61，见 ADR-0038）：白名单内的运维旋钮，真源在 DB store。
-// 启动 / 安全项（http-addr / database.* / auth.* / agent-token / git-export.*）绝不进 store、不出现在设置 API。
+// 启动 / 安全项（http-addr / database.* / auth.* / agent-token）绝不进 store、不出现在设置 API。
 const (
 	SettingHealthDegradedAfterSec  = "health.degraded-after-sec"
 	SettingHealthTTLSec            = "health.ttl-sec"
@@ -33,27 +33,12 @@ const (
 	// （那里把「无限挂起」变成「快速失败」），本开关用来在事故排查或回归验证时定位到具体调用点。
 	// 依据 .claude/rules/testing-and-quality.md §3「DB IO 一律在锁外」。
 	SettingLockDBGuardEnabled       = "debug.lock-db-guard-enabled"
-	SettingReverseFetchMaxFileBytes = "reverse-fetch.max-file-bytes"
 	SettingUpdateProxyURL           = "update.proxy-url"
 	SettingUpdateChannel            = "update.channel"
 	SettingUpdateAutoCheckEnabled   = "update.auto-check-enabled"
 	SettingUpdateCheckIntervalHours = "update.check-interval-hours"
-	SettingUndoWindowHours          = "undo.window-hours"
 	// 并发身份冲突检测窗口（FR-177，spec §4.5）：窗口内同 identityId bootId 往复活跃即判并发双实例。
 	SettingIdentityConflictWindowSec = "identity.conflict-window-sec"
-	// 交付编排审批职责分离（FR-162/168，spec v2-delivery-orchestration.md §4.8.1）：
-	// 开启时变更单审批人不得是创建人；单管理员小规模部署可关闭（关闭动作走 settings.update 审计）。
-	SettingDeliveryApproverSeparationEnabled = "delivery.approver-separation-enabled"
-	// 交付数据面资源约束键（FR-165，见 ADR-0069 决策 4）：blob 保留期 / 磁盘容量 / 上传下载并发 / 清理周期，
-	// 均无 config.yml 对应项、纯设置 store 项，走热更（消费点每轮 / 每请求重读）。
-	SettingDeliveryBlobRetentionDays      = "delivery.blob-retention-days"
-	SettingDeliveryBlobCapacityBytes      = "delivery.blob-capacity-bytes"
-	SettingDeliveryUploadConcurrency      = "delivery.upload-concurrency"
-	SettingDeliveryDownloadConcurrency    = "delivery.download-concurrency"
-	SettingDeliveryCleanupIntervalMinutes = "delivery.cleanup-interval-minutes"
-	// SettingDeliveryMinAgentVersion 交付能力最低 agent 版本（FR-264，落实 ADR-0069 L58）：
-	// 目标 / 模板源 agent 自报版本低于此值即被拒绝下发交付命令；留空 = 不校验（运维逃生口）。
-	SettingDeliveryMinAgentVersion = "delivery.min-agent-version"
 	// 热冷归档策略键（FR-151，见 ADR-0066）：各域热库保留天数（≥7 守卫）+ 调度 / 批量 / 校验 / 冷查询参数。
 	// 注意 `archive.retention-days.alert-event` 只对**已处理**（status=resolved）告警生效：未处理告警是运维待办、
 	// 永不搬运（域注册表的 extraWhere 约束），调小该保留期不会让待办从热库消失。
@@ -104,27 +89,6 @@ const identityDefaultConflictWindowSec = 600
 // 失联孤儿告警自动关闭阈值默认值（小时）：无 store 值 / 值非法时的防御性回退口径。
 // 出厂默认与首启种子口径见 config.Default()（config.yml 的 alert.orphan-timeout-hours）。
 const alertOrphanTimeoutDefaultHours = 24
-
-// 交付数据面资源约束默认值（FR-165，spec §8 #4，见 ADR-0069）：初始值按 ADR 拍板，需按真机带宽 / 磁盘实测校准。
-// 容量按字节计（20 GiB），要求 64 位 int（控制面仅构建 amd64/arm64 目标）。
-const (
-	deliveryDefaultBlobRetentionDays      = 7
-	deliveryDefaultBlobCapacityBytes      = 21474836480 // 20 GiB
-	deliveryDefaultUploadConcurrency      = 4
-	deliveryDefaultDownloadConcurrency    = 64
-	deliveryDefaultCleanupIntervalMinutes = 60
-	// deliveryDefaultMinAgentVersion 是交付能力守卫的默认最低 agent 版本（FR-264）。
-	//
-	// **默认为空串 = 守卫默认关闭（显式配置才启用）**：agent 上报的版本串尚未经真机核对其形态
-	// （实际来自 TabooLib `pluginVersion`，与 Gradle 坐标不同源），而守卫是 fail-closed 的
-	// （未上报版本一律按「不支持」处理）。若拍一个猜测值作默认，真机上一旦上报串不符
-	// （例如 `0.1.0` 或空串），**全部目标都会被拒、首日无任何已批准单能启动**——
-	// 这是上线即全量拒服的事故级风险，故以「不校验」上线，真机核对后再由运维设为确定值。
-	deliveryDefaultMinAgentVersion = ""
-	// 容量上限的可配上界（1 TiB）与下界（1 MiB）：防误配 0 / 负值当场拒绝所有上传。
-	deliveryBlobCapacityMinBytes = 1048576
-	deliveryBlobCapacityMaxBytes = 1099511627776
-)
 
 // updateChannels 是 update.channel 的合法枚举集：标准在线更新只消费 stable GA（FR-185）。
 var updateChannels = map[string]struct{}{
@@ -243,11 +207,6 @@ var settingsWhitelist = map[string]settingMeta{
 		desc:              "「持锁期间 DB 访问」运行时守卫开关：开启时命中即记 ERROR 日志（不 panic），用于事故排查与回归验证；默认关",
 		defaultFromConfig: func(config.Config) string { return strconv.FormatBool(false) },
 	},
-	SettingReverseFetchMaxFileBytes: {
-		valueType: model.SettingValueTypeInt, desc: "反向抓取单文件内容上限（字节）；超此上限的文件须显式确认才纳入选定集",
-		min: 1024, max: 1073741824, // 1KB ~ 1GB
-		defaultFromConfig: func(config.Config) string { return strconv.Itoa(MaxFileContentBytes) },
-	},
 	SettingUpdateProxyURL: {
 		valueType:         model.SettingValueTypeString,
 		desc:              "更新出站代理地址（http://host:port 或 https://...，可含 user:pass）；留空=直连。仅作用于控制面更新检查/下载出站，不影响 webhook",
@@ -271,52 +230,10 @@ var settingsWhitelist = map[string]settingMeta{
 		min: 1, max: 168,
 		defaultFromConfig: func(c config.Config) string { return strconv.Itoa(c.Update.CheckIntervalHours) },
 	},
-	SettingUndoWindowHours: {
-		valueType: model.SettingValueTypeInt, desc: "配置操作可撤回时间窗（小时）：下发 / 发布 / 反向抓取超此时长不可撤回（FR-116）",
-		min: 1, max: 8760, // 1 小时 ~ 1 年
-		defaultFromConfig: func(config.Config) string { return strconv.Itoa(DefaultUndoWindowHours) },
-	},
 	SettingIdentityConflictWindowSec: {
 		valueType: model.SettingValueTypeInt, desc: "并发身份冲突检测窗口（秒）：窗口内同一 identityId 出现 bootId 往复活跃即判并发双实例并冻结待处置（FR-177）",
 		min: 30, max: 86400, // 30 秒 ~ 1 天
 		defaultFromConfig: func(config.Config) string { return strconv.Itoa(identityDefaultConflictWindowSec) },
-	},
-	SettingDeliveryApproverSeparationEnabled: {
-		valueType: model.SettingValueTypeBool, desc: "变更单审批职责分离：开启时审批人不得是创建人；单管理员部署可关闭（关闭动作入审计）",
-		defaultFromConfig: func(config.Config) string { return strconv.FormatBool(true) },
-	},
-	// 交付数据面资源约束（FR-165，见 ADR-0069 决策 4）：清理器 / 流式端点每轮 / 每请求热读。
-	SettingDeliveryBlobRetentionDays: {
-		valueType: model.SettingValueTypeInt, desc: "交付中转 blob 保留天数：引用它的变更单全部终结且超此天数未被引用才清理",
-		min: 1, max: 3650,
-		defaultFromConfig: func(config.Config) string { return strconv.Itoa(deliveryDefaultBlobRetentionDays) },
-	},
-	SettingDeliveryBlobCapacityBytes: {
-		valueType: model.SettingValueTypeInt, desc: "交付中转存储容量上限（字节）：已存量 + 新上传声明大小超限即拒绝新上传",
-		min: deliveryBlobCapacityMinBytes, max: deliveryBlobCapacityMaxBytes,
-		defaultFromConfig: func(config.Config) string { return strconv.Itoa(deliveryDefaultBlobCapacityBytes) },
-	},
-	SettingDeliveryUploadConcurrency: {
-		valueType: model.SettingValueTypeInt, desc: "交付流式上传全局并发上限（同时进行的 PUT 流数），超限新上传返回 429",
-		min: 1, max: 64,
-		defaultFromConfig: func(config.Config) string { return strconv.Itoa(deliveryDefaultUploadConcurrency) },
-	},
-	SettingDeliveryDownloadConcurrency: {
-		valueType: model.SettingValueTypeInt, desc: "交付流式下载全局并发上限（同时进行的 GET 流数），超限新下载返回 429",
-		min: 1, max: 512,
-		defaultFromConfig: func(config.Config) string { return strconv.Itoa(deliveryDefaultDownloadConcurrency) },
-	},
-	SettingDeliveryCleanupIntervalMinutes: {
-		valueType: model.SettingValueTypeInt, desc: "交付中转 blob 后台清理周期（分钟）",
-		min: 5, max: 10080,
-		defaultFromConfig: func(config.Config) string { return strconv.Itoa(deliveryDefaultCleanupIntervalMinutes) },
-	},
-	SettingDeliveryMinAgentVersion: {
-		valueType: model.SettingValueTypeString,
-		desc:      "交付能力最低 agent 版本：agent 自报版本低于此值或不提供版本时拒绝下发交付命令；留空则不校验",
-		// 版本串形态自由（可能带预发布后缀、也可能留空关闭守卫），故不做枚举约束。
-		enumOK:            nil,
-		defaultFromConfig: func(config.Config) string { return deliveryDefaultMinAgentVersion },
 	},
 	// 热冷归档保留期（FR-151，见 ADR-0066）：各域热库保留天数，下限 7（防误配当天删光）、上限 3650（约 10 年）。
 	SettingArchiveRetentionMetricSample: {

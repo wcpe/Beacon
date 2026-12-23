@@ -23,7 +23,7 @@ export const AUDIT_ACTION_SHORTCUTS = [
   'identity.unbound',
   'server.assign',
   'server.unassign',
-  'delivery.order.start',
+  'server.archive',
   'alert-event.resolve',
   'message.payload.view',
 ] as const
@@ -39,11 +39,7 @@ function navItem(page: NavPage, groupLabelKey: string): CommandItem {
 }
 
 /**
- * 构建全量导航项（顶层运维总览与全局审批 + 四大域，审批不重复列出）。
- *
- * `groups` 可传入已按功能门禁过滤的分组（FR-284）：配置下发能力关闭时，
- * 配置 / 资产 / 变更单不会出现在搜索结果里——否则用户能搜到一个点进去就被
- * 重定向回总览的条目。
+ * 构建全量导航项（顶层运维总览与全局审批 + 三大域，审批不重复列出）。
  */
 export function buildNavItems(groups: readonly NavGroup[] = NAV_GROUPS): CommandItem[] {
   const items: CommandItem[] = [
@@ -131,8 +127,6 @@ export function groupItems(items: readonly CommandItem[]): {
 
 /**
  * 组装当前查询下的完整结果列表（导航 + 可选 server/审计）。
- *
- * `groups` 同 buildNavItems：可传入门禁过滤后的分组（FR-284）。
  */
 export function buildPaletteItems(
   query: string,

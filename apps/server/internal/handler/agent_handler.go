@@ -17,18 +17,17 @@ import (
 // tagParamPrefix 是发现端点自定义元数据过滤查询参数前缀（tag.<key>=<value>，FR-29）。
 const tagParamPrefix = "tag."
 
-// AgentHandler 处理 agent 侧请求（register / heartbeat / config.effective / report / discovery）。
+// AgentHandler 处理 agent 侧请求（register / heartbeat / report / discovery）。
 type AgentHandler struct {
 	svc      *service.InstanceService
-	effSvc   *service.EffectiveService
 	settings longpollSettings // 长轮询挂起上限从设置 store 读，热生效（FR-61）
 	// reportAuth 解析心跳 / 上报 / 声明 / 配置 / 发现各端点的调用者权威身份。
 	reportAuth agentReportAuthenticator
 }
 
 // NewAgentHandler 构造处理器。
-func NewAgentHandler(svc *service.InstanceService, effSvc *service.EffectiveService, settings longpollSettings) *AgentHandler {
-	return &AgentHandler{svc: svc, effSvc: effSvc, settings: settings}
+func NewAgentHandler(svc *service.InstanceService, settings longpollSettings) *AgentHandler {
+	return &AgentHandler{svc: svc, settings: settings}
 }
 
 // SetReportAuthenticator 注入 agent 数据面读写下端点的权威身份校验器。
@@ -351,62 +350,6 @@ func parseTagParams(q url.Values) map[string]string {
 		tags[name] = vals[len(vals)-1]
 	}
 	return tags
-}
-
-// effectiveItemView 是有效配置中单个 dataId 的视图。
-type effectiveItemView struct {
-	DataID  string `json:"dataId"`
-	Format  string `json:"format"`
-	MD5     string `json:"md5"`
-	Content string `json:"content"`
-}
-
-// Effective 处理 GET /beacon/v1/agent/config/effective（长轮询）。
-// 当前 md5 ≠ 请求 md5 → 立即 200；挂起期间被唤醒且重算后变化 → 200；超时无变化 → 304。
-//
-// 必须绑定身份：本端点会回**配置正文**。共享 token 下若认 query 自报的 namespace/serverId，
-// 任一 agent 换个参数就能读走别服的有效配置（含敏感项的实际生效值）。故先取权威身份，
-// 再把 query 归属收敛到身份；不一致按 404 拒，不暴露目标是否存在。
-func (h *AgentHandler) Effective(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	// 入参契约不变：namespace / serverId 必须显式给出（缺参仍是 400 INVALID_PARAM）。
-	if q.Get("namespace") == "" || q.Get("serverId") == "" {
-		render.WriteError(w, r, apperr.ErrInvalidParam)
-		return
-	}
-	identity, ok := authenticateAgentReport(w, r, h.reportAuth)
-	if !ok {
-		return
-	}
-	ns, serverID, ok := bindAgentTarget(w, r, identity, q.Get("namespace"), q.Get("serverId"))
-	if !ok {
-		return
-	}
-	agentMD5 := q.Get("md5")
-	groupHint, err := h.svc.RequireRegistered(ns, serverID)
-	if err != nil {
-		render.WriteError(w, r, err) // 未注册 → 404 NOT_REGISTERED
-		return
-	}
-	timeout := resolveHoldTimeout(h.settings, q.Get("timeoutMs"))
-	eff, changed, err := h.effSvc.WaitEffective(r.Context(), ns, serverID, groupHint, agentMD5, timeout)
-	if err != nil {
-		render.WriteError(w, r, err)
-		return
-	}
-	if !changed {
-		w.WriteHeader(http.StatusNotModified) // 304：无变更到超时
-		return
-	}
-	items := make([]effectiveItemView, 0, len(eff.Items))
-	for _, it := range eff.Items {
-		items = append(items, effectiveItemView{DataID: it.DataID, Format: it.Format, MD5: it.MD5, Content: it.Content})
-	}
-	render.WriteJSON(w, http.StatusOK, map[string]any{
-		"namespace": eff.Namespace, "serverId": eff.ServerID,
-		"group": eff.Group, "zone": nilIfEmpty(eff.Zone),
-		"md5": eff.MD5, "items": items,
-	})
 }
 
 // nilIfEmpty 把空串转为 nil（JSON 输出 null）。

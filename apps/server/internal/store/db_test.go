@@ -36,8 +36,8 @@ func TestOpenStoresTimestampsInUTC(t *testing.T) {
 
 	// 不显式设 CreatedAt，交由 GORM autoCreateTime（经 NowFunc）填充。
 	row := &model.AuditLog{
-		NamespaceCode: "prod", Operator: "admin", Action: model.ActionConfigPublish,
-		TargetType: model.TargetTypeConfig, TargetRef: "ref", Result: model.ResultOK,
+		NamespaceCode: "prod", Operator: "admin", Action: model.ActionServerArchive,
+		TargetType: model.TargetTypeServer, TargetRef: "ref", Result: model.ResultOK,
 	}
 	if err := db.Create(row).Error; err != nil {
 		t.Fatalf("写审计失败: %v", err)

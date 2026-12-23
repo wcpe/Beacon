@@ -1109,7 +1109,7 @@ describe('/approvals 详情信息架构', () => {
     expect(document.querySelector('[data-slot="approval-detail-headline"]')?.textContent ?? '').toContain('归档服务器')
   })
 
-  it('交付变更单号渲染为交付页深链（pending_approval 下唯一能看到变更内容的通道）', async () => {
+  it('交付变更单号保留为只读文本，不再生成交付页深链', async () => {
     serveDetail(
       detailRow({
         operationKind: 'delivery.approve',
@@ -1121,13 +1121,18 @@ describe('/approvals 详情信息架构', () => {
     )
     renderPage(['/approvals/apr_ia_9200'])
 
-    const link = await waitFor(() => {
-      const node = document.querySelector('[data-slot="approval-intent-change-order-link"]')
-      if (!(node instanceof HTMLAnchorElement)) throw new Error('变更单门禁未加载或深链未渲染')
+    const headline = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-detail-headline"]')
+      if (!(node instanceof HTMLElement)) throw new Error('审批标题未渲染')
       return node
     })
-    expect(link).toHaveAttribute('href', '/changes?order=66')
-    expect(link.textContent).toContain('#66')
+    expect(headline.textContent).toContain('#66')
+    expect(document.querySelector('[data-slot="approval-intent-change-order-link"]')).toBeNull()
+    for (const link of document.querySelectorAll('a')) {
+      expect(link.getAttribute('href') ?? '').not.toContain('/changes')
+    }
+    const orderRef = document.querySelector('[data-reference-kind="change-order"]')
+    expect(orderRef?.tagName).toBe('SPAN')
   })
 
   it('证据无变化时压缩为一致摘要，快照独有行单独子块', async () => {
@@ -1351,18 +1356,21 @@ describe('/approvals 详情信息架构', () => {
     expect(timeline.textContent).toContain('unknown-9 未知')
   })
 
-  it('已知变更回执可原位查看，查询不触发审批或更换申请', async () => {
+  it('已知变更回执降级为只读文本，不生成链接或查询，也不触发审批或更换申请', async () => {
     serveDetail(detailRow({ status: 'succeeded', resultRef: 'change-order-5002-batch-1' }))
     renderPage(['/approvals/apr_ia_9200'])
     const user = userEvent.setup()
-    const ref = await screen.findByRole('link', { name: 'change-order-5002-batch-1' })
-    expect(ref).toHaveAttribute('href', '/changes?order=5002')
     const panel = detailPanel()
-    await user.click(ref)
-    const popup = await screen.findByRole('dialog', { name: /5002/ })
-    expect(await within(popup).findByText('批次数')).toBeVisible()
-    expect(within(popup).queryByRole('button', { name: '批准并执行' })).not.toBeInTheDocument()
-    await user.keyboard('{Escape}')
+    const block = await waitFor(() => {
+      const node = document.querySelector('[data-slot="approval-result-ref"]')
+      if (!(node instanceof HTMLElement)) throw new Error('结果引用块未渲染')
+      return node
+    })
+    expect(block).toHaveTextContent('change-order-5002-batch-1')
+    expect(within(block).queryByRole('link')).not.toBeInTheDocument()
+    expect(block.querySelector('[data-reference-kind="change-order"]')?.tagName).toBe('SPAN')
+    await user.click(within(block).getByText('change-order-5002-batch-1'))
+    expect(screen.queryByRole('dialog', { name: /5002/ })).not.toBeInTheDocument()
     expect(detailPanel()).toBe(panel)
   })
 

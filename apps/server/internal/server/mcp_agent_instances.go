@@ -26,13 +26,6 @@ type mcpAgentOfflineInput struct {
 	Reason string `json:"reason"`
 }
 
-type mcpAgentTimelineInput struct {
-	mcpAgentTarget
-	Group    string `json:"group,omitempty"`
-	Page     int    `json:"page,omitempty"`
-	PageSize int    `json:"pageSize,omitempty"`
-}
-
 func (r *MCPToolRegistry) registerAgentInstances(srv *mcp.Server, p auth.Principal) {
 	mcpAddManagementTool(r, srv, p, "beacon.agent.instances.list", "按观测范围与标签分页列出已注册实例，不含地址和自定义数据", r.agentInstancesList)
 	mcpAddManagementTool(r, srv, p, "beacon.agent.instances.get", "读取指定实例运行状态、心跳和容量摘要", r.agentInstanceGet)
@@ -152,26 +145,4 @@ func (r *MCPToolRegistry) changeAgentOffline(caller auth.Principal, in mcpAgentT
 		return nil, err
 	}
 	return map[string]any{"namespace": ns, "serverId": in.ServerID, "offline": offline}, nil
-}
-
-func (r *MCPToolRegistry) agentConfigTimeline(_ context.Context, _ auth.Principal, in mcpAgentTimelineInput) (map[string]any, error) {
-	if err := mcpAgentPageCheck(in.Page, in.PageSize); err != nil {
-		return nil, err
-	}
-	_, ns, err := r.agentTarget(in.mcpAgentTarget)
-	if err != nil {
-		return nil, err
-	}
-	timeline, err := r.management.Effective.ConfigTimeline(ns, in.ServerID, in.Group)
-	if err != nil {
-		return nil, err
-	}
-	start, end := mcpPageBounds(in.Page, in.PageSize, len(timeline.Entries))
-	items := make([]map[string]any, 0, end-start)
-	for i := start; i < end; i++ {
-		entry := &timeline.Entries[i]
-		items = append(items, map[string]any{"configItemId": entry.ConfigItemID, "dataId": entry.DataID,
-			"scopeLevel": entry.ScopeLevel, "scopeTarget": entry.ScopeTarget, "version": entry.Version, "createdAt": entry.CreatedAt})
-	}
-	return map[string]any{"namespace": ns, "serverId": in.ServerID, "group": timeline.Group, "zone": timeline.Zone, "items": items, "total": len(timeline.Entries)}, nil
 }

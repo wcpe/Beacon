@@ -199,7 +199,7 @@ func TestFR199TransferNotifiesTopologyOnlyAfterRealCommit(t *testing.T) {
 	server := approveLobbyBackend(t, svc, token, "ffffffff-ffff-4fff-8fff-ffffffffffff", "lobby-notify")
 	lobby := lobbyForNamespace(t, db, ns.ID)
 	pushes := &lobbyPushRecorder{}
-	notifier := NewChangeNotifier(longpoll.NewHub(), longpoll.NewHub(), longpoll.NewHub(), longpoll.NewHub(), runtime.NewRegistry(), nil)
+	notifier := NewChangeNotifier(longpoll.NewHub(), longpoll.NewHub())
 	notifier.SetMetrics(pushes)
 	svc.SetChangeNotifier(notifier)
 

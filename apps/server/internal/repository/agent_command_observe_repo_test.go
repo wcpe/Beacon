@@ -15,19 +15,18 @@ func mkCmd(ns, serverID, cmdType, status string) *model.AgentCommand {
 		Status:       status,
 		ResultDetail: "ok-3-files",
 		// 瞬态敏感字段填值：用于断言观测投影绝不带出
-		ImprintContent: "SECRET-IMPRINT",
-		LogContent:     "SECRET-LOG",
-		Operator:       "admin",
+		LogContent: "SECRET-LOG",
+		Operator:   "admin",
 	}
 }
 
-// TestCommandListFilterAndProject 列表按过滤分页倒序，且投影绝不带出 imprint/log/payload（FR-104 不返敏感瞬态）。
+// TestCommandListFilterAndProject 列表按过滤分页倒序，且投影绝不带出瞬态内容与 payload（FR-104 不返敏感瞬态）。
 func TestCommandListFilterAndProject(t *testing.T) {
 	repo := NewAgentCommandRepository(newCommandTestDB(t))
-	_ = repo.Create(mkCmd("prod", "lobby-1", model.CommandTypeIngestPlugins, model.CommandStatusDone))
+	_ = repo.Create(mkCmd("prod", "lobby-1", model.CommandTypeFsBrowse, model.CommandStatusDone))
 	_ = repo.Create(mkCmd("prod", "lobby-1", model.CommandTypeTailLogs, model.CommandStatusPending))
-	_ = repo.Create(mkCmd("prod", "lobby-2", model.CommandTypeResyncConfig, model.CommandStatusFailed))
-	_ = repo.Create(mkCmd("stg", "lobby-9", model.CommandTypeIngestPlugins, model.CommandStatusDone))
+	_ = repo.Create(mkCmd("prod", "lobby-2", model.CommandTypeBCDirectoryResync, model.CommandStatusFailed))
+	_ = repo.Create(mkCmd("stg", "lobby-9", model.CommandTypeFsBrowse, model.CommandStatusDone))
 
 	// 按环境过滤：prod 三条
 	items, total, err := repo.List(CommandFilter{Namespace: "prod", Page: 1, Size: 20})
@@ -65,9 +64,9 @@ func TestCommandListFilterAndProject(t *testing.T) {
 func TestCommandScanForAnalytics(t *testing.T) {
 	db := newCommandTestDB(t)
 	repo := NewAgentCommandRepository(db)
-	_ = repo.Create(mkCmd("prod", "a", model.CommandTypeIngestPlugins, model.CommandStatusDone))
+	_ = repo.Create(mkCmd("prod", "a", model.CommandTypeFsBrowse, model.CommandStatusDone))
 	_ = repo.Create(mkCmd("prod", "b", model.CommandTypeTailLogs, model.CommandStatusFailed))
-	_ = repo.Create(mkCmd("stg", "c", model.CommandTypeIngestPlugins, model.CommandStatusDone))
+	_ = repo.Create(mkCmd("stg", "c", model.CommandTypeFsBrowse, model.CommandStatusDone))
 
 	// 把 prod 两条改到窗口内不同日，stg 一条改到窗口外
 	now := time.Now().UTC()
@@ -86,7 +85,7 @@ func TestCommandScanForAnalytics(t *testing.T) {
 	if !rows[0].CreatedAt.Before(rows[1].CreatedAt) {
 		t.Fatalf("应按 created_at 升序: %+v", rows)
 	}
-	if rows[0].ServerID != "a" || rows[0].Type != model.CommandTypeIngestPlugins {
+	if rows[0].ServerID != "a" || rows[0].Type != model.CommandTypeFsBrowse {
 		t.Fatalf("投影字段不一致: %+v", rows[0])
 	}
 }

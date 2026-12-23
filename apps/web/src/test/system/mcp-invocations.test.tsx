@@ -92,7 +92,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
 
   it('客户端与调用深链可组合，展示调用受理与最终失败，关联审批与客户端可返回', async () => {
     useScenario('normal')
-    const [row] = (await fetchMCPInvocations({ tool: 'beacon.config.publish' })).items
+    const [row] = (await fetchMCPInvocations({ tool: 'beacon.topology.servers.assign' })).items
     server.use(http.get(`/admin/v2/mcp/invocations/${row.invocationId}`, () => HttpResponse.json({
       ...row, executionPolicy: 'mcp.development-mode', approvalRequestId: 'apr_trace',
       executionStatus: 'failed', failureSummary: '目标版本已变化', resultRef: 'receipt:42',
@@ -137,7 +137,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
     const view = renderPage(<McpInvocationsPage />)
     try {
-      const row = await screen.findByRole('row', { name: /beacon.config.publish/ })
+      const row = await screen.findByRole('row', { name: /beacon.topology.servers.assign/ })
       row.focus()
       await user.keyboard('{Enter}')
       const drawer = await screen.findByRole('complementary', { name: 'Invocation details' })
@@ -161,7 +161,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     renderPage(<McpInvocationsPage />)
 
     // 常规数据集 18 行，一页装得下
-    expect(await screen.findByText('beacon.config.publish')).toBeInTheDocument()
+    expect(await screen.findByText('beacon.topology.servers.assign')).toBeInTheDocument()
     expect(dataRows()).toHaveLength(18)
 
     // 汇总口径是「本页」而不是全局总数（后端不返回 total）
@@ -188,7 +188,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     renderPage(<McpInvocationsPage />)
 
     expect(await screen.findByText('当前条件下无工具调用流水')).toBeInTheDocument()
-    expect(screen.queryByText('beacon.config.publish')).toBeNull()
+    expect(screen.queryByText('beacon.topology.servers.assign')).toBeNull()
     expect(screen.queryByText(/加载失败/)).toBeNull()
   })
 
@@ -199,7 +199,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     await waitFor(() => {
       expect(screen.getByText(/模拟内部错误/)).toBeInTheDocument()
     })
-    expect(screen.queryByText('beacon.config.publish')).toBeNull()
+    expect(screen.queryByText('beacon.topology.servers.assign')).toBeNull()
     expect(screen.queryAllByRole('row')).toHaveLength(0)
   })
 
@@ -229,7 +229,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     useScenario('normal')
     const user = userEvent.setup()
     renderPage(<McpInvocationsPage />)
-    await screen.findByText('beacon.config.publish')
+    await screen.findByText('beacon.topology.servers.assign')
 
     await pickFilter(user, '结果', '被拒')
     await waitFor(() => {
@@ -265,7 +265,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     useScenario('normal')
     const user = userEvent.setup()
     renderPage(<McpInvocationsPage />)
-    await screen.findByText('beacon.config.publish')
+    await screen.findByText('beacon.topology.servers.assign')
 
     // 工具名精确匹配（含成功与被拒各一行）
     await user.type(screen.getByLabelText('工具名'), 'beacon.approvals.approve')
@@ -309,7 +309,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     useScenario('normal')
     const user = userEvent.setup()
     renderPage(<McpInvocationsPage />)
-    await screen.findByText('beacon.config.publish')
+    await screen.findByText('beacon.topology.servers.assign')
 
     // 开关上带当前结果为危险操作的条数（6 条被拒 ∪ 4 条关键风险 = 8 行）
     const dangerToggle = screen.getByRole('checkbox', { name: '仅看危险操作' })
@@ -345,7 +345,7 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     useScenario('normal')
     const user = userEvent.setup()
     renderPage(<McpInvocationsPage />)
-    await screen.findByText('beacon.config.publish')
+    await screen.findByText('beacon.topology.servers.assign')
 
     // 先筛到「只剩低风险行」（低风险档里没有被拒、也没有关键风险），再开危险视图 →
     // 得到与「真的没有数据」区分开的专属空态
@@ -363,18 +363,18 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     useScenario('normal')
     const user = userEvent.setup()
     renderPage(<McpInvocationsPage />)
-    await screen.findByText('beacon.config.publish')
+    await screen.findByText('beacon.topology.servers.assign')
 
-    await user.click(screen.getByText('beacon.config.publish'))
+    await user.click(screen.getByText('beacon.topology.servers.assign'))
     const drawer = await screen.findByRole('complementary', { name: '调用详情' })
 
     // 字段全集（含脱敏摘要：目标摘要与参数键摘要都是摘要形态，不是参数正文）
     expect(await within(drawer).findByText('目标摘要')).toBeInTheDocument()
     expect(
-      within(drawer).getByText('namespaceCode=lobby;path=plugins/Essentials/config.yml'),
+      within(drawer).getByText('serverRowIds=1004;targetKind=zone'),
     ).toBeInTheDocument()
     expect(within(drawer).getByText('参数键摘要')).toBeInTheDocument()
-    expect(within(drawer).getByText('comment:24,namespaceCode:5,path:35')).toBeInTheDocument()
+    expect(within(drawer).getByText('isDefaultEntry:14,reason:24,serverRowIds:8')).toBeInTheDocument()
     expect(within(drawer).getByText('客户端 ID')).toBeInTheDocument()
     expect(within(drawer).getByText('mcp_c18d4b70a6e93f25c0b1')).toBeInTheDocument()
     expect(within(drawer).getByText('Trace ID')).toBeInTheDocument()

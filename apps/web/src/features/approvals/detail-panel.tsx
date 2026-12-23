@@ -20,7 +20,6 @@ import {
   SectionLabel,
 } from '@beacon/ui'
 
-import { useFeatureGates } from '../../shell/use-feature-gates'
 import { ApprovalReference, ApprovalReferences } from './approval-reference'
 import { approvalTarget, locationTarget, orderTarget, positiveId, serverTarget } from './reference-model'
 import EvidencePanel from './evidence-panel'
@@ -208,10 +207,6 @@ function resultTarget(value: string, url: URL | null, resolver: ApprovalNameReso
   const params = url.searchParams
   const approval = /^\/approvals\/(apr_\w+)$/.exec(url.pathname)
   if (approval !== null && !url.search) return approvalTarget(approval[1], requestId)
-  if (url.pathname === '/changes' && params.size === 1) {
-    const orderId = positiveId(params.get('order'))
-    return orderId === null ? null : orderTarget(resolver, orderId)
-  }
   if (url.pathname !== '/servers') return null
   const scoped = params.size === 2 && resolver.namespaceId !== null && positiveId(params.get('healthNamespaceId')) === resolver.namespaceId
   const keyword = scoped ? params.get('health') : params.size === 1 ? params.get('keyword') : null
@@ -225,9 +220,8 @@ function ResultRefBlock({ resultRef, resolver, requestId }: {
   requestId: string
 }) {
   const { t } = useTranslation()
-  const { configDelivery } = useFeatureGates()
   const url = resultAddress(resultRef)
-  if (url === 'masked') return <span className="text-ink-3">{t('delivery.configs.masked')}</span>
+  if (url === 'masked') return <span className="text-ink-3">{t('delivery.approvals.detail.masked')}</span>
 
   const target = resultTarget(resultRef, url, resolver, requestId)
   if (url === null) {
@@ -246,8 +240,7 @@ function ResultRefBlock({ resultRef, resolver, requestId }: {
 
   const external = url.origin !== window.location.origin
   const path = url.pathname + url.search + url.hash
-  const knownPage = path === '/namespaces' || path === '/system/version' ||
-    (configDelivery && /^\/configs(?:\?version=[\w.-]+)?$/.test(path))
+  const knownPage = path === '/namespaces' || path === '/system/version'
   if (!external && !knownPage) {
     // 未识别的地址不复制、不拼链接；查询参数可能携带与审批无关的隐私信息。
     return <span className="text-ink-3">{t('delivery.approvals.detail.resultRef')} · {url.pathname}</span>

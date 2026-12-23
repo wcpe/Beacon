@@ -4,59 +4,60 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/wcpe/Beacon/apps/server/internal/agentauth"
+	"github.com/wcpe/Beacon/apps/server/internal/auth"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
+	"github.com/wcpe/Beacon/apps/server/internal/repository"
+	"github.com/wcpe/Beacon/apps/server/internal/runtime"
 	"github.com/wcpe/Beacon/apps/server/internal/service"
 )
 
-func TestMCPTransferRulesAndCancel(t *testing.T) {
-	f := newTransferMCPFixture(t, false)
-	args := map[string]any{"namespaceId": f.ns, "scope": "group", "group": "main", "ruleType": "prefix", "pattern": "../"}
-	f.deny(t, transferRules+"create", args)
-	args["pattern"] = "Example/"
-	created := f.ok(t, transferRules+"create", args)
-	if created["ruleId"] == nil {
-		t.Fatal(created)
-	}
-	f.deny(t, transferRules+"list", map[string]any{"namespaceId": f.dev, "envId": f.env})
-	if list := f.ok(t, transferRules+"list", map[string]any{"namespaceId": f.ns}); list["total"] != float64(1) {
-		t.Fatal(list)
-	}
-	task := &model.ReverseFetchTask{NamespaceCode: "prod", ServerID: "same", Scope: "group", GroupCode: "main", Status: model.ReverseFetchTaskPendingReview,
-		Manifest: `{"totalFiles":1,"files":[{"path":"Example/config.yml","size":30,"isText":true}]}`, TotalFiles: 1, LastError: "正文不可见"}
-	f.seed(t, task)
-	get := map[string]any{"namespaceId": f.ns, "taskId": task.ID}
-	if got := f.ok(t, transferReverse+"get", get); !strings.Contains(fmt.Sprint(got), "ignoredByRule:true") {
-		t.Fatal(got)
-	}
-	f.deny(t, transferRules+"delete", map[string]any{"namespaceId": f.dev, "ruleId": created["ruleId"]})
-	f.ok(t, transferRules+"delete", map[string]any{"namespaceId": f.ns, "ruleId": created["ruleId"]})
-	if list := f.ok(t, transferRules+"list", map[string]any{"namespaceId": f.ns}); list["total"] != float64(0) {
-		t.Fatal(list)
-	}
-	if got := f.ok(t, transferReverse+"cancel", get); got["status"] != model.ReverseFetchTaskCancelled {
-		t.Fatal(got)
-	}
-	f.deny(t, transferReverse+"cancel", get)
-	f.auditCount(t, model.ActionFileReverseFetchCancel, 1)
-	f.auditCount(t, model.ActionReverseFetchIgnoreRuleAdd, 1)
-	f.auditCount(t, model.ActionReverseFetchIgnoreRuleRemove, 1)
+const transferSync = "beacon.transfer.file-sync."
+
+type transferMCPFixture struct {
+	*agentMCPFixture
+	agent agentauth.Identity
 }
 
-func TestMCPTransferCancelAuditRollback(t *testing.T) {
-	f := newTransferMCPFixture(t, false)
-	task := &model.ReverseFetchTask{NamespaceCode: "prod", ServerID: "same", Scope: "group", GroupCode: "main", Status: model.ReverseFetchTaskPendingReview, Manifest: `{"files":[]}`}
-	f.seed(t, task)
-	if err := f.db.Exec(`CREATE TRIGGER reject_cancel_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, '审计失败'); END`).Error; err != nil {
+func newTransferMCPFixture(t *testing.T, _ bool) *transferMCPFixture {
+	t.Helper()
+	f := &transferMCPFixture{
+		agentMCPFixture: newAgentMCPFixture(t, false),
+		agent:           agentauth.Identity{Namespace: "prod", ServerID: "same"},
+	}
+	f.agent.NamespaceID = f.nsID
+	f.principal = auth.MCPPrincipal("transfer-sync", "文件同步测试", model.MCPClientProfileAutomation)
+	if err := f.db.AutoMigrate(&model.Setting{}, &model.SensitiveAccessGrant{},
+		&model.FileSyncTask{}, &model.FileSyncTarget{}, &model.FileSyncFile{}, &model.FileSyncBatch{}, &model.FileSyncLog{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.registry.management.ReverseFetch.Cancel(task.ID, f.principal.AuditRef(), "mcp"); err == nil {
-		t.Fatal("审计写入失败时不能假报取消成功")
+	reg := runtime.NewRegistry()
+	for _, id := range []string{"same", "target", "other"} {
+		if _, err := reg.Register(&runtime.Instance{Namespace: "prod", ServerID: id, Role: "bukkit"}, time.Minute, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
 	}
-	got, err := f.registry.management.ReverseFetch.Get(task.ID)
-	if err != nil || got.Status != task.Status || got.Manifest != task.Manifest || !got.ActiveAt.Equal(task.ActiveAt) {
-		t.Fatalf("审计失败必须保留原任务、扫描快照及互斥资格：%v", err)
+	placement := repository.NewServerPlacementRepository(f.db)
+	inst := service.NewInstanceService(f.db, reg, placement, repository.NewServerOfflineRepository(f.db), f.audits, time.Second, time.Minute)
+	commands := repository.NewAgentCommandRepository(f.db)
+	cmd := service.NewAgentCommandService(f.db, commands, f.audits)
+	sync := service.NewFileSyncService(f.db, repository.NewFileSyncRepository(f.db), inst, f.audits, service.NewFileSyncEventHub())
+	sync.SetCommandQueue(commands, nil)
+	f.registry.commands = cmd
+	f.registry.SetManagementServices(MCPManagementServices{Instances: inst, FileSync: sync})
+	f.srv = f.registry.NewMCPServer(f.principal)
+	return f
+}
+
+func (f *transferMCPFixture) claim(t *testing.T) *model.AgentCommand {
+	t.Helper()
+	cmd, err := f.registry.commands.FetchPending(f.agent.Namespace, f.agent.ServerID)
+	if err != nil || cmd == nil || cmd.Operator != f.principal.AuditRef() {
+		t.Fatalf("无法领取本次命令：%v", err)
 	}
+	return cmd
 }
 
 func TestMCPTransferSyncLifecycle(t *testing.T) {

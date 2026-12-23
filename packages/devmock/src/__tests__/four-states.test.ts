@@ -30,9 +30,6 @@ const LIST_ENDPOINTS: { domain: string; path: string }[] = [
   { domain: 'zone-authority', path: '/admin/v2/servers' },
   { domain: 'metrics-health', path: '/admin/v2/health' },
   { domain: 'archive', path: '/admin/v2/archive/jobs' },
-  { domain: 'config-center', path: '/admin/v2/config-files?namespaceId=1' },
-  { domain: 'file-assets', path: '/admin/v2/assets?namespaceId=1' },
-  { domain: 'delivery', path: '/admin/v2/change-orders' },
   { domain: 'observability(legacy)', path: '/admin/v1/audits' },
 ]
 
@@ -113,93 +110,15 @@ describe('normal 场景：真实感中文运维数据', () => {
     const ok = await callJson('GET', `/admin/v2/messages?serverId=lobby-1&from=${FROM}&to=${TO}`)
     expect(ok.status).toBe(200)
   })
-
-  it('有效配置预览返回逐键来源（provenance）', async () => {
-    const files = asPaged((await callJson('GET', '/admin/v2/config-files?namespaceId=1&keyword=Essentials')).json) as {
-      items: { id: number; name: string }[]
-    }
-    const file = files.items.find((f) => f.name === 'plugins/Essentials/config.yml')
-    expect(file).toBeDefined()
-    const { json } = await callJson('GET', `/admin/v2/config-files/${String(file?.id ?? 0)}/effective?serverId=game-1`)
-    const effective = json as {
-      effectiveContent: string
-      provenance: { path: string; scopeLevel: string }[]
-      layers: unknown[]
-    }
-    expect(effective.effectiveContent).toContain('teleport-cooldown')
-    const cooldown = effective.provenance.find((p) => p.path === 'teleport-cooldown')
-    expect(cooldown?.scopeLevel).toBe('zone')
-    expect(effective.layers.length).toBeGreaterThanOrEqual(2)
-  })
-
-  it('敏感配置读出口统一脱敏', async () => {
-    const files = asPaged((await callJson('GET', '/admin/v2/config-files?namespaceId=1&keyword=Economy')).json) as {
-      items: { id: number }[]
-    }
-    const { json } = await callJson('GET', `/admin/v2/config-files/${String(files.items[0].id)}/effective`)
-    const effective = json as { effectiveContent: string }
-    expect(effective.effectiveContent).toContain('__BEACON_MASKED__')
-    expect(effective.effectiveContent).not.toContain('prod-secret-233')
-  })
-
-  it('敏感文件预览：无原因 403，携原因放行', async () => {
-    const assets = asPaged(
-      (await callJson('GET', '/admin/v2/assets?namespaceId=1&pathPrefix=plugins/Economy/database-password.yml')).json,
-    ) as { items: { namespaceId: number; serverId: string; path: string }[] }
-    expect(assets.items.length).toBeGreaterThan(0)
-    const target = assets.items[0]
-    const denied = await callJson('POST', '/admin/v2/assets/preview', {
-      namespaceId: target.namespaceId,
-      serverId: target.serverId,
-      path: target.path,
-    })
-    expect(denied.status).toBe(403)
-    expect((denied.json as { sensitive?: boolean }).sensitive).toBe(true)
-    const allowed = await callJson('POST', '/admin/v2/assets/preview', {
-      namespaceId: target.namespaceId,
-      serverId: target.serverId,
-      path: target.path,
-      reason: '排查线上口令配置漂移',
-    })
-    expect(allowed.status).toBe(200)
-  })
-
-  it('文件哈希一致时 diff 仍返回必填的两侧 null', async () => {
-    const assets = asPaged(
-      (await callJson('GET', '/admin/v2/assets?namespaceId=1&pathPrefix=plugins/Beacon/config.yml&pageSize=100')).json,
-    ) as { items: { namespaceId: number; serverId: string; path: string; sha256: string }[] }
-    expect(assets.items.length).toBeGreaterThan(0)
-    const first = assets.items[0]
-    const second = assets.items.find((item) => item.serverId !== first.serverId && item.sha256 === first.sha256)
-    if (second === undefined) throw new Error('fixture 缺少哈希相同的另一台服务器文件')
-
-    const result = await callJson('POST', '/admin/v2/assets/diff', {
-      left: { namespaceId: first.namespaceId, serverId: first.serverId, path: first.path },
-      right: { namespaceId: second.namespaceId, serverId: second.serverId, path: second.path },
-      reason: '验证两侧文件一致性',
-    })
-
-    expect(result.status).toBe(200)
-    expect(result.json).toEqual({ identical: true, left: null, right: null })
-  })
 })
 
 describe('数据量与接口延时正交切换', () => {
   it.each([
     ['small', 10],
     ['large', 500],
-  ] as const)('%s 档按目标规模扩展交付、配置、资产、审批与 MCP 流水', async (volume, expectedCount) => {
+  ] as const)('%s 档按目标规模扩展审批与 MCP 流水', async (volume, expectedCount) => {
     setMockDataVolume(volume)
 
-    const delivery = asPaged(
-      (await callJson('GET', '/admin/v2/change-orders?namespaceId=1&pageSize=1')).json,
-    )
-    const configs = asPaged(
-      (await callJson('GET', '/admin/v2/config-files?namespaceId=1&pageSize=1')).json,
-    )
-    const assets = asPaged(
-      (await callJson('GET', '/admin/v2/assets?namespaceId=1&pageSize=1')).json,
-    )
     const approvals = asPaged(
       (await callJson('GET', '/admin/v2/approvals?pageSize=1')).json,
     )
@@ -212,9 +131,6 @@ describe('数据量与接口延时正交切换', () => {
       `/admin/v2/mcp/invocations?cursor=${String(expectedCount)}&limit=1`,
     )).json as { items: unknown[]; nextCursor: string }
 
-    expect(delivery.total).toBe(expectedCount)
-    expect(configs.total).toBe(expectedCount)
-    expect(assets.total).toBe(expectedCount)
     expect(approvals.total).toBeGreaterThanOrEqual(expectedCount)
     expect(mcpLastPage.items).toHaveLength(1)
     expect(mcpLastPage.nextCursor).toBe('')
@@ -235,12 +151,8 @@ describe('数据量与接口延时正交切换', () => {
   it('empty 场景优先于 xlarge 数据量', async () => {
     setMockDataVolume('xlarge')
     setMockScenario('empty')
-    const config = asPaged((await callJson('GET', '/admin/v2/config-files?namespaceId=1')).json)
-    const asset = asPaged((await callJson('GET', '/admin/v2/assets?namespaceId=1')).json)
-    const delivery = asPaged((await callJson('GET', '/admin/v2/change-orders?namespaceId=1')).json)
-    expect(config.total).toBe(0)
-    expect(asset.total).toBe(0)
-    expect(delivery.total).toBe(0)
+    const approvals = asPaged((await callJson('GET', '/admin/v2/approvals?namespaceId=1')).json)
+    expect(approvals.total).toBe(0)
   })
 
   it('fast 延时作用于正常响应与 error 场景', async () => {
@@ -274,10 +186,8 @@ describe('huge 场景：1000+ 规模且分页真实生效', () => {
     expect(page2.total).toBe(page1.total)
   })
 
-  it('config-files 与 sched-decisions 均达到超大量级', async () => {
+  it('sched-decisions 达到超大量级', async () => {
     setMockScenario('huge')
-    const files = asPaged((await callJson('GET', '/admin/v2/config-files?namespaceId=1')).json)
-    expect(files.total).toBeGreaterThan(1000)
     const decisions = asPaged((await callJson('GET', '/admin/v2/sched-decisions')).json)
     expect(decisions.total).toBeGreaterThan(1000)
   })

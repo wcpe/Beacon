@@ -4,27 +4,18 @@ package server
 // 同义入口可映射同一工具，带操作分支的入口必须显式列出每个对应工具。
 // 修改领域接口时，须同时核对本清单、授权描述符和真实 SDK 的调用结果。
 var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
-	{Status: "catalog_only", Domain: "兼容目录", Reason: "授权目录残留 GET 变体，但真实 handler 只装配 POST；保留差异以防目录继续漂移，不计入已覆盖路由。", Tools: nil, Keys: []string{
-		"GET /admin/v1/reverse-fetch/tasks/{id}/conflicts/grants/{grantId}/consume",
-	}},
+
 	{Status: "catalog_only", Domain: "兼容目录", Reason: "授权目录残留 PATCH 变体，但真实 router 只装配 PUT；保留差异以防目录继续漂移，不计入已覆盖路由。", Tools: nil, Keys: []string{
 		"PATCH /admin/v1/namespaces/{code}",
 	}},
-	{Status: "covered", Domain: "Agent", Reason: "agent.command.imprint 按在线实例和受管相对配置路径申请拓印，审批执行后才创建命令与待激活授权。", Tools: []string{"beacon.transfer.imprint.request"}, Keys: []string{
-		"POST /admin/v1/instances/{serverId}/imprint",
-	}},
+
 	{Status: "covered", Domain: "Agent", Reason: "以命名空间和实例复合定位，返回心跳、运行状态、容量和归属摘要，排除地址和任意元数据。", Tools: []string{"beacon.agent.instances.get"}, Keys: []string{
 		"GET /admin/v1/instances/{serverId}",
 	}},
 	{Status: "covered", Domain: "Agent", Reason: "取消主动下线，仅解除注册拒绝态，不将未重连实例报为在线。", Tools: []string{"beacon.agent.instances.online"}, Keys: []string{
 		"DELETE /admin/v1/instances/{serverId}/offline",
 	}},
-	{Status: "covered", Domain: "Agent", Reason: "实例配置历史独立于交付开关；按覆盖链分页返回版本、作用域和时间，不返回正文与备注。", Tools: []string{"beacon.agent.instances.config-timeline"}, Keys: []string{
-		"GET /admin/v1/instances/{serverId}/config-timeline",
-	}},
-	{Status: "covered", Domain: "Agent", Reason: "按显式空间、在线实例和目标层申请受管扫描；绑定 agent.command.reverse_scan，由审批执行器创建任务与扫描命令。", Tools: []string{"beacon.transfer.reverse-fetch.scan"}, Keys: []string{
-		"POST /admin/v1/instances/{serverId}/reverse-fetch",
-	}},
+
 	{Status: "covered", Domain: "Agent", Reason: "按环境映射、命名空间及实例标签先收窄再分页，返回运行摘要。", Tools: []string{"beacon.agent.instances.list"}, Keys: []string{
 		"GET /admin/v1/instances",
 	}},
@@ -37,42 +28,7 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "covered", Domain: "Agent内容", Reason: "依据 ADR-0093 直接请求已注册实例日志并专项审计，返回命令号供轮询；旧 tail_logs 审批仅保留历史回放。", Tools: []string{"beacon.agent.logs.request", "beacon.agent.commands.get"}, Keys: []string{
 		"POST /admin/v1/instances/{serverId}/logs",
 	}},
-	{Status: "covered", Domain: "Agent命令", Reason: "agent.command.imprint.confirm 要求原主体已消费授权，保留自审摘要、目标覆盖层和源实例关系校验，落库结果由原票自查。", Tools: []string{"beacon.transfer.imprint.confirm"}, Keys: []string{
-		"POST /admin/v1/imprints/{commandId}/confirm",
-	}},
-	{Status: "covered", Domain: "Agent命令", Reason: "agent.command.reverse_resolve 保留原主体消费记录、逐项保留或覆盖、自审摘要、冻结版本和事务回执校验。", Tools: []string{"beacon.transfer.reverse-fetch.resolve"}, Keys: []string{
-		"POST /admin/v1/reverse-fetch/tasks/{id}/resolve",
-	}},
-	{Status: "covered", Domain: "Agent命令", Reason: "agent.command.reverse_submit 冻结任务、清单、选定集和超限确认，原执行器创建提交命令及待激活授权。", Tools: []string{"beacon.transfer.reverse-fetch.submit"}, Keys: []string{
-		"POST /admin/v1/reverse-fetch/tasks/{id}/submit",
-	}},
-	{Status: "covered", Domain: "Agent命令", Reason: "仅冲突审核态可分页查看受管配置相对路径，不返回正文。", Tools: []string{"beacon.transfer.reverse-fetch.conflicts"}, Keys: []string{
-		"GET /admin/v1/reverse-fetch/tasks/{id}/conflicts",
-	}},
-	{Status: "covered", Domain: "Agent命令", Reason: "只允许取消本空间非终态任务，状态比较、暂存清理和专项审计同事务提交。", Tools: []string{"beacon.transfer.reverse-fetch.cancel"}, Keys: []string{
-		"POST /admin/v1/reverse-fetch/tasks/{id}/cancel",
-	}},
-	{Status: "covered", Domain: "Agent命令", Reason: "在指定空间按源实例及状态筛选后分页列出任务进度和命令编号，不返回暂存内容。", Tools: []string{"beacon.transfer.reverse-fetch.list"}, Keys: []string{
-		"GET /admin/v1/reverse-fetch/tasks",
-	}},
-	{Status: "covered", Domain: "Agent命令", Reason: "复用精确匹配和前缀匹配规则的校验、入库及同事务审计。", Tools: []string{"beacon.transfer.ignore-rules.create"}, Keys: []string{
-		"POST /admin/v1/reverse-fetch/ignore-rules",
-	}},
-	{Status: "covered", Domain: "Agent命令", Reason: "强制重同步审批申请与 MCP 工具对应。", Tools: []string{"beacon.agent.server.resync"}, Keys: []string{
-		"POST /admin/v1/instances/{serverId}/resync",
-	}},
-	{Status: "covered", Domain: "Agent命令", Reason: "按主键核对规则所属空间后软删，保留并发保护及审计。", Tools: []string{"beacon.transfer.ignore-rules.delete"}, Keys: []string{
-		"DELETE /admin/v1/reverse-fetch/ignore-rules/{id}",
-	}},
-	{Status: "covered", Domain: "Agent命令", Reason: "按任务主键和空间读取状态及分页扫描清单，保留选定、忽略与超限标记，不返回提交正文。", Tools: []string{"beacon.transfer.reverse-fetch.get"}, Keys: []string{
-		"GET /admin/v1/reverse-fetch/tasks/{id}",
-	}},
-	{Status: "covered", Domain: "Agent命令", Reason: "按空间、大区或单服范围分页查询活跃忽略规则，仅展示受管相对路径或前缀。", Tools: []string{"beacon.transfer.ignore-rules.list"}, Keys: []string{
-		"GET /admin/v1/reverse-fetch/ignore-rules",
-	}},
-	{Status: "covered", Domain: "Agent命令", Reason: "按空间、实例、命令号核对拓印模式，返回状态与时间而不含命令载荷和磁盘内容。", Tools: []string{"beacon.transfer.imprint.get"}, Keys: []string{
-		"GET /admin/v1/imprints/{commandId}",
-	}},
+
 	{Status: "covered", Domain: "Agent设置", Reason: "两级写入与撤销共用领域校验及确认串；普通键整批直写，含高危键整批按显式幂等键交原审批执行器，身份和接入键禁止写入。", Tools: []string{"beacon.agent.settings.update", "beacon.agent.settings.update-dangerous"}, Keys: []string{
 		"PUT /admin/v2/agent-settings",
 	}},
@@ -85,48 +41,14 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "covered", Domain: "交付", Reason: "以原事件流的持久日志游标回放最近或新增事件，仅返回级别、目标、批次与时间；无无限连接或日志正文。", Tools: []string{"beacon.transfer.file-sync.events"}, Keys: []string{
 		"GET /admin/v1/file-sync/tasks/{id}/events",
 	}},
-	{Status: "covered", Domain: "交付", Reason: "变更单分页摘要与 MCP 工具一致。", Tools: []string{"beacon.delivery.order.list"}, Keys: []string{
-		"GET /admin/v2/change-orders",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "变更单回滚申请与 MCP 工具一致。", Tools: []string{"beacon.delivery.order.rollback"}, Keys: []string{
-		"POST /admin/v2/change-orders/{id}/rollback",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "变更单详情仅返回摘要与计数，与 MCP 投影一致。", Tools: []string{"beacon.delivery.order.get"}, Keys: []string{
-		"GET /admin/v2/change-orders/{id}",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "回滚结束申请与 MCP 工具一致。", Tools: []string{"beacon.delivery.rollback.finish"}, Keys: []string{
-		"POST /admin/v2/change-orders/{id}/rollback/finish",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "失败批次继续申请与 MCP 工具一致。", Tools: []string{"beacon.delivery.order.resume"}, Keys: []string{
-		"POST /admin/v2/change-orders/{id}/resume",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "差异重扫直执与 MCP 工具一致。", Tools: []string{"beacon.delivery.order.diff-scan"}, Keys: []string{
-		"POST /admin/v2/change-orders/{id}/diff-scan",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "影响预览分页与 MCP 工具一致。", Tools: []string{"beacon.delivery.impact.get"}, Keys: []string{
-		"GET /admin/v2/change-orders/{id}/impact",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "批次确认申请与 MCP 工具一致。", Tools: []string{"beacon.delivery.batch.confirm"}, Keys: []string{
-		"POST /admin/v2/change-orders/{id}/batches/{batchNo}/confirm",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "指定空间内最多 100 台实例，查询已激活且未回滚的当前交付单号和时间；无记录不伪造版本。", Tools: []string{"beacon.delivery.versions.list"}, Keys: []string{
-		"GET /admin/v2/change-orders/delivered-versions",
-	}},
+
 	{Status: "covered", Domain: "交付", Reason: "按明确目标集计算批次，复核空间、生命周期及在线子服资格，直接执行并审计。", Tools: []string{"beacon.transfer.file-sync.plan"}, Keys: []string{
 		"POST /admin/v1/file-sync/tasks/{id}/plan",
 	}},
 	{Status: "covered", Domain: "交付", Reason: "按空间及状态分页读取文件同步任务，不混入配置交付工具。", Tools: []string{"beacon.transfer.file-sync.list"}, Keys: []string{
 		"GET /admin/v1/file-sync/tasks",
 	}},
-	{Status: "covered", Domain: "交付", Reason: "按空间和变更单分页列出历史回滚记录与逐台结果，保留配置回退事实，不回显自由文本原因或错误。", Tools: []string{"beacon.delivery.rollback.records"}, Keys: []string{
-		"GET /admin/v2/change-orders/{id}/rollback-records",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "提交变更单审批与 MCP 工具一致。", Tools: []string{"beacon.delivery.order.submit"}, Keys: []string{
-		"POST /admin/v2/change-orders/{id}/submit",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "旧直撤服务已停用。按本人提交申请号核对空间、变更单与提交操作，调用统一撤回入口，审批终态回调同事务回草稿并审计。", Tools: []string{"beacon.delivery.order.withdraw"}, Keys: []string{
-		"POST /admin/v2/change-orders/{id}/withdraw",
-	}},
+
 	{Status: "covered", Domain: "交付", Reason: "校验在线子服与服务器根内相对目录，直接建同步任务、扫描命令并记审计。", Tools: []string{"beacon.transfer.file-sync.create"}, Keys: []string{
 		"POST /admin/v1/file-sync/tasks",
 	}},
@@ -139,39 +61,14 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "covered", Domain: "交付", Reason: "沿用 file-sync.task.start 直执语义，源须就绪且任务已规划，派发前检查目标生命周期。", Tools: []string{"beacon.transfer.file-sync.start"}, Keys: []string{
 		"POST /admin/v1/file-sync/tasks/{id}/start",
 	}},
-	{Status: "covered", Domain: "交付", Reason: "目标分页与 MCP 工具一致。", Tools: []string{"beacon.delivery.targets.list"}, Keys: []string{
-		"GET /admin/v2/change-orders/{id}/targets",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "目标子集回滚申请与 MCP 工具一致。", Tools: []string{"beacon.delivery.order.rollback"}, Keys: []string{
-		"POST /admin/v2/change-orders/{id}/rollback/targets",
-	}},
+
 	{Status: "covered", Domain: "交付", Reason: "直接暂停后续批次，保留领域状态校验和事务审计。", Tools: []string{"beacon.transfer.file-sync.pause"}, Keys: []string{
 		"POST /admin/v1/file-sync/tasks/{id}/pause",
 	}},
 	{Status: "covered", Domain: "交付", Reason: "终止本空间非终态同步任务，跳过待下发目标并记录专项审计。", Tools: []string{"beacon.transfer.file-sync.terminate"}, Keys: []string{
 		"POST /admin/v1/file-sync/tasks/{id}/terminate",
 	}},
-	{Status: "covered", Domain: "交付", Reason: "草稿删除申请与 MCP 工具一致。", Tools: []string{"beacon.delivery.order.delete"}, Keys: []string{
-		"DELETE /admin/v2/change-orders/{id}",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "草稿组单直执与 MCP 工具一致。", Tools: []string{"beacon.delivery.order.create"}, Keys: []string{
-		"POST /admin/v2/change-orders",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "草稿编辑直执与 MCP 工具一致。", Tools: []string{"beacon.delivery.order.update"}, Keys: []string{
-		"PATCH /admin/v2/change-orders/{id}",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "观察窗序列与 MCP 工具一致。", Tools: []string{"beacon.delivery.observe.get"}, Keys: []string{
-		"GET /admin/v2/change-orders/{id}/observe",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "进度事件摘要与 MCP 工具一致。", Tools: []string{"beacon.delivery.events.list"}, Keys: []string{
-		"GET /admin/v2/change-orders/{id}/events",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "进行中变更单取消直执与 MCP 工具一致。", Tools: []string{"beacon.delivery.order.cancel"}, Keys: []string{
-		"POST /admin/v2/change-orders/{id}/cancel",
-	}},
-	{Status: "covered", Domain: "交付", Reason: "进行中变更单暂停直执与 MCP 工具一致。", Tools: []string{"beacon.delivery.order.pause"}, Keys: []string{
-		"POST /admin/v2/change-orders/{id}/pause",
-	}},
+
 	{Status: "covered", Domain: "元数据", Reason: "同一空间表，旧版 code、name 对应稳定编码和展示名；显式 lifecycleStatus=all 可查完整旧目录。", Tools: []string{"beacon.metadata.namespaces.list"}, Keys: []string{
 		"GET /admin/v1/namespaces",
 	}},
@@ -346,9 +243,7 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "covered", Domain: "拓扑", Reason: "空间和服务器行主键共同限定后读取生命周期预览。", Tools: []string{"beacon.lifecycle.server.impact"}, Keys: []string{
 		"GET /admin/v2/servers/{id}/lifecycle-impact",
 	}},
-	{Status: "covered", Domain: "文件", Reason: "逐一映射删除、禁用、启用三个分支，经既有领域审批适配器执行。", Tools: []string{"beacon.files.batch.delete", "beacon.files.batch.disable", "beacon.files.batch.enable"}, Keys: []string{
-		"POST /admin/v1/files/batch",
-	}},
+
 	{Status: "covered", Domain: "空间与集群", Reason: "action=permanent-delete 复用永久删除专用预览的同一领域查询。", Tools: []string{"beacon.lifecycle.namespace.impact"}, Keys: []string{
 		"GET /admin/v2/namespaces/{id}/permanent-deletion-impact",
 	}},
@@ -496,195 +391,21 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "covered", Domain: "身份与信任", Reason: "身份或单向信任审批申请与 MCP 工具对应。", Tools: []string{"beacon.trust.namespace.grant"}, Keys: []string{
 		"POST /admin/v2/namespace-trusts",
 	}},
-	{Status: "covered", Domain: "配置", Reason: "按空间、操作类型和状态精确分页列出可逆账目，不暴露反向快照。", Tools: []string{"beacon.config.reversible.list"}, Keys: []string{
-		"GET /admin/v1/reversible-operations",
-	}},
-	{Status: "covered", Domain: "配置", Reason: "核验账目归属，复用既有可逆事务、幂等闸与撤回审计。", Tools: []string{"beacon.config.reversible.undo"}, Keys: []string{
-		"POST /admin/v1/reversible-operations/{id}/undo",
-	}},
-	{Status: "covered", Domain: "配置", Reason: "逐一复核删除、禁用、启用三个实际分支，复用既有独立审批申请和执行器。", Tools: []string{"beacon.config.batch.delete", "beacon.config.batch.disable", "beacon.config.batch.enable"}, Keys: []string{
-		"POST /admin/v1/configs/batch",
-	}},
-	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.config.delete"}, Keys: []string{
-		"DELETE /admin/v1/configs/{id}",
-	}},
-	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.config.gray.promote"}, Keys: []string{
-		"POST /admin/v1/configs/{id}/gray/promote",
-	}},
-	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.config.gray.publish"}, Keys: []string{
-		"POST /admin/v1/configs/{id}/gray",
-	}},
-	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.config.publish"}, Keys: []string{
-		"PUT /admin/v1/configs/{id}",
-	}},
-	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.config.rollback"}, Keys: []string{
-		"POST /admin/v1/configs/{id}/rollback",
-	}},
+
 	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.credentials.api-key.create"}, Keys: []string{
 		"POST /admin/v1/api-keys",
 	}},
 	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.credentials.api-key.rotate"}, Keys: []string{
 		"POST /admin/v1/api-keys/{id}/reset",
 	}},
-	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.files.delete"}, Keys: []string{
-		"DELETE /admin/v1/files/{id}",
-	}},
-	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.files.import"}, Keys: []string{
-		"POST /admin/v1/files/import",
-	}},
-	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.files.publish"}, Keys: []string{
-		"PUT /admin/v1/files/{id}",
-	}},
-	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.files.rollback"}, Keys: []string{
-		"POST /admin/v1/files/{id}/rollback",
-	}},
+
 	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.messages.payload.consume"}, Keys: []string{
 		"POST /admin/v2/sensitive-access-grants/{grantId}/consume",
 	}},
 	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.messages.payload.request"}, Keys: []string{
 		"POST /admin/v2/messages/{messageId}/payload/approval-requests",
 	}},
-	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.override-sets.delete"}, Keys: []string{
-		"DELETE /admin/v1/override-sets/{id}",
-	}},
-	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.override-sets.publish"}, Keys: []string{
-		"PUT /admin/v1/override-sets/{id}",
-	}},
-	{Status: "covered", Domain: "配置/文件/覆盖集", Reason: "管理审批入口与 MCP 显式工具对应。", Tools: []string{"beacon.override-sets.rollback"}, Keys: []string{
-		"POST /admin/v1/override-sets/{id}/rollback",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "MCP 通过 assets.rescan 审批冻结明确的空间和实例主键，执行时重验生命周期和映射，逐服下发、审计与回执同事务；本人查派发命令和离线标记。", Tools: []string{"beacon.assets.index.rescan", "beacon.assets.rescan.get"}, Keys: []string{
-		"POST /admin/v2/assets/rescan",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "MCP 通过 critical 的 assets.sensitive-rules.update 审批冻结整份规则、确认串与版本；执行前核对版本并条件更新，专项审计和执行回执同事务。", Tools: []string{"beacon.assets.sensitive-rules.update"}, Keys: []string{
-		"PUT /admin/v2/assets/sensitive-rules",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "与保存共用语法和模式引擎，不落业务库、不写领域审计；观察者可用，只回合法性与错误数。", Tools: []string{"beacon.config.files.validate"}, Keys: []string{
-		"POST /admin/v2/config-files/{id}/validate",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "仅比较同一非敏感配置的两个修订，返回版本是否变化，不回显内容。", Tools: []string{"beacon.config.diff"}, Keys: []string{
-		"GET /admin/v1/configs/{id}/diff",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "从同一设置快照读取全局敏感路径规则、版本和替换确认串。", Tools: []string{"beacon.assets.sensitive-rules.get"}, Keys: []string{
-		"GET /admin/v2/assets/sensitive-rules",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "修改配置说明、模式与敏感路径；变更敏感路径必须给出原因，由原服务事务审计。", Tools: []string{"beacon.config.files.update"}, Keys: []string{
-		"PATCH /admin/v2/config-files/{id}",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "先在受限插件相对根建立无命令覆盖集并审计；重载配置必须复用已有受限发布审批，不提供任意命令入口。", Tools: []string{"beacon.override-sets.create", "beacon.override-sets.publish"}, Keys: []string{
-		"POST /admin/v1/override-sets",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "冻结文件、作用域和回退源，审批后复核定稿链并追加新版本，回执定位新版本。", Tools: []string{"beacon.config.versions.rollback"}, Keys: []string{
-		"POST /admin/v2/config-versions/{versionId}/rollback",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "冻结文件及定稿链，经独立审批适配器移入回收站，事务审计并写回执。", Tools: []string{"beacon.config.files.trash"}, Keys: []string{
-		"DELETE /admin/v2/config-files/{id}",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "分页查询覆盖集版本和回滚来源，不返回命令、备注或原始成员清单。", Tools: []string{"beacon.override-sets.revisions.list"}, Keys: []string{
-		"GET /admin/v1/override-sets/{id}/revisions",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "单空间分页列出第二版配置元数据，支持关键字和目标服务器过滤。", Tools: []string{"beacon.config.files.list"}, Keys: []string{
-		"GET /admin/v2/config-files",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "同一命名空间内按小区或明确实例集合比对受管路径，按内容摘要分组并分页返回成员和缺失服。", Tools: []string{"beacon.assets.index.compare"}, Keys: []string{
-		"GET /admin/v2/assets/compare",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "在指定活跃空间创建旧版配置并首次发布，走原格式校验、加密与事务审计。", Tools: []string{"beacon.config.create"}, Keys: []string{
-		"POST /admin/v1/configs",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "在活跃空间创建第二版受控逻辑文件，走原校验及事务审计，不直接发布。", Tools: []string{"beacon.config.files.create"}, Keys: []string{
-		"POST /admin/v2/config-files",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "在目标空间内按不可变版本主键查所属文件与来源链，查询不加载正文。", Tools: []string{"beacon.config.versions.get"}, Keys: []string{
-		"GET /admin/v2/config-versions/{versionId}",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "在空间内按配置主键查看当前修订、范围、启用与敏感标志，不开放原文。", Tools: []string{"beacon.config.get"}, Keys: []string{
-		"GET /admin/v1/configs/{id}",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "实际处理器调用文件创建审批申请，复用现有工具及冻结执行链，不重复注册。", Tools: []string{"beacon.files.create"}, Keys: []string{
-		"POST /admin/v1/files",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "审批后复核回收状态和名称占用，再按原事务服务恢复文件。", Tools: []string{"beacon.config.files.restore"}, Keys: []string{
-		"POST /admin/v2/config-files/{id}/restore",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按主键和指定版本号查询托管文件历史元数据，不读取快照正文。", Tools: []string{"beacon.files.revisions.get"}, Keys: []string{
-		"GET /admin/v1/files/{id}/revisions/{version}",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按托管文件主键投影当前版本和作用域，不开放任意文件读取。", Tools: []string{"beacon.files.get"}, Keys: []string{
-		"GET /admin/v1/files/{id}",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按文件与作用域实体归属校验，分页查询定稿历史和基线版本主键。", Tools: []string{"beacon.config.versions.list"}, Keys: []string{
-		"GET /admin/v2/config-files/{id}/versions",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按文件主键校验空间后返回元数据与作用域数，不回显说明、模式文本或敏感键路径。", Tools: []string{"beacon.config.files.get"}, Keys: []string{
-		"GET /admin/v2/config-files/{id}",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按旧版分组、配置名、作用域查询分页元数据，不加载敏感正文。", Tools: []string{"beacon.config.list"}, Keys: []string{
-		"GET /admin/v1/configs",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按明确文件与作用域追加撤销版本，必填原因，不删除历史。", Tools: []string{"beacon.config.scopes.remove"}, Keys: []string{
-		"DELETE /admin/v2/config-files/{id}/scopes/{scopeLevel}/{scopeRefId}",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按空间、分组与覆盖层筛选，分页返回覆盖集元数据，不回显重载命令。", Tools: []string{"beacon.override-sets.list"}, Keys: []string{
-		"GET /admin/v1/override-sets",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按空间、分组和受管相对路径筛选旧版托管文件，不访问磁盘或加载正文。", Tools: []string{"beacon.files.list"}, Keys: []string{
-		"GET /admin/v1/files",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按空间与主键查看覆盖集版本、受控根和是否配置重载。", Tools: []string{"beacon.override-sets.get"}, Keys: []string{
-		"GET /admin/v1/override-sets/{id}",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按空间内托管文件主键分页查询修订历史与回滚来源。", Tools: []string{"beacon.files.revisions.list"}, Keys: []string{
-		"GET /admin/v1/files/{id}/revisions",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按空间及实例、相对路径前缀、文件名、扩展名和摘要查询并分页，非受管路径仅标记受限。", Tools: []string{"beacon.assets.index.search"}, Keys: []string{
-		"GET /admin/v2/assets",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按空间及实例分页读取扫描时间、清单摘要、数量、大小、耗时和截断状态。", Tools: []string{"beacon.assets.scan-status.list"}, Keys: []string{
-		"GET /admin/v2/assets/scan-status",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按空间及配置项分页投影修订链版本号与回滚来源，不加载快照正文。", Tools: []string{"beacon.config.revisions.list"}, Keys: []string{
-		"GET /admin/v1/configs/{id}/revisions",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按空间和关键字分页投影回收站文件与删除时间。", Tools: []string{"beacon.config.trash.list"}, Keys: []string{
-		"GET /admin/v2/config-files/trash",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按空间和目标解析旧版有效配置，分页返回键来源和删除数；含敏感配置的解析按原规则拒绝。", Tools: []string{"beacon.config.effective"}, Keys: []string{
-		"GET /admin/v1/configs/effective",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "按配置项主键核验空间后调用原灰度中止服务，事务审计，不更改稳定指针。", Tools: []string{"beacon.config.gray.abort"}, Keys: []string{
-		"DELETE /admin/v1/configs/{id}/gray",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "显式确认文件名和原因，经最高风险审批清除回收站文件及版本，生产模式隐藏。", Tools: []string{"beacon.config.files.purge"}, Keys: []string{
-		"POST /admin/v2/config-files/{id}/purge",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "查询单个历史版本的修订主键、来源和时间，不返回配置内容。", Tools: []string{"beacon.config.revisions.get"}, Keys: []string{
-		"GET /admin/v1/configs/{id}/revisions/{version}",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "查询活跃灰度和目标数，不返回灰度正文或具体名单。", Tools: []string{"beacon.config.gray.list"}, Keys: []string{
-		"GET /admin/v1/configs/gray",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "校验作用域归属和基线版本，原服务追加定稿及专项审计，返回版本主键，不下发。", Tools: []string{"beacon.config.versions.save"}, Keys: []string{
-		"POST /admin/v2/config-files/{id}/versions",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "校验定稿、作用域或合并目标两侧归属，返回增加、删除、修改计数，不返回差异原文。", Tools: []string{"beacon.config.files.diff"}, Keys: []string{
-		"GET /admin/v2/config-files/{id}/diff",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "根据原服务的成员校验结果分页预览受控相对路径、重载标志，不执行命令。", Tools: []string{"beacon.override-sets.dry-run"}, Keys: []string{
-		"GET /admin/v1/override-sets/{id}/dry-run",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "由影响面服务按空间与覆盖层求在线实例交集，受影响服务器分页返回。", Tools: []string{"beacon.config.impact"}, Keys: []string{
-		"GET /admin/v1/configs/impact",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "调用第二版五层解析，返回参与层、链头和合并键计数，不返回正文、键路径或指纹。", Tools: []string{"beacon.config.files.effective"}, Keys: []string{
-		"GET /admin/v2/config-files/{id}/effective",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "逐页查询第二版作用域链头版本号、撤销状态与更新时间。", Tools: []string{"beacon.config.scopes.list"}, Keys: []string{
-		"GET /admin/v2/config-files/{id}/scopes",
-	}},
-	{Status: "covered", Domain: "配置/文件/资产", Reason: "通过旧版有效文件树服务投影受管路径、覆盖模式和来源计数，不返回文件正文。", Tools: []string{"beacon.files.effective"}, Keys: []string{
-		"GET /admin/v1/files/effective",
-	}},
+
 	{Status: "historical", Domain: "拓扑", Reason: "V1 兼容/迁移路由保留用于旧客户端指引，MCP 不复制已退役写入或旧表语义。", Tools: nil, Keys: []string{
 		"DELETE /admin/v1/zones/assignments",
 		"GET /admin/v1/zones",
@@ -718,33 +439,14 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "restricted", Domain: "Agent内容", Reason: "沿用最新日志的有效期与读取专项审计，MCP 仅提供命令状态、可读行数和固定级别计数，不暴露日志正文。", Tools: []string{"beacon.agent.logs.get"}, Keys: []string{
 		"GET /admin/v1/instances/{serverId}/logs",
 	}},
-	{Status: "restricted", Domain: "Agent命令", Reason: "按拓印申请编号核实原主体、命令和内容版本，一次性消费差异，只返自审摘要、大小和变化标记，不返明文、来源键或授权。", Tools: []string{"beacon.transfer.imprint.consume"}, Keys: []string{
-		"POST /admin/v1/imprints/{commandId}/diff/grants/{grantId}/consume",
-	}},
-	{Status: "restricted", Domain: "Agent命令", Reason: "按本客户端原提交申请编号查有效授权，复核命令与内容版本后一次消费全部冲突；仅返回路径、大小、目标版本和逐项自审摘要，禁止正文与授权外泄。", Tools: []string{"beacon.transfer.reverse-fetch.consume"}, Keys: []string{
-		"POST /admin/v1/reverse-fetch/tasks/{id}/conflicts/grants/{grantId}/consume",
-	}},
-	{Status: "restricted", Domain: "Agent命令", Reason: "旧冲突差异直读处理器固定拒绝，不能按路径绕过原提交申请的一次性授权，受控摘要单列在消费路由。", Tools: nil, Keys: []string{
-		"GET /admin/v1/reverse-fetch/tasks/{id}/conflicts/diff",
-	}},
-	{Status: "restricted", Domain: "Agent命令", Reason: "旧拓印差异入口固定拒绝直读，不能新开无授权通道；原主体凭有效申请消费摘要。", Tools: nil, Keys: []string{
-		"GET /admin/v1/imprints/{commandId}/diff",
-	}},
+
 	{Status: "covered", Domain: "MCP自查", Reason: "本人自查或运维排障查看调用详情；查看全局记录需填写理由并写审计，不返回参数正文与来源地址。", Tools: []string{"beacon.invocations.own.get", "beacon.invocations.get"}, Keys: []string{
 		"GET /admin/v2/mcp/invocations/{invocationId}",
 	}},
 	{Status: "restricted", Domain: "MCP自查", Reason: "完整部署详情只对管理面可见，MCP 不提供读取自身部署策略的工具。", Tools: nil, Keys: []string{
 		"GET /admin/v2/mcp/config",
 	}},
-	{Status: "restricted", Domain: "交付", Reason: "仅人工审批：变更单批准决定保留在人类管理面，MCP 不提供替代工具。", Tools: nil, Keys: []string{
-		"POST /admin/v2/change-orders/{id}/approve",
-	}},
-	{Status: "restricted", Domain: "交付", Reason: "仅人工审批：变更单拒绝决定保留在人类管理面，MCP 不提供替代工具。", Tools: nil, Keys: []string{
-		"POST /admin/v2/change-orders/{id}/reject",
-	}},
-	{Status: "restricted", Domain: "交付", Reason: "旧正文处理器固定拒绝。按空间、变更单、文件项和明确目标查询受管文件清单差异；复用目标快照或选择器限制，不下发读取命令、不返回正文。", Tools: []string{"beacon.delivery.file-items.list", "beacon.delivery.file-diff.get"}, Keys: []string{
-		"GET /admin/v2/change-orders/{id}/items/{itemId}/file-diff",
-	}},
+
 	{Status: "restricted", Domain: "凭据治理", Reason: "human_only_operation：MCP 客户端凭据生命周期由人类管理面审批，MCP 不提供自举或自管理工具。", Tools: nil, Keys: []string{
 		"GET /admin/v2/mcp-clients",
 		"GET /admin/v2/mcp-clients/{clientId}",
@@ -774,37 +476,14 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "restricted", Domain: "审计", Reason: "原始 JSON/CSV 包含审计详情和来源地址，不可透传；可用按条件分页的脱敏摘要及冷热游标分批读取。", Tools: []string{"beacon.audit.events.list"}, Keys: []string{
 		"GET /admin/v1/audits/export",
 	}},
-	{Status: "restricted", Domain: "敏感内容", Reason: "旧配对授权在 REST 仅作定位器，不核验原申请者；MCP 不开放按他人授权反查，只接受明确资产或本人已完成的读取命令定位，再执行同空间受控比较和专项审计。", Tools: []string{"beacon.assets.diff.summary"}, Keys: []string{
-		"POST /admin/v2/assets/pair-read/grants/{grantId}/consume",
-	}},
-	{Status: "restricted", Domain: "敏感内容", Reason: "旧配对申请已是 HTTP 差异直读别名；MCP 仅提供同一空间明确目标的审计差异摘要，不暴露文件内容。", Tools: []string{"beacon.assets.diff.summary"}, Keys: []string{
-		"POST /admin/v2/assets/pair-read/approval-requests",
-	}},
-	{Status: "restricted", Domain: "敏感内容", Reason: "正文边界：敏感配置、配对读取或差异正文不向 MCP 暴露通用正文代理；必须另有受控投影与审计设计。", Tools: nil, Keys: []string{
-		"POST /admin/v1/configs/{id}/plaintext/approval-requests",
-		"POST /admin/v1/configs/{id}/plaintext/grants/{grantId}/consume",
-	}},
-	{Status: "restricted", Domain: "敏感内容", Reason: "限同一空间内两条受管清单记录，保留敏感规则、二进制与大小门禁和专项审计，仅投影一致性与字节数，不返回差异正文。", Tools: []string{"beacon.assets.diff.summary"}, Keys: []string{
-		"POST /admin/v2/assets/diff",
-	}},
+
 	{Status: "restricted", Domain: "空间与集群", Reason: "新版创建与一次性接入令牌签发耦合，MCP 不能领取明文也不得创建后静默丢弃；无令牌建空间另有兼容工具。", Tools: nil, Keys: []string{
 		"POST /admin/v2/namespaces",
 	}},
 	{Status: "restricted", Domain: "空间与集群", Reason: "轮换会作废旧令牌，唯一新明文只能由人工在控制台领取；机器入口不能丢弃明文导致接入中断。", Tools: nil, Keys: []string{
 		"POST /admin/v2/namespaces/{id}/token/rotate",
 	}},
-	{Status: "restricted", Domain: "资产与交付", Reason: "迁移导出边界：配置下发导出会打包敏感原文，当前 MCP 不开放原始迁移包工具；需另行设计脱敏或受控交付边界。", Tools: nil, Keys: []string{
-		"POST /admin/v1/export/config-delivery",
-	}},
-	{Status: "restricted", Domain: "配置/文件/覆盖集", Reason: "HTTP 兼容入口按命令号定位后重新读取；MCP 摘要只接本人已完成命令并复核空间和受管路径；原一次性授权消费保持原契约，不返回正文。", Tools: []string{"beacon.assets.preview.summary", "beacon.assets.preview.consume"}, Keys: []string{
-		"POST /admin/v2/assets/preview/grants/{grantId}/consume",
-	}},
-	{Status: "restricted", Domain: "配置/文件/覆盖集", Reason: "旧 HTTP 申请路由现为直读兼容别名，对应已审计的安全摘要；既有 MCP 申请仍走旧受控审批，不将两种授权语义混同。", Tools: []string{"beacon.assets.preview.summary", "beacon.assets.preview.request"}, Keys: []string{
-		"POST /admin/v2/assets/preview/approval-requests",
-	}},
-	{Status: "restricted", Domain: "配置/文件/资产", Reason: "受管资产先验清单、归属和运行资格，沿用敏感规则、原因、实时读取和专项审计；MCP 只投影大小、类型和截断标记，不暴露正文。", Tools: []string{"beacon.assets.preview.summary"}, Keys: []string{
-		"POST /admin/v2/assets/preview",
-	}},
+
 	{Status: "covered", Domain: "通知", Reason: "MCP 只读查看范围化、脱敏的通知摘要与未读数，需填写查看理由并写审计；不提供已读状态写入。", Tools: []string{"beacon.notifications.list", "beacon.notifications.unread-count"}, Keys: []string{
 		"GET /admin/v2/notifications",
 		"GET /admin/v2/notifications/unread-count",
@@ -825,11 +504,8 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 	{Domain: "Agent", Mode: "写", Names: []string{
 		"beacon.agent.instances.offline",
 		"beacon.agent.instances.online",
-		"beacon.transfer.imprint.request",
-		"beacon.transfer.reverse-fetch.scan",
 	}},
 	{Domain: "Agent", Mode: "读", Names: []string{
-		"beacon.agent.instances.config-timeline",
 		"beacon.agent.instances.get",
 		"beacon.agent.instances.list",
 		"beacon.agent.offline.list",
@@ -843,24 +519,7 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 		"beacon.agent.commands.get",
 		"beacon.agent.logs.get",
 	}},
-	{Domain: "Agent命令", Mode: "写", Names: []string{
-		"beacon.agent.server.resync",
-		"beacon.transfer.ignore-rules.create",
-		"beacon.transfer.ignore-rules.delete",
-		"beacon.transfer.imprint.confirm",
-		"beacon.transfer.imprint.consume",
-		"beacon.transfer.reverse-fetch.cancel",
-		"beacon.transfer.reverse-fetch.consume",
-		"beacon.transfer.reverse-fetch.resolve",
-		"beacon.transfer.reverse-fetch.submit",
-	}},
-	{Domain: "Agent命令", Mode: "读", Names: []string{
-		"beacon.transfer.ignore-rules.list",
-		"beacon.transfer.imprint.get",
-		"beacon.transfer.reverse-fetch.conflicts",
-		"beacon.transfer.reverse-fetch.get",
-		"beacon.transfer.reverse-fetch.list",
-	}},
+
 	{Domain: "Agent设置", Mode: "写", Names: []string{
 		"beacon.agent.settings.update",
 		"beacon.agent.settings.update-dangerous",
@@ -875,18 +534,6 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 		"beacon.invocations.own.list",
 	}},
 	{Domain: "交付", Mode: "写", Names: []string{
-		"beacon.delivery.batch.confirm",
-		"beacon.delivery.order.cancel",
-		"beacon.delivery.order.create",
-		"beacon.delivery.order.delete",
-		"beacon.delivery.order.diff-scan",
-		"beacon.delivery.order.pause",
-		"beacon.delivery.order.resume",
-		"beacon.delivery.order.rollback",
-		"beacon.delivery.order.submit",
-		"beacon.delivery.order.update",
-		"beacon.delivery.order.withdraw",
-		"beacon.delivery.rollback.finish",
 		"beacon.transfer.file-sync.create",
 		"beacon.transfer.file-sync.pause",
 		"beacon.transfer.file-sync.plan",
@@ -895,16 +542,6 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 		"beacon.transfer.file-sync.terminate",
 	}},
 	{Domain: "交付", Mode: "读", Names: []string{
-		"beacon.delivery.events.list",
-		"beacon.delivery.file-diff.get",
-		"beacon.delivery.file-items.list",
-		"beacon.delivery.impact.get",
-		"beacon.delivery.observe.get",
-		"beacon.delivery.order.get",
-		"beacon.delivery.order.list",
-		"beacon.delivery.rollback.records",
-		"beacon.delivery.targets.list",
-		"beacon.delivery.versions.list",
 		"beacon.transfer.file-sync.events",
 		"beacon.transfer.file-sync.get",
 		"beacon.transfer.file-sync.list",
@@ -998,25 +635,13 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 		"beacon.topology.zone-tree.get",
 	}},
 	{Domain: "敏感内容", Mode: "写", Names: []string{
-		"beacon.assets.preview.consume",
-		"beacon.assets.preview.request",
 		"beacon.messages.payload.consume",
 		"beacon.messages.payload.request",
 	}},
 	{Domain: "敏感内容", Mode: "读", Names: []string{
-		"beacon.assets.diff.summary",
 		"beacon.messages.payload.view",
 	}},
-	{Domain: "文件", Mode: "写", Names: []string{
-		"beacon.files.batch.delete",
-		"beacon.files.batch.disable",
-		"beacon.files.batch.enable",
-		"beacon.files.create",
-		"beacon.files.delete",
-		"beacon.files.import",
-		"beacon.files.publish",
-		"beacon.files.rollback",
-	}},
+
 	{Domain: "生命周期", Mode: "写", Names: []string{
 		"beacon.lifecycle.namespace.archive",
 		"beacon.lifecycle.namespace.permanent-delete",
@@ -1064,11 +689,7 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 		"beacon.notifications.list",
 		"beacon.notifications.unread-count",
 	}},
-	{Domain: "覆盖集", Mode: "写", Names: []string{
-		"beacon.override-sets.delete",
-		"beacon.override-sets.publish",
-		"beacon.override-sets.rollback",
-	}},
+
 	{Domain: "观测", Mode: "写", Names: []string{
 		"beacon.metrics.health-weights.update",
 	}},
@@ -1105,68 +726,5 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 	{Domain: "身份", Mode: "读", Names: []string{
 		"beacon.identity.agent.get",
 		"beacon.identity.agent.list",
-	}},
-	{Domain: "配置", Mode: "写", Names: []string{
-		"beacon.config.batch.delete",
-		"beacon.config.batch.disable",
-		"beacon.config.batch.enable",
-		"beacon.config.delete",
-		"beacon.config.gray.promote",
-		"beacon.config.gray.publish",
-		"beacon.config.publish",
-		"beacon.config.reversible.undo",
-		"beacon.config.rollback",
-	}},
-	{Domain: "配置", Mode: "读", Names: []string{
-		"beacon.config.reversible.list",
-	}},
-	{Domain: "配置/文件/资产", Mode: "写", Names: []string{
-		"beacon.assets.index.rescan",
-		"beacon.assets.sensitive-rules.update",
-		"beacon.config.create",
-		"beacon.config.files.create",
-		"beacon.config.files.purge",
-		"beacon.config.files.restore",
-		"beacon.config.files.trash",
-		"beacon.config.files.update",
-		"beacon.config.gray.abort",
-		"beacon.config.scopes.remove",
-		"beacon.config.versions.rollback",
-		"beacon.config.versions.save",
-		"beacon.override-sets.create",
-	}},
-	{Domain: "配置/文件/资产", Mode: "读", Names: []string{
-		"beacon.assets.index.compare",
-		"beacon.assets.index.search",
-		"beacon.assets.preview.summary",
-		"beacon.assets.rescan.get",
-		"beacon.assets.scan-status.list",
-		"beacon.assets.sensitive-rules.get",
-		"beacon.config.diff",
-		"beacon.config.effective",
-		"beacon.config.files.diff",
-		"beacon.config.files.effective",
-		"beacon.config.files.get",
-		"beacon.config.files.list",
-		"beacon.config.files.validate",
-		"beacon.config.get",
-		"beacon.config.gray.list",
-		"beacon.config.impact",
-		"beacon.config.list",
-		"beacon.config.revisions.get",
-		"beacon.config.revisions.list",
-		"beacon.config.scopes.list",
-		"beacon.config.trash.list",
-		"beacon.config.versions.get",
-		"beacon.config.versions.list",
-		"beacon.files.effective",
-		"beacon.files.get",
-		"beacon.files.list",
-		"beacon.files.revisions.get",
-		"beacon.files.revisions.list",
-		"beacon.override-sets.dry-run",
-		"beacon.override-sets.get",
-		"beacon.override-sets.list",
-		"beacon.override-sets.revisions.list",
 	}},
 }

@@ -53,24 +53,20 @@ func TestMCPManagementReceiptReference(t *testing.T) {
 	}
 }
 
-// 将交付、生产过滤、审批决定交叉验证，检查超过一页的真实 SDK 结果。
+// 将生产过滤、审批决定交叉验证，检查超过一页的真实 SDK 结果。
 func TestMCPManagementDiscoveryMatrix(t *testing.T) {
 	production, decide := auth.MCPProductionModeEnabled(), auth.MCPApprovalDecideEnabled()
 	t.Cleanup(func() {
 		auth.SetMCPProductionMode(production)
 		auth.SetMCPApprovalDecide(decide)
 	})
-	for _, delivery := range []bool{false, true} {
-		withConfigDelivery(t, delivery, func() {
-			for _, prod := range []bool{false, true} {
-				for _, allow := range []bool{false, true} {
-					auth.SetMCPProductionMode(prod)
-					auth.SetMCPApprovalDecide(allow)
-					checkManagementProfile(t, model.MCPClientProfileObserver)
-					checkManagementProfile(t, model.MCPClientProfileAutomation)
-				}
-			}
-		})
+	for _, prod := range []bool{false, true} {
+		for _, allow := range []bool{false, true} {
+			auth.SetMCPProductionMode(prod)
+			auth.SetMCPApprovalDecide(allow)
+			checkManagementProfile(t, model.MCPClientProfileObserver)
+			checkManagementProfile(t, model.MCPClientProfileAutomation)
+		}
 	}
 }
 
@@ -84,7 +80,7 @@ func checkManagementProfile(t *testing.T, profile string) {
 	}
 	for _, name := range actual {
 		spec, ok := mcpToolSpecByName(name)
-		if !ok || (!ConfigDeliveryFeatureEnabled() && isConfigDeliveryMCPTool(name)) ||
+		if !ok ||
 			(auth.MCPProductionModeEnabled() && spec.RiskLevel == MCPRiskCritical) ||
 			(!auth.MCPApprovalDecideEnabled() && spec.RequireApprovalDecide) ||
 			(profile == model.MCPClientProfileObserver && spec.AutomationOnly) {

@@ -5,9 +5,8 @@
 // 本测试自起服务端：先构建并起控制面（默认 SQLite、无需 docker/MySQL，且经 ExtraEnv 把采样间隔
 // 调小到数秒以便快速积累趋势样本），再起真 Paper + BeaconAgent，等 agent online。随后：
 //
-//	summary  经 admin REST 建一条 global 层最小配置触发「配置 apply → agent 上报指标」（详见 runReport
-//	         注释：agent 仅在配置 apply 时上报指标、心跳不带指标，故用发布配置作触发器）。轮询 summary
-//	         端点直到目标子服在线、且上报了真 JVM 内存（avgMemMax>0）。
+//	summary  agent 注册后按心跳周期自动上报指标（v2 metrics/report），轮询 summary 端点直到目标
+//	         子服在线、且上报了真 JVM 内存（avgMemMax>0）。
 //	trend    等采样器跑若干轮后，查 trend 端点断时间序列非空、字段为真值。
 //	persist  经 GORM 直读 metric_sample 表，断采样器确已落样本（count>0）。
 //	boundary 搬集成测试的 assertNoRosterFields 范式，断 summary/trend 响应不含任何玩家名单 / 身份字段
@@ -33,7 +32,6 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
-	"github.com/wcpe/Beacon/apps/server/internal/merge"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/test/e2e/harness"
 )
@@ -59,13 +57,6 @@ const (
 // mcPort 可经 E2E_MC_PORT 覆盖：本机若已有别的 MC 服务端占着 25566，
 // Paper 会 bind 失败并以"Gradle 任务意外早退、退出码 0"的形式暴露，真实原因埋在 backend.log。
 var mcPort = harness.MCPort()
-
-// 触发上报用的最小配置（global 层，使用独立 E2E namespace → 覆盖到该环境全部在线实例，含 e2e-bukkit-1）。
-const (
-	triggerDataID  = "beacon-e2e-metrics"
-	triggerFormat  = merge.FormatYAML
-	triggerContent = "marker: e2e-metrics-trigger\n"
-)
 
 // TestMetricsE2E 按相位顺序编排整套 FR-32 看板真机端到端：构建 → 起控制面(短采样间隔) →
 // 起 Paper → 等 agent online → 触发上报 → summary → trend → persist → boundary。defer 收口杀全部进程。
@@ -143,28 +134,10 @@ func TestMetricsE2E(t *testing.T) {
 	}
 	t.Log("agent 已 active + online")
 
-	// 触发一次「配置 apply → 上报指标」，使注册表里 e2e-bukkit-1 带上真 JVM 负载（供 summary 出真值）。
-	runReport(t, token, paper)
-
 	t.Run("summary", func(t *testing.T) { runSummary(t, token, paper) })
 	t.Run("trend", func(t *testing.T) { runTrend(t, token, paper) })
 	t.Run("persist", func(t *testing.T) { runPersist(t, sqliteDB) })
 	t.Run("boundary", func(t *testing.T) { runBoundary(t, token, paper) })
-}
-
-// runReport 触发一次 agent 指标上报：经 admin REST 建一条 global 层最小配置。
-//
-// 为何用「发布配置」做触发器：agent 仅在配置 apply（pollEffective 返回 Changed）时调 report 携带指标，
-// 心跳不带指标（见 AgentLifecycle.reportApplied 仅由 pollTick 的 Changed 分支调用）。建 global 层配置
-// 会经长轮询唤醒下发到该 namespace 全部在线实例 → agent apply → 上报真 JVM 负载到注册表，供 summary 取真值。
-func runReport(t *testing.T, token string, guard *harness.GradleProc) {
-	body := map[string]any{
-		"namespace": namespace, "group": model.GlobalGroupCode, "dataId": triggerDataID,
-		"scopeLevel": model.ScopeGlobal, "scopeTarget": "",
-		"format": triggerFormat, "content": triggerContent, "comment": "e2e 指标上报触发器",
-	}
-	doAdmin(t, http.MethodPost, "/admin/v1/configs", token, body, http.StatusCreated, nil, guard)
-	t.Logf("已建 global 层触发配置 dataId=%s（应经长轮询下发触发 agent apply→report）", triggerDataID)
 }
 
 // runSummary 轮询 summary 端点，断在线服含目标子服且上报了真 JVM 内存（avgMemMax>0）。

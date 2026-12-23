@@ -84,7 +84,7 @@ func newMCPOperationsFixture(t *testing.T) (*alertMCPFixture, *operationsFakeUpd
 	r.apiKeys = service.NewAPIKeyService(f.db, repository.NewAPIKeyRepository(f.db), f.audits)
 	r.management.System = service.NewSystemService("v1.0.0", time.Now(), db, reg, nil, nil)
 	w := operationsWaiters{}
-	r.management.Observability = service.NewObservabilityService(db, reg, w, w, w, w, repository.NewAgentCommandRepository(f.db))
+	r.management.Observability = service.NewObservabilityService(db, reg, w, w, repository.NewAgentCommandRepository(f.db))
 	cold, err := store.Open(config.DatabaseConfig{Driver: "sqlite", DSN: "file:operations_cold_" + t.Name() + "?mode=memory&cache=shared", MaxOpenConns: 1, MaxIdleConns: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func TestMCPOperationsSettingsAndCredentials(t *testing.T) {
 	if masked != 2 {
 		t.Fatal("两项含地址的设置都应提供受控元数据")
 	}
-	for _, key := range []string{service.SettingHealthTTLSec, service.SettingDeliveryApproverSeparationEnabled, "development-mode", service.SettingUpdateProxyURL} {
+	for _, key := range []string{service.SettingHealthTTLSec, "delivery.approver-separation-enabled", "development-mode", service.SettingUpdateProxyURL} {
 		observeRejected(t, srv, "system.settings.update", map[string]any{"key": key, "value": "false"})
 	}
 	observeOK(t, srv, "system.settings.update", map[string]any{"key": service.SettingMetricEnabled, "value": "false"})
@@ -176,7 +176,7 @@ func TestMCPOperationsSystemAndUpdates(t *testing.T) {
 	if status := observeOK(t, srv, "system.status.get", map[string]any{}); status["version"] != "v1.0.0" {
 		t.Fatal(status)
 	}
-	if data := observeOK(t, srv, "system.observability.get", map[string]any{}); data["longpoll"].(map[string]any)["total"] != float64(4) {
+	if data := observeOK(t, srv, "system.observability.get", map[string]any{}); data["longpoll"].(map[string]any)["total"] != float64(2) {
 		t.Fatal(data)
 	}
 	if out := observeOK(t, srv, "system.update.status", map[string]any{}); out["phase"] != "idle" || out["rollbackAvailable"] != true {

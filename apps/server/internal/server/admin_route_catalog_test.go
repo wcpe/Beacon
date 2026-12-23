@@ -29,22 +29,19 @@ func TestAdminRouteCatalogSeparatesApproval(t *testing.T) {
 	if dangerous.Classification != routeApprovalRequired {
 		t.Fatalf("危险更新不应直执：%+v", dangerous)
 	}
-	pair := adminRouteCatalog[adminRouteKey(http.MethodPost, "/admin/v2/assets/pair-read/grants/{grantId}/consume")]
-	if pair.Operation != "content.read" || pair.Capability != auth.CapabilityManagementRead || pair.Classification != routeDirect {
-		t.Fatalf("双侧文件读取应为 management.read 直执：%+v", pair)
+	payload := adminRouteCatalog[adminRouteKey(http.MethodPost, "/admin/v2/messages/{messageId}/payload")]
+	if payload.Operation != "content.read" || payload.Capability != auth.CapabilityManagementRead || payload.Classification != routeDirect {
+		t.Fatalf("消息正文读取应为 management.read 直执：%+v", payload)
 	}
-	reverse := adminRouteCatalog[adminRouteKey(http.MethodPost, "/admin/v1/reverse-fetch/tasks/{id}/conflicts/grants/{grantId}/consume")]
-	if reverse.Operation != "approval.request" || reverse.Classification != routeApprovalRequired {
-		t.Fatalf("反向抓取正文消费不得退化为普通直执：%+v", reverse)
+	rotate := adminRouteCatalog[adminRouteKey(http.MethodPost, "/admin/v2/namespaces/{id}/token/rotate")]
+	if rotate.Operation != "approval.request" || rotate.Classification != routeApprovalRequired {
+		t.Fatalf("Namespace token 轮换不得退化为普通直执：%+v", rotate)
 	}
 }
 
 // TestAdminRouteCatalogContentReadsAreDirect 验证本次范围内的内容读取直接要求 management.read。
 func TestAdminRouteCatalogContentReadsAreDirect(t *testing.T) {
 	contentReads := []string{
-		"POST /admin/v2/assets/preview", "POST /admin/v2/assets/diff",
-		"POST /admin/v2/assets/pair-read/approval-requests", "POST /admin/v2/assets/pair-read/grants/{grantId}/consume",
-		"POST /admin/v2/assets/preview/approval-requests", "POST /admin/v2/assets/preview/grants/{grantId}/consume",
 		"POST /admin/v2/messages/{messageId}/payload", "POST /admin/v2/messages/{messageId}/payload/approval-requests",
 		"POST /admin/v2/sensitive-access-grants/{grantId}/consume",
 		"GET /admin/v1/instances/{serverId}/logs", "GET /admin/v1/instances/{serverId}/browse",
@@ -73,17 +70,15 @@ func TestAdminRouteCatalogContentReadsAreDirect(t *testing.T) {
 func TestAdminRouteCatalogPreservesDangerousApprovals(t *testing.T) {
 	approvalRequired := []string{
 		"DELETE /admin/v2/namespaces/{id}", "DELETE /admin/v2/bc-clusters/{id}", "DELETE /admin/v2/regions/{id}",
-		"DELETE /admin/v2/zones/{id}", "DELETE /admin/v2/config-files/{id}", "DELETE /admin/v2/change-orders/{id}",
+		"DELETE /admin/v2/zones/{id}",
 		"POST /admin/v1/api-keys", "POST /admin/v1/api-keys/{id}/reset", "POST /admin/v2/mcp-clients",
 		"POST /admin/v2/mcp-clients/{clientId}/rotate", "POST /admin/v2/namespaces/{id}/token/rotate", "POST /admin/v2/namespace-trusts",
 		"POST /admin/v1/system/update", "POST /admin/v1/system/rollback", "PUT /admin/v1/settings/{key}",
 		"POST /admin/v2/server-placement-transfers", "POST /admin/v2/server-assignments", "POST /admin/v2/server-rezones",
 		"POST /admin/v2/agent-identities/{identityId}/unbind", "POST /admin/v2/agent-identities/{identityId}/enable",
 		"POST /admin/v2/agent-identities/{identityId}/approve", "POST /admin/v2/agent-identities/{identityId}/allow-reapply",
-		"POST /admin/v2/agent-identities/{identityId}/resolve-conflict", "POST /admin/v2/change-orders/{id}/approve",
-		"POST /admin/v2/change-orders/{id}/rollback", "POST /admin/v2/change-orders/{id}/rollback/finish",
-		"POST /admin/v2/config-files/{id}/purge", "POST /admin/v2/archive/jobs/{id}/retry",
-		"POST /admin/v1/files/import", "POST /admin/v1/files/batch", "POST /admin/v1/configs/batch",
+		"POST /admin/v2/agent-identities/{identityId}/resolve-conflict",
+		"POST /admin/v2/archive/jobs/{id}/retry",
 	}
 	for _, key := range approvalRequired {
 		descriptor, ok := adminRouteCatalog[key]

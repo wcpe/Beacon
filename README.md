@@ -17,7 +17,6 @@
 - **插件只连本机 Agent**——业务插件依赖 `agent-api`，不直连控制面；中控不可用时按本地快照降级
 - **区服治理进后台**——namespace / BC 集群 / 大区 / 小区 / 默认入口 / 排空全部 Web 可管，不再靠配置文件硬维护
 - **身份绑定防串区**——Agent 首启生成 `identityId`，后台确认后才可调度，避免误改 `serverId` 导致区数据隔离出错
-- **交付可灰度可回滚**——变更单 + 分批灰度 + 热重载 / 重启生效，支持整单回滚与目标级子集回滚
 - **高危操作须审批**——机器（API 密钥 / MCP）只能申请，人类批准后由持久 worker 执行并留回执
 
 ---
@@ -31,10 +30,10 @@
 | ![集群拓扑](docs/images/topology.png) | ![服务器资产](docs/images/servers.png) |
 | BC → 小区放射链路、失败率与异常边下钻 | 19 台服务器的健康分、标签、TPS / CPU 与在线数 |
 
-| 变更单 | 审计追溯 |
-|---|---|
-| ![交付变更单](docs/images/delivery.png) | ![审计追溯](docs/images/audits.png) |
-| 分批灰度策略、逐单状态与目标级回滚 | 操作人 / 动作 / 目标 / 结果的完整审计链路 |
+| 审计追溯 |
+|---|
+| ![审计追溯](docs/images/audits.png) |
+| 操作人 / 动作 / 目标 / 结果的完整审计链路 |
 
 想自己点一遍管理台（免部署、免登录、mock 数据）：
 
@@ -94,7 +93,7 @@ dependencies {
 }
 ```
 
-调度、消息与配置读取示例见 [docs/SDK.md](docs/SDK.md)。**运行期部署的 Agent 版本必须 ≥ 编译所用的 api / kit 版本**，否则可能出现 `NoSuchMethodError`。
+调度、消息与本地配置回调示例见 [docs/SDK.md](docs/SDK.md)。**运行期部署的 Agent 版本必须 ≥ 编译所用的 api / kit 版本**，否则可能出现 `NoSuchMethodError`。
 
 ### 4. 从源码构建
 
@@ -115,7 +114,6 @@ make package    # 控制面单二进制（内嵌前端）+ 双端 agent jar → 
 | 误改 serverId 导致区数据串 | 首启 `identityId` 绑定，后台确认后才可调度 |
 | 业务插件直连中控难降级 | 只走本机 Agent API；中控挂了按本地快照 fail-static |
 | 跨服消息、选服失败难查 | 调度决策、消息链路、连接明细与审计可追踪 |
-| 插件与配置发布靠手工 | 变更单 + 流式数据面 + 灰度批次 + 整单 / 目标级回滚（可选，默认关闭） |
 | 高危操作缺少留痕 | 统一审批：机器只能申请，人类批准后由持久 worker 执行并留回执 |
 
 ---
@@ -133,18 +131,11 @@ make package    # 控制面单二进制（内嵌前端）+ 双端 agent jar → 
 - **健康调度**——TPS / CPU / 在线 / 连接 / 告警等多维综合评分；业务插件经本机 `agent-api` 取候选服务器
 - **跨服消息**——定向、RPC、主题广播与按玩家寻址；控制面存元数据与受控 payload（非业务库），查看正文需一次性授权
 
-**配置与交付（可选，默认关闭）**
-
-- **配置中心**——作用域配置、受管文件资产、有效配置预览与来源追溯
-- **灰度交付**——变更单 + 分批灰度 + 热重载 / 重启生效；支持整单回滚与目标级（子集）回滚，配置版本回退与文件还原语义分离并在界面明示
-
-> 这一组能力**默认关闭**（`features.config-delivery.enabled: false`）。Beacon 的定位是集群路由控制面，配置的单一真源应当由 [JianManager](https://github.com/wcpe/JianManager) 承担（详见下方「与 JianManager 的关系」）。只有「只用 Beacon、没有 JM」的部署才需要显式开启。
-
 **在线自更新与可观测安全**
 
 - **在线自更新（仅 GA）**——单二进制自我替换并自带崩溃自动回滚；自动更新只消费严格 `vX.Y.Z` 正式版，RC 不进候选
 - **可观测**——运维总览、服务分析、拓扑、命令 / 审计 / 告警、连接与消息链路，并暴露 Prometheus `/metrics`
-- **统一审批与受控正文**——高风险写入由审批 worker 与执行回执同事务完成；敏感配置、文件、反向抓取与命令结果使用一次性授权读取
+- **统一审批与受控正文**——高风险写入由审批 worker 与执行回执同事务完成；日志、目录浏览与消息 payload 等正文读取按 `content.read` 直执并强制专项审计
 - **资源生命周期与 MCP 自动化**——归档、恢复、墓碑化保留影响预览与审批轨迹；内置 MCP 服务以 OAuth 客户端身份、最小权限与审批交接运行
 
 ---
@@ -165,13 +156,9 @@ make package    # 控制面单二进制（内嵌前端）+ 双端 agent jar → 
 > 需要知道「**文件 / 进程 / 配置内容**」→ JianManager；
 > 需要知道「**业务规则**（活动、经济、背包）」→ 业务台。
 
-两者可以一起用，也可以各自单独用：
+**Beacon 仅集群路由控制面，配置 / 文件 / 交付由 JianManager 或其他外部配置系统承担。**
 
-- **只用 Beacon**：打开 `features.config-delivery.enabled: true`，Beacon 自带配置能力，部署就是「一个控制面 + 若干插件 jar」。
-- **只用 JM**：Beacon 保持默认（配置能力关闭），只负责路由与调度决策。
-- **两者都用**：Beacon 保持默认关闭，配置只有一个真源（JM），避免双写漂移。历史上 Beacon 里的配置数据可用 `POST /admin/v1/export/config-delivery` 一次性导出（含全部版本链，内容按 sha256 去重），迁移完成后旧数据**不删表**——`features.config-delivery.read-only-gateway`（默认开）仍允许查询历史「当时是谁改的」，而所有写操作一律 404。
-
-完整边界与背景见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §1.1 与 [规格](docs/specs/config-delivery-feature-gate/spec.md)。
+历史上 Beacon 曾内置过配置中心、文件资产、交付变更单与覆盖集等能力，现已整体移除（路线、渲染与前端入口均不再存在，无开关可重新开启）。旧数据库表与历史数据**不自动 DROP**，需要迁移或归档时由部署方按自身运维流程处理。完整边界与背景见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §1.1 与[退役记录](docs/specs/config-delivery-feature-gate/spec.md)。
 
 ---
 
@@ -186,7 +173,7 @@ make package    # 控制面单二进制（内嵌前端）+ 双端 agent jar → 
    │  同端口：管理台 UI · REST · SSE ；/metrics 另占 8849  │
    │  内存：在线连接 · 健康 TTL ；持久：SQLite / MySQL     │
    └────────────────────────────────────────────────────┘
-        ▲ REST 注册 / 心跳 / 拉配置 / 上报 · SSE 推送
+        ▲ REST 注册 / 心跳 / 上报 / 消息 · SSE 推送
         │
   ┌─────┴────────┬─────────────────┐
   ▼              ▼                 ▼
@@ -208,9 +195,8 @@ make package    # 控制面单二进制（内嵌前端）+ 双端 agent jar → 
 |------|------|
 | [快速开始](https://beacon.wcpe.top/docs/wiki/quick-start) | 5 分钟跑起控制面与一台 Paper 服务 |
 | [搭建集群](https://beacon.wcpe.top/docs/wiki/build-a-cluster) | BC 代理 + 大厅 + 业务小区的完整拓扑 |
-| [配置与交付](https://beacon.wcpe.top/docs/wiki/configuration-and-delivery) | 配置中心、变更单、灰度与回滚 |
 | [部署与运维](https://beacon.wcpe.top/docs/OPERATIONS) | 部署 / 升级 / 备份 / 排障 |
-| [业务插件 SDK](https://beacon.wcpe.top/docs/SDK) | 接入 Agent API 读配置与查服务发现 |
+| [业务插件 SDK](https://beacon.wcpe.top/docs/SDK) | 接入 Agent API 做调度、消息与发现 |
 
 面向二次开发的参考（含内部机制说明，仅仓库内可读）：
 

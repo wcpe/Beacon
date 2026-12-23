@@ -15,7 +15,6 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/authz"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/render"
-	"github.com/wcpe/Beacon/apps/server/internal/service"
 )
 
 // MCPDevelopmentOperationAllowed 从工具目录核对允许进入开发策略的操作。直执、消费和审批决定都没有申请操作。
@@ -88,17 +87,8 @@ func mcpDevelopmentReplayResult(req *model.ApprovalRequest) (*mcp.CallToolResult
 	// 单条重放与详情同口径保留完整的脱敏失败原因，不使用列表的截断值。
 	view["failureSummary"] = mcpApprovalFailureSummary(req)
 	switch req.OperationKind {
-	case authz.OperationConfigFileTrash, authz.OperationConfigFileRestore, authz.OperationConfigFilePurge, authz.OperationConfigVersionRollback:
-		view["operationKey"], view["fileId"] = req.OperationKey, req.ResourceID
 	case authz.OperationAgentSettingsDangerous:
 		view["scopeLabel"] = req.ResourceID
-	case authz.OperationDeliveryApprove, authz.OperationDeliveryDraftDelete, authz.OperationDeliveryResume,
-		authz.OperationDeliveryRollback, authz.OperationDeliveryConfirmBatch, authz.OperationDeliveryRollbackFinish:
-		ticket, err := service.ReplayDeliveryTicket(req)
-		if err != nil {
-			return mcpRejectedResultWithReason("原交付票据的影响摘要不完整，请按审批单号查询执行结果")
-		}
-		view["orderId"], view["impactSummary"] = ticket.OrderID, ticket.ImpactSummary
 	case authz.OperationNamespaceArchive, authz.OperationNamespaceRestore, authz.OperationNamespacePermanentDelete,
 		authz.OperationServerArchive, authz.OperationServerRestore, authz.OperationServerPermanentDelete:
 		view["operationKey"] = req.OperationKey

@@ -20,7 +20,6 @@ var mcpAgentCatalog = []mcpToolSpec{
 	{Name: "beacon.identity.agent.set-endpoint", RiskLevel: MCPRiskHigh, AutomationOnly: true},
 	{Name: "beacon.agent.instances.list", RiskLevel: MCPRiskLow},
 	{Name: "beacon.agent.instances.get", RiskLevel: MCPRiskLow},
-	{Name: "beacon.agent.instances.config-timeline", RiskLevel: MCPRiskLow},
 	{Name: "beacon.agent.offline.list", RiskLevel: MCPRiskLow},
 	{Name: "beacon.agent.instances.offline", RiskLevel: MCPRiskHigh, AutomationOnly: true},
 	{Name: "beacon.agent.instances.online", RiskLevel: MCPRiskHigh, AutomationOnly: true},
@@ -48,9 +47,6 @@ func (r *MCPToolRegistry) registerAgentManagement(srv *mcp.Server, p auth.Princi
 	}
 	if r.management.Instances != nil {
 		r.registerAgentInstances(srv, p)
-	}
-	if r.management.Effective != nil {
-		mcpAddManagementTool(r, srv, p, "beacon.agent.instances.config-timeline", "分页查看指定实例覆盖链的配置版本时间线，不返回配置内容或备注", r.agentConfigTimeline)
 	}
 	r.registerAgentDiagnostics(srv, p)
 }

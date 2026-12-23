@@ -155,37 +155,23 @@ func TestMCPDiagnosticsErrorsWindowAndResults(t *testing.T) {
 
 func TestMCPDiagnosticsTasksUseTerminalTime(t *testing.T) {
 	f := newDiagnosticsMCPFixture(t)
-	if err := f.db.AutoMigrate(&model.ReverseFetchTask{}); err != nil {
-		t.Fatal(err)
-	}
-	f.registry.management.ReverseFetch = service.NewReverseFetchTaskService(f.db, repository.NewReverseFetchTaskRepository(f.db), nil, nil, f.audits, f.registry.settings)
 	now := time.Now().UTC()
 	old := now.Add(-24 * time.Hour)
 	for i, minutes := range []int{-5, -20, -120, 10, -35} {
 		at := now.Add(time.Duration(minutes) * time.Minute)
 		job := model.ArchiveJob{Status: model.ArchiveJobFailed, CreatedAt: old, FinishedAt: &at, Error: "出错 token=" + observeSecret}
-		task := model.ReverseFetchTask{ServerID: strconv.Itoa(i), Status: model.ReverseFetchTaskFailed, CreatedAt: old, ActiveAt: at, UpdatedAt: now, LastError: job.Error}
 		if i == 1 {
 			// 旧数据没有收尾时间时使用可核实的回退字段，不能把它包装成精确失败时间。
-			job.CreatedAt, job.FinishedAt, task.ActiveAt, task.UpdatedAt = at, nil, model.SoftDeleteSentinel, at
+			job.CreatedAt, job.FinishedAt = at, nil
 		}
 		if err := f.db.Create(&job).Error; err != nil {
 			t.Fatal(err)
-		}
-		if err := f.db.Create(&task).Error; err != nil {
-			t.Fatal(err)
-		}
-		// 跳过新建钩子的哨兵归一化，模拟历史记录中的零时间。
-		if minutes == -35 {
-			if err := f.db.Model(&task).UpdateColumns(map[string]any{"active_at": time.Time{}, "updated_at": at}).Error; err != nil {
-				t.Fatal(err)
-			}
 		}
 	}
 	srv := f.server(t)
 	out := observeOK(t, srv, "system.tasks.failures", map[string]any{"reason": "检查近期失败", "limit": 1})
 	history := observeOK(t, srv, "system.tasks.failures", map[string]any{"reason": "回查历史", "lookbackMinutes": 0})
-	for key, fields := range map[string][2]string{"archiveJobs": {"finishedAt", "createdAt"}, "reverseFetchTasks": {"activeAt", "updatedAt"}} {
+	for key, fields := range map[string][2]string{"archiveJobs": {"finishedAt", "createdAt"}} {
 		group := out[key].(map[string]any)
 		if items := mcpItems(t, group); group["total"] != float64(3) || len(items) != 1 || group["timeField"] != fields[0] || items[0]["timeSource"] != fields[0] || items[0]["failureTime"] != now.Add(-5*time.Minute).Format(time.RFC3339) {
 			t.Fatalf("%s 应按终态时间而非创建时间、主键或更新顺序过滤和排序：%v", key, group)
@@ -195,28 +181,18 @@ func TestMCPDiagnosticsTasksUseTerminalTime(t *testing.T) {
 		if all["total"] != float64(4) || len(items) != 4 || items[1]["timeSource"] != fields[1] || items[2]["failureTime"] != now.Add(-35*time.Minute).Format(time.RFC3339) {
 			t.Fatalf("%s 历史任务应标注回退时间且排除未来记录：%v", key, all)
 		}
-		if key == "reverseFetchTasks" && items[2]["timeSource"] != "updatedAt" {
-			t.Fatalf("零时间应与哨兵一样回退到更新时刻：%v", items[2])
-		}
 	}
 }
 
 func TestMCPDiagnosticsClosedWindowBeforePaging(t *testing.T) {
 	f := newDiagnosticsMCPFixture(t)
-	if err := f.db.AutoMigrate(&model.ReverseFetchTask{}); err != nil {
-		t.Fatal(err)
-	}
-	reverse := repository.NewReverseFetchTaskRepository(f.db)
 	to := time.Date(2026, 6, 2, 0, 30, 0, 0, time.UTC)
 	from := to.Add(-time.Hour)
 	for i, at := range []time.Time{from.Add(-time.Millisecond), from, to, to.Add(time.Millisecond)} {
 		if err := f.db.Create(&model.Notification{CreatedAt: at}).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := f.db.Create(&model.ArchiveJob{Status: model.ArchiveJobFailed, FinishedAt: &at}).Error; err != nil {
-			t.Fatal(err)
-		}
-		if err := reverse.Create(&model.ReverseFetchTask{ServerID: strconv.Itoa(i), Status: model.ReverseFetchTaskFailed, ActiveAt: at, SelectedPaths: observeSecret}); err != nil {
+		if err := f.db.Create(&model.ArchiveJob{Status: model.ArchiveJobFailed, FinishedAt: &at, Error: strconv.Itoa(i)}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -227,10 +203,6 @@ func TestMCPDiagnosticsClosedWindowBeforePaging(t *testing.T) {
 	jobs, err := f.registry.management.Archive.ListJobs(repository.ArchiveJobFilter{Status: model.ArchiveJobFailed, FinishedFrom: from, FinishedTo: to, Page: 2, PageSize: 1})
 	if err != nil || jobs.Total != 2 || len(jobs.Items) != 1 || *jobs.Items[0].FinishedAt != from.Format(time.RFC3339) {
 		t.Fatalf("归档任务应先按闭区间筛选，再取第二页：%v，%v", jobs, err)
-	}
-	tasks, count, err := reverse.ListFailed(from, to, 1)
-	if err != nil || count != 2 || len(tasks) != 1 || !tasks[0].ActiveAt.Equal(to) || tasks[0].SelectedPaths != "" {
-		t.Fatalf("反向抓取应只查闭区间内的有界摘要：%v，%d，%v", tasks, count, err)
 	}
 }
 
@@ -243,7 +215,7 @@ func TestMCPDiagnosticsRuntimeCounters(t *testing.T) {
 	for _, waits := range []int64{0, 2} {
 		stats := diagnosticPoolStats{sql.DBStats{WaitCount: waits, WaitDuration: time.Duration(waits) * 1500 * time.Microsecond}}
 		w := operationsWaiters{}
-		f.registry.management.Observability = service.NewObservabilityService(stats, runtime.NewRegistry(), w, w, w, w, repository.NewAgentCommandRepository(f.db))
+		f.registry.management.Observability = service.NewObservabilityService(stats, runtime.NewRegistry(), w, w, repository.NewAgentCommandRepository(f.db))
 		srv := f.server(t)
 		before := time.Now()
 		diag := observeOK(t, srv, "system.runtime.diagnostic", map[string]any{"reason": "确认累计等待"})

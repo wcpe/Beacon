@@ -9,9 +9,10 @@
 //  4. 节点自声明 Declare                                  —— APPLIED / REJECTED / UNAVAILABLE 三态
 //  5. 健康视图 HealthOf/SelfHealth                        —— 与 admin /health/{serverId} 同源比对
 //  6. 准入作用域 AdmissionScope                           —— 命中 CHOSEN / 全排除 no_candidate_in_scope
-//  7. 前缀过滤订阅 OnChange(prefix, listener)             —— 只唤醒关心该前缀的监听器
+//  7. 拓扑订阅 Discovery.watch                            —— admin 换区确定性触发回调
 //
 // 外加门面连通性 Connected/EffectiveMd5/AwaitRegistered。
+// 配置下发/前缀订阅相位依赖已移除的配置中心，已随配置能力一起删除。
 //
 // ## 为什么 7 个相位放在同一个测试里
 //
@@ -36,7 +37,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/test/e2e/harness"
 )
 
@@ -178,12 +178,6 @@ func TestAgentApiRemainingSurfaceE2E(t *testing.T) {
 		assertFacadeConnectivity(t, repoRoot, paper)
 	})
 
-	// ---- 相位 2：前缀过滤订阅（先建配置，早一点让长轮询把首次下发推下去）----
-	t.Run("前缀过滤订阅", func(t *testing.T) {
-		triggerPrefixDataIdChange(t, base, adminToken, ns.ID, paper)
-		assertPrefixSubscription(t, repoRoot, paper)
-	})
-
 	// ---- 相位 3：服务发现 ----
 	t.Run("服务发现", func(t *testing.T) {
 		assertDiscovery(t, repoRoot, base, adminToken, paper)
@@ -207,22 +201,6 @@ func TestAgentApiRemainingSurfaceE2E(t *testing.T) {
 	// ---- 相位 7：玩家名册（空名册降级形态）----
 	t.Run("玩家名册", func(t *testing.T) {
 		assertRosterPhase(t, repoRoot, paper)
-	})
-
-	// ---- 相位：控制面下发 agent 配置（FR-277 闭环）----
-	//
-	// 放在拓扑相位之前：换区会把实例打回 pending，之后所有依赖在线身份的操作都会失效。
-	t.Run("下发配置闭环", func(t *testing.T) {
-		assertAgentConfigPush(t, repoRoot, base, adminToken, ns.ID, paper)
-	})
-
-	// ---- 相位：重载超时热生效（FR-278 运行时行为）----
-	//
-	// 必须紧接「下发配置闭环」：那里刚把超时设为 45000，本相位据此把 45000 当作「旧值」基线，
-	// 再下发 2000 / 12000 各量一次实测打断时刻——若热生效没接线，实测会停在 45000 附近。
-	// 同样必须在拓扑相位之前（换区会打断在线身份）。
-	t.Run("重载超时热生效", func(t *testing.T) {
-		assertReloadTimeoutHotEffect(t, repoRoot, base, adminToken, ns.ID, paper)
 	})
 
 	// ---- 相位 8：拓扑订阅 ----
@@ -262,35 +240,6 @@ func assertRosterPhase(t *testing.T, repoRoot string, guard *harness.GradleProc)
 		t.Log("名册当前非空（环境中已有玩家在线），降级形态由 connmsg 用例的空名册断言覆盖")
 	}
 	assertNoErrorSource(t, obs, "DISCOVERY_ERROR")
-}
-
-// triggerPrefixDataIdChange 用 V1 配置中心建一个 beacon-e2e 前缀的 dataId，制造一次真实下发。
-//
-// ## 为什么必须走 V1 /admin/v1/configs
-//
-// agent 的 config() 长轮询的是 **V1 effective 通道**。V2 的 /admin/v2/config-files 是另一套
-// 文件+版本链语义，它的 ConfigCenterService 结构体不含 notifier，**不会唤醒 V1 通道**——
-// 用 V2 建同名文件，agent 实际上永远收不到，测试会靠探针自己的周期轮询偶发"看起来通过"，
-// 因果关系是假的。故这里走 V1 直建：首次 Create 即直写并 notify，会唤醒长轮询下发。
-//
-// 建成 global 层，意味着整个 namespace 都会收到，不依赖 group/zone 的分配时序。
-func triggerPrefixDataIdChange(t *testing.T, base, token string, nsID uint, guard *harness.GradleProc) {
-	t.Helper()
-	_ = nsID // V1 用 namespace 名而非 id
-	body := map[string]any{
-		"namespace":   namespace,
-		"group":       model.GlobalGroupCode,
-		"dataId":      "beacon-e2e.yml",
-		"scopeLevel":  model.ScopeGlobal,
-		"scopeTarget": "",
-		"format":      "yaml",
-		"content":     "e2e-prefix-marker: " + time.Now().UTC().Format("20060102T150405.000") + "\n",
-		"comment":     "前缀过滤订阅 E2E 触发配置",
-	}
-	if err := doAdminJSONAllow(base, http.MethodPost, "/admin/v1/configs", token, body, http.StatusCreated, nil, guard); err != nil {
-		t.Fatalf("建 V1 配置项 beacon-e2e.yml 失败（前缀订阅断言依赖它触发下发）：%v", err)
-	}
-	t.Log("已建 V1 global 层配置 dataId=beacon-e2e.yml（应经长轮询唤醒 beacon-e2e 前缀的监听器）")
 }
 
 // setupZoneAndAssign 建 bc 集群 → 大区 → 两个小区，把该 server 分配到第一个小区。

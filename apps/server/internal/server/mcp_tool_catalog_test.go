@@ -26,10 +26,8 @@ func newFullMCPToolRegistry() *MCPToolRegistry {
 			Env:      &service.EnvService{}, Namespace: &service.NamespaceService{}, AgentSettings: &service.AgentSettingsService{}, Instances: &service.InstanceService{},
 			Scheduling: &service.SchedulingService{}, Metrics: &service.MetricService{}, Weights: &service.HealthWeightsService{},
 			Archive: &service.ArchiveService{}, System: &service.SystemService{}, Observability: &service.ObservabilityService{},
-			Invocations: &service.MCPInvocationService{}, ConfigCenter: &service.ConfigCenterService{}, Gray: &service.ConfigGrayService{},
-			Effective: &service.EffectiveService{}, Impact: &service.ImpactService{}, FileEffective: &service.FileEffectiveService{},
-			OverrideEffective: &service.OverrideEffectiveService{}, Reversible: &service.ReversibleOperationService{}, AssetIndex: &service.AssetService{},
-			FileSync: &service.FileSyncService{}, ReverseFetch: &service.ReverseFetchTaskService{}, IgnoreRules: &service.ReverseFetchIgnoreRuleService{},
+			Invocations: &service.MCPInvocationService{},
+			FileSync:    &service.FileSyncService{},
 		},
 		approvals:     &service.ApprovalService{},
 		apiKeys:       &service.APIKeyService{},
@@ -37,27 +35,20 @@ func newFullMCPToolRegistry() *MCPToolRegistry {
 		commands:      &service.AgentCommandService{},
 		settings:      &service.SettingsService{},
 		updates:       &service.UpdateService{},
-		delivery:      &service.DeliveryOrchestrator{},
-		orders:        &service.DeliveryOrderService{},
-		configs:       &service.ConfigService{},
-		files:         &service.FileService{},
-		overrides:     &service.OverrideSetService{},
-		assets:        &service.AssetPreviewService{},
 		messages:      &service.MessagePayloadService{},
 		alerts:        &service.AlertEventService{},
 		notifications: &service.NotificationService{},
 		reads: MCPReadServices{
-			scope:        &service.ObservationScopeResolver{},
-			v2:           &service.V2ControlPlaneService{},
-			topology:     &service.TopologyService{},
-			health:       &service.HealthQueryService{},
-			messages:     &service.MessageQueryService{},
-			connections:  &service.ConnQueryService{},
-			commands:     &service.CommandObserveService{},
-			scheduling:   &service.SchedDecisionQueryService{},
-			audits:       &service.AuditService{},
-			alertEvents:  &service.AlertEventService{},
-			deliveryDiff: &service.DeliveryDiffService{},
+			scope:       &service.ObservationScopeResolver{},
+			v2:          &service.V2ControlPlaneService{},
+			topology:    &service.TopologyService{},
+			health:      &service.HealthQueryService{},
+			messages:    &service.MessageQueryService{},
+			connections: &service.ConnQueryService{},
+			commands:    &service.CommandObserveService{},
+			scheduling:  &service.SchedDecisionQueryService{},
+			audits:      &service.AuditService{},
+			alertEvents: &service.AlertEventService{},
 		},
 	}
 }
@@ -249,20 +240,12 @@ func riskOrder(level string) int {
 // 不执行领域逻辑（且各自带 nil 保护，依赖不全时整组静默跳过）。
 func buildApprovalRegistry() *authz.ApprovalRegistry {
 	registry := authz.NewApprovalRegistry()
-	service.RegisterConfigApprovalAdapters(registry, &service.ConfigService{})
-	service.RegisterConfigCenterApprovalAdapters(registry, &service.ConfigCenterService{})
 	service.RegisterMCPArchiveApproval(registry, &service.ArchiveService{})
-	service.RegisterFileOverrideApprovalAdapters(registry, &service.FileService{}, &service.OverrideSetService{})
 	service.RegisterV2ControlPlaneApprovalAdapters(registry, &service.V2ControlPlaneService{})
 	service.RegisterAPIKeyApprovalAdapters(registry, &service.APIKeyService{})
-	service.RegisterDeliveryApprovalAdapter(registry, &service.DeliveryOrderService{}, &service.DeliveryOrchestrator{})
 	service.RegisterAgentCommandApprovalAdapters(registry, &service.AgentCommandService{}, &service.SensitiveAccessGrantService{})
 	service.RegisterAgentLogApprovalAdapter(registry, &service.AgentLogService{}, &service.SensitiveAccessGrantService{})
 	service.RegisterAgentSettingsApprovalAdapter(registry, &service.AgentSettingsService{})
-	service.RegisterAssetPreviewApprovalAdapter(registry, &service.AssetPreviewService{}, &service.SensitiveAccessGrantService{})
-	service.RegisterMCPAssetApprovalAdapters(registry, &service.AssetService{}, &service.AssetPreviewService{})
-	service.RegisterSensitiveConfigApprovalAdapter(registry, &service.ConfigService{}, &service.SensitiveAccessGrantService{})
-	service.RegisterReverseFetchTaskApprovalAdapters(registry, &service.ReverseFetchTaskService{})
 	service.RegisterMCPOAuthApprovalAdapters(registry, &service.MCPOAuthService{})
 	service.RegisterSystemOperationApprovalAdapters(registry, &service.UpdateService{}, &service.SettingsService{}, &gorm.DB{})
 	return registry
@@ -285,7 +268,7 @@ func TestMCPToolCatalogRiskNotBelowDescriptor(t *testing.T) {
 		"message.payload.read": true,
 	}
 	// wantChecked 是「有 kind 的工具数 − 豁免数」的精确值。
-	const wantChecked = 63
+	const wantChecked = 25
 
 	checked := 0
 	exemptSeen := map[string]bool{}

@@ -16,8 +16,6 @@ import (
 const (
 	// TypeHealthTransition 实例健康状态异常转移（degraded / lost / offline）。
 	TypeHealthTransition = "health-transition"
-	// TypePublishFail 交付失败（配置/文件发布失败，FR-274 起有真实触发点）。
-	TypePublishFail = "publish-fail"
 )
 
 // Alert 是一条告警事件。

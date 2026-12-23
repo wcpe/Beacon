@@ -60,7 +60,7 @@ func TestObservabilitySnapshot(t *testing.T) {
 			WaitCount: 7, WaitDuration: 250 * time.Millisecond,
 		}},
 		reg,
-		fakeWaiter(2), fakeWaiter(1), fakeWaiter(0), fakeWaiter(5), // config/file/topology/command
+		fakeWaiter(0), fakeWaiter(5), // topology/command
 		fakeCmdCounter{counts: map[string]int{"pending": 2, "fetched": 1}},
 	)
 
@@ -85,12 +85,12 @@ func TestObservabilitySnapshot(t *testing.T) {
 		t.Fatalf("WaitDuration 应转为 250ms，实际 %d", snap.DBPool.WaitDurationMs)
 	}
 
-	// 长轮询四通道挂起 + 合计。
-	if snap.Longpoll.Config != 2 || snap.Longpoll.File != 1 || snap.Longpoll.Topology != 0 || snap.Longpoll.Command != 5 {
+	// 长轮询两通道挂起 + 合计。
+	if snap.Longpoll.Topology != 0 || snap.Longpoll.Command != 5 {
 		t.Fatalf("长轮询各通道挂起不一致: %+v", snap.Longpoll)
 	}
-	if snap.Longpoll.Total != 8 {
-		t.Fatalf("长轮询挂起合计应为 8，实际 %d", snap.Longpoll.Total)
+	if snap.Longpoll.Total != 5 {
+		t.Fatalf("长轮询挂起合计应为 5，实际 %d", snap.Longpoll.Total)
 	}
 
 	// 注册表规模：3 在线、总数 3。
@@ -110,7 +110,7 @@ func TestObservabilityCommandCountError(t *testing.T) {
 	svc := NewObservabilityService(
 		fakeDBStats{stats: sql.DBStats{OpenConnections: 1}},
 		reg,
-		fakeWaiter(0), fakeWaiter(0), fakeWaiter(0), fakeWaiter(0),
+		fakeWaiter(0), fakeWaiter(0),
 		fakeCmdCounter{err: errors.New("库已停")},
 	)
 

@@ -36,49 +36,10 @@ type Config struct {
 	MetricsEndpoint MetricsEndpointConfig `yaml:"metrics-endpoint"`
 	// 长轮询相关参数
 	Longpoll LongpollConfig `yaml:"longpoll"`
-	// git 单向导出镜像（备份 / 灾备 / 外部可见，FR-47）
-	GitExport GitExportConfig `yaml:"git-export"`
 	// 控制面在线更新相关参数（FR-98 起，含出站代理）
 	Update UpdateConfig `yaml:"update"`
-	// 分功能开关集合（FR-284 起）
-	Features FeaturesConfig `yaml:"features"`
 	// 日志配置
 	Log LogConfig `yaml:"log"`
-}
-
-// FeaturesConfig 汇总「按功能收敛」的开关（FR-284）。
-//
-// 与 Metric / GitExport 等业务段不同，这里的每一项都是**能力是否整体存在**的门，
-// 关闭后对应能力的路由根本不注册（因此是 404 而非 403），而不是注册后再拒绝。
-type FeaturesConfig struct {
-	// 配置下发能力总开关（FR-284，见 docs/specs/config-delivery-feature-gate/spec.md）
-	ConfigDelivery ConfigDeliveryFeature `yaml:"config-delivery"`
-}
-
-// ConfigDeliveryFeature 是配置下发能力的总开关（FR-284）。
-//
-// 分层定位（2026-10 定案）：Beacon 只做集群路由控制面（拓扑 / 调度 / 消息 / 健康 / 身份 / 审计 / 告警），
-// 配置下发迁入 JianManager。但「只用 Beacon」的部署仍需自带配置能力，故保留代码、默认关闭能力。
-//
-// 默认 **false**：关闭时配置中心 / 文件资产 / 交付变更单 / 覆盖集四组能力的
-// HTTP 路由、MCP 工具、前端入口全部不注册；六项核心能力不受影响。
-//
-// **启动项，非热改**：路由挂载与前端资源在启动期确定，运行期切换会引入大量条件分支，
-// 故改动此项必须重启进程才生效（不做热更新，也不做运行期提示）。
-type ConfigDeliveryFeature struct {
-	// Enabled 为 true 时挂载四组配置下发能力；false（默认）时完全不挂载。
-	Enabled bool `yaml:"enabled"`
-	// ReadOnlyGateway 是**关闭态**下的只读网关开关（FR-285，见 spec §9.3），默认 true。
-	//
-	// 语义只有一条：`enabled=false` 时是否仍提供一组 GET 只读端点，供审计追溯
-	// 「这个配置当时是谁改的」——导出后不删表，但写路径必须彻底消失。
-	//
-	// 为什么默认开：保留只读的**唯一**动机就是审计追溯（spec §9.3）。若默认关掉，
-	// 迁移半年后想查历史就必须重启一次控制面把能力整体打开，那段窗口里写路径也一并复活——
-	// 反而比默认开更危险。所以取向是「读留、写绝」。
-	//
-	// 它**不影响** enabled=true 的情形：能力整体开启时，只读网关是多余的，注册逻辑直接跳过它。
-	ReadOnlyGateway bool `yaml:"read-only-gateway"`
 }
 
 // MCPConfig 是 MCP 入口的固定部署信任边界。
@@ -149,26 +110,6 @@ type UpdateConfig struct {
 	AutoCheckEnabled bool `yaml:"auto-check-enabled"`
 	// 自动检查更新周期（小时）：每隔多少小时查一次有无新版本（FR-101，下界 1 上界 168）。
 	CheckIntervalHours int `yaml:"check-interval-hours"`
-}
-
-// GitExportConfig 是 git 单向导出镜像配置（FR-47，见 ADR-0030）。
-// 发布 / 回滚事务提交后异步 best-effort 把配置 / 文件树源层导出 commit 到本地裸仓、可选推送远程；
-// git 仓是单向派生镜像、不作第二真源，失败仅告警不阻断发布。远程凭据走 env、不写入库 yaml。
-type GitExportConfig struct {
-	// 是否启用导出；false 时完全不导出（默认 false，属可选增强）
-	Enabled bool `yaml:"enabled"`
-	// 本地 git 仓路径（导出 commit 落此目录；相对路径相对进程工作目录）
-	RepoPath string `yaml:"repo-path"`
-	// 可选远程推送地址（GitHub/Gitea，空则只本地 commit 不推送）
-	RemoteURL string `yaml:"remote-url"`
-	// 远程推送分支
-	RemoteBranch string `yaml:"remote-branch"`
-	// commit 作者名（仅 git 提交身份元数据，非鉴权）
-	AuthorName string `yaml:"author-name"`
-	// commit 作者邮箱（仅 git 提交身份元数据，非鉴权）
-	AuthorEmail string `yaml:"author-email"`
-	// 远程推送凭据（token / 密码）：敏感项，仅从 env BEACON_GIT_EXPORT_REMOTE_TOKEN 注入，禁写入库 yaml
-	RemoteToken string `yaml:"-"`
 }
 
 // AuthConfig 是管理面鉴权配置（单操作者模型，非 RBAC）。
@@ -366,23 +307,8 @@ func Default() Config {
 		// 凭据留空 = 不鉴权（收敛靠监听地址）；需要鉴权时经 env 注入（见 ADR-0090）。
 		MetricsEndpoint: MetricsEndpointConfig{ListenAddr: "127.0.0.1:8849"},
 		Longpoll:        LongpollConfig{MaxHoldMs: 30000},
-		GitExport: GitExportConfig{
-			// 默认关闭：属可选增强，开启需运维显式配置仓路径 / 远程
-			Enabled:      false,
-			RepoPath:     "beacon-config-export",
-			RemoteURL:    "",
-			RemoteBranch: "main",
-			AuthorName:   "beacon",
-			AuthorEmail:  "beacon@local",
-		},
 		// 更新：默认空代理=直连（FR-98）；默认 stable 渠道、开自动检查、6 小时一查（FR-101）
 		Update: UpdateConfig{ProxyURL: "", Channel: "stable", AutoCheckEnabled: true, CheckIntervalHours: 6},
-		// 功能开关（FR-284）：配置下发默认关闭——Beacon 定位为集群路由控制面，
-		// 配置能力由 JianManager 承担；只有「只用 Beacon」的部署才显式开启。
-		// ReadOnlyGateway 默认开（FR-285）：关闭态仍可查历史版本与变更单，但写路径一律不注册。
-		Features: FeaturesConfig{
-			ConfigDelivery: ConfigDeliveryFeature{Enabled: false, ReadOnlyGateway: true},
-		},
-		Log: LogConfig{Level: "INFO"},
+		Log:    LogConfig{Level: "INFO"},
 	}
 }

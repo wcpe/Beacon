@@ -112,9 +112,11 @@ func TestReceiveBrowseResultGuards(t *testing.T) {
 	if err := svc.ReceiveBrowseResult(agentauth.Identity{Namespace: "prod", ServerID: "s", IdentityID: "identity"}, 99999, true, "{}", ""); !errors.Is(err, apperr.ErrCommandNotFound) {
 		t.Fatalf("不存在命令应 ErrCommandNotFound，实际 %v", err)
 	}
-	_, _ = applyRequestReverseFetchForTest(svc, "prod", "lobby-1", model.ScopeGroup, "g", "", "alice", "")
-	ingest, _ := svc.FetchPending("prod", "lobby-1")
-	if err := svc.ReceiveBrowseResult(agentauth.Identity{Namespace: "prod", ServerID: "lobby-1", IdentityID: "identity"}, ingest.ID, true, "{}", ""); !errors.Is(err, apperr.ErrCommandNotFound) {
+	other := &model.AgentCommand{NamespaceCode: "prod", ServerID: "lobby-1", Type: model.CommandTypeTailLogs, Status: model.CommandStatusFetched, Operator: "alice"}
+	if err := db.Create(other).Error; err != nil {
+		t.Fatalf("创建非浏览命令失败: %v", err)
+	}
+	if err := svc.ReceiveBrowseResult(agentauth.Identity{Namespace: "prod", ServerID: "lobby-1", IdentityID: "identity"}, other.ID, true, "{}", ""); !errors.Is(err, apperr.ErrCommandNotFound) {
 		t.Fatalf("非 fs-browse 类型回传应被拒，实际 %v", err)
 	}
 }
@@ -330,31 +332,6 @@ func TestReceiveBrowseResultRejectsMismatchedIdentity(t *testing.T) {
 	}
 }
 
-// allCommands 取全部命令行，供同包敏感命令测试断言生命周期。
-func allCommands(t *testing.T, db *gorm.DB) []model.AgentCommand {
-	t.Helper()
-	var cmds []model.AgentCommand
-	if err := db.Order("id asc").Find(&cmds).Error; err != nil {
-		t.Fatalf("查命令失败: %v", err)
-	}
-	return cmds
-}
-
-// auditDetailContains 判断审计 detail 是否包含敏感正文片段。
-func auditDetailContains(t *testing.T, db *gorm.DB, action, sub string) bool {
-	t.Helper()
-	var logs []model.AuditLog
-	if err := db.Where("action = ?", action).Find(&logs).Error; err != nil {
-		t.Fatalf("查审计失败: %v", err)
-	}
-	for _, log := range logs {
-		if strings.Contains(log.Detail, sub) {
-			return true
-		}
-	}
-	return false
-}
-
 // ensureReadScopeTables 迁移读路径作用域校验所需的 namespace / server 表。
 // 命令测试库默认只迁移命令与文件表；两张表位于同一共享内存库，需逐表清理避免跨用例残留。
 func ensureReadScopeTables(t *testing.T, db *gorm.DB) {
@@ -567,7 +544,7 @@ func TestReadBrowseResultRejectsUnavailableResult(t *testing.T) {
 		want   error
 		absent bool
 	}{
-		{name: "类型不符", cmd: &model.AgentCommand{NamespaceCode: "prod", ServerID: "lobby-1", Type: model.CommandTypeIngestPlugins, Status: model.CommandStatusDone, BrowseResult: `{"content":"x"}`}, want: apperr.ErrCommandNotFound},
+		{name: "类型不符", cmd: &model.AgentCommand{NamespaceCode: "prod", ServerID: "lobby-1", Type: model.CommandTypeTailLogs, Status: model.CommandStatusDone, BrowseResult: `{"content":"x"}`}, want: apperr.ErrCommandNotFound},
 		{name: "尚未完成", cmd: &model.AgentCommand{NamespaceCode: "prod", ServerID: "lobby-1", Type: model.CommandTypeFsBrowse, Status: model.CommandStatusPending, Payload: `{"op":"file","path":"a.yml"}`, BrowseResult: `{"content":"x"}`}, want: apperr.ErrCommandNotFound},
 		{name: "正文已消费", cmd: &model.AgentCommand{NamespaceCode: "prod", ServerID: "lobby-1", Type: model.CommandTypeFsBrowse, Status: model.CommandStatusDone, Payload: `{"op":"file","path":"a.yml"}`, BrowseResult: "", Operator: "alice"}, want: apperr.ErrSensitiveAccessConsumed},
 	}

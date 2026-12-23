@@ -10,11 +10,9 @@ import { ApprovalReference, ApprovalReferences } from '../features/approvals/app
 import type { ApprovalReferenceTarget } from '../features/approvals/reference-model'
 import { i18next } from '../i18n'
 
-const { gates, query } = vi.hoisted(() => ({
-  gates: vi.fn(),
+const { query } = vi.hoisted(() => ({
   query: vi.fn(),
 }))
-vi.mock('../shell/use-feature-gates', () => ({ useFeatureGates: gates }))
 vi.mock('../features/approvals/reference-query', () => ({
   ReferenceQuery({ target }: { target: ApprovalReferenceTarget }) {
     query(target)
@@ -48,12 +46,11 @@ function view(children: ReactNode, request = 'apr_current') {
 }
 
 beforeEach(() => {
-  gates.mockClear().mockReturnValue({ configDelivery: true, configDeliveryReadOnly: false, isLoading: false })
   query.mockClear()
 })
 
 describe('审批关联对象速查', () => {
-  it('不确定的目标只保留原文；同一详情共享门禁，悬浮只延迟预览已有字段', async () => {
+  it('不确定的目标只保留原文；悬浮只延迟预览已有字段', async () => {
     render(view(
       <p>
         <ApprovalReference target={null}>server_id=不存在</ApprovalReference>
@@ -62,7 +59,6 @@ describe('审批关联对象速查', () => {
       </p>,
     ))
     expect(screen.getByText('server_id=不存在').tagName).toBe('P')
-    expect(gates).toHaveBeenCalledTimes(1)
     const trigger = screen.getByRole('link', { name: '游戏一服' })
     expect(trigger).toHaveAttribute('data-slot', 'approval-reference')
     expect(trigger).toHaveAttribute('data-reference-kind', 'server')
@@ -239,24 +235,19 @@ describe('审批关联对象速查', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it.each([
-    { configDelivery: true, configDeliveryReadOnly: false, isLoading: false, canLink: true },
-    { configDelivery: false, configDeliveryReadOnly: true, isLoading: false, canLink: false },
-    { configDelivery: false, configDeliveryReadOnly: false, isLoading: false, canLink: false },
-    { configDelivery: false, configDeliveryReadOnly: false, isLoading: true, canLink: false },
-  ])('变更单完整页受功能门禁约束：$configDelivery / $configDeliveryReadOnly / $isLoading', async (state) => {
+  it('变更单页下线后，历史变更单引用降级为只读文本：保留原文，不生成链接或查询', async () => {
     const user = userEvent.setup()
-    gates.mockReturnValue(state)
     const order: ApprovalReferenceTarget = { kind: 'change-order', id: 7701, namespaceId: 7 }
-    render(view(<ApprovalReference target={order}>变更单 7701</ApprovalReference>))
-    const trigger = screen.getByRole(state.canLink ? 'link' : 'button', { name: '变更单 7701' })
-    if (state.canLink) expect(trigger).toHaveAttribute('href', '/changes?order=7701')
+    render(view(<ApprovalReference target={order} token="7701">变更单 7701</ApprovalReference>))
+    const trigger = screen.getByText('变更单 7701')
+    expect(trigger.tagName).toBe('SPAN')
+    expect(trigger).toHaveAttribute('data-reference-kind', 'change-order')
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '变更单 7701' })).not.toBeInTheDocument()
     await user.click(trigger)
-    expect(query).toHaveBeenCalledWith(order)
-    if (state.canLink) {
-      expect(within(screen.getByRole('dialog')).getByRole('link')).toHaveAttribute('href', '/changes?order=7701')
-    } else {
-      expect(screen.queryByRole('link')).not.toBeInTheDocument()
-    }
+    await user.hover(trigger)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    expect(query).not.toHaveBeenCalled()
   })
 })

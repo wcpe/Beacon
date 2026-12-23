@@ -29,10 +29,8 @@ type dbPoolView struct {
 	WaitDurationMs     int64 `json:"waitDurationMs"`
 }
 
-// longpollView 是长轮询四通道挂起数对外视图。
+// longpollView 是长轮询两通道挂起数对外视图。
 type longpollView struct {
-	Config   int `json:"config"`
-	File     int `json:"file"`
 	Topology int `json:"topology"`
 	Command  int `json:"command"`
 	Total    int `json:"total"`
@@ -62,8 +60,6 @@ func (h *ObservabilityHandler) Observability(w http.ResponseWriter, _ *http.Requ
 			WaitDurationMs:     o.DBPool.WaitDurationMs,
 		},
 		Longpoll: longpollView{
-			Config:   o.Longpoll.Config,
-			File:     o.Longpoll.File,
 			Topology: o.Longpoll.Topology,
 			Command:  o.Longpoll.Command,
 			Total:    o.Longpoll.Total,

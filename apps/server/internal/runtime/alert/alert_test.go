@@ -108,7 +108,7 @@ func TestInboxListSnapshotIsolation(t *testing.T) {
 	}
 }
 
-// 只有健康流转可以合并即时提醒；交付失败即使带有合并标记也必须逐条投递。
+// 只有健康流转可以合并即时提醒；其他事件类型即使带有合并标记也必须逐条投递。
 func TestRepeatedHealthOnlyMutesImmediateChannels(t *testing.T) {
 	posts := make(chan string, 3)
 	srv := newTestServer(func(_ string, body []byte) { posts <- string(body) })
@@ -122,7 +122,7 @@ func TestRepeatedHealthOnlyMutesImmediateChannels(t *testing.T) {
 	if len(inbox.List()) != 0 || len(posts) != 0 || len(events.got) != 1 || events.got[0].ToStatus != "offline" {
 		t.Fatalf("离线升级应留痕但不重发，站内信 %d，推送 %d，事件 %+v", len(inbox.List()), len(posts), events.got)
 	}
-	a.Type = TypePublishFail
+	a.Type = "non-health-event"
 	d.Dispatch(t.Context(), a)
 	d.Dispatch(t.Context(), a)
 	if len(inbox.List()) != 2 || len(posts) != 2 || len(events.got) != 3 {

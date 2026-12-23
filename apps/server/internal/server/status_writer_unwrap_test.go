@@ -75,7 +75,7 @@ func TestStallWriterSetsDeadlineThroughMiddlewareChain(t *testing.T) {
 		}
 	})))
 
-	chain.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/v2/change-orders", nil))
+	chain.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/v2/namespaces", nil))
 
 	// 期望两次：Write 前设置 now+stall、Release 清除（time.Time{}）。
 	if len(rec.deadlines) != 2 {

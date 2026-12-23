@@ -32,7 +32,7 @@ type approvalPendingExpirer interface {
 // ApprovalExpireSweeper 是过期审批迁移清理器（单后台 goroutine）：周期把 expires_at 已过仍 pending 的
 // 审批迁移为 expired。迁移走与人工决策惰性过期完全相同的事务路径（CAS + 终态回调 + 审计），
 // 不旁路领域收敛；启动时先立即扫一轮，避免重启后遗留行要等满一个间隔。
-// 结构参照 CommandSweeper / ReverseFetchTaskSweeper。
+// 结构参照 CommandSweeper。
 type ApprovalExpireSweeper struct {
 	svc       approvalPendingExpirer
 	interval  time.Duration

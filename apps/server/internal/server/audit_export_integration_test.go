@@ -20,8 +20,8 @@ import (
 func seedExportAudit(t *testing.T, repo *repository.AuditLogRepository, operator, detail string, at time.Time) {
 	t.Helper()
 	if err := repo.Create(&model.AuditLog{
-		NamespaceCode: "prod", Operator: operator, Action: model.ActionConfigPublish,
-		TargetType: model.TargetTypeConfig, TargetRef: "prod/__GLOBAL__/app.yml@global:",
+		NamespaceCode: "prod", Operator: operator, Action: model.ActionNamespaceCreate,
+		TargetType: model.TargetTypeNamespace, TargetRef: "prod",
 		Detail: detail, Result: model.ResultOK, CreatedAt: at,
 	}); err != nil {
 		t.Fatalf("写审计失败: %v", err)
@@ -52,9 +52,9 @@ func TestAuditDetailKeywordAndExportREST(t *testing.T) {
 	repo := repository.NewAuditLogRepository(db)
 
 	base := time.Date(2026, 6, 10, 8, 0, 0, 0, time.UTC)
-	seedExportAudit(t, repo, "alice", `{"dataId":"mysql.yml","note":"50%"}`, base)
-	seedExportAudit(t, repo, "bob", `{"dataId":"redis.yml"}`, base.Add(time.Minute))
-	seedExportAudit(t, repo, "carol", `{"dataId":"mysql-slave.yml"}`, base.Add(2*time.Minute))
+	seedExportAudit(t, repo, "alice", `{"name":"mysql.yml","note":"50%"}`, base)
+	seedExportAudit(t, repo, "bob", `{"name":"redis.yml"}`, base.Add(time.Minute))
+	seedExportAudit(t, repo, "carol", `{"name":"mysql-slave.yml"}`, base.Add(2*time.Minute))
 
 	// ① detail LIKE：关键字 mysql 命中 alice + carol（含子串），不含 bob
 	code, body := doJSON(t, http.MethodGet, ts.URL+"/admin/v1/audits?detailKeyword=mysql", nil)

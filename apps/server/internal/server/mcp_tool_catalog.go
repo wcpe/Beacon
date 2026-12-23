@@ -47,8 +47,7 @@ type mcpToolSpec struct {
 
 // 工具目录集中合并各领域的固定声明，保持同一份索引和部署门禁。
 var mcpToolCatalog = slices.Concat(
-	mcpCoreCatalog, mcpSpaceCatalog, mcpAgentCatalog, mcpObserveCatalog, mcpOperationsCatalog,
-	mcpConfigDomainCatalog, mcpTransferCatalog, mcpAssetDeliveryCatalog,
+	mcpCoreCatalog, mcpSpaceCatalog, mcpAgentCatalog, mcpObserveCatalog, mcpOperationsCatalog, mcpTransferCatalog,
 )
 
 // 核心工具按发布时的相对顺序保留，以兼容已有客户端。
@@ -86,18 +85,6 @@ var mcpCoreCatalog = []mcpToolSpec{
 	{Name: "beacon.approvals.get", RiskLevel: MCPRiskLow, AutomationOnly: true},
 	{Name: "beacon.messages.payload.view", RiskLevel: MCPRiskHigh, AutomationOnly: true},
 
-	// 交付编排只读（FR-245）：列表 / 详情 / 目标 / 影响 / 观察窗 / 事件六个工具无副作用、
-	// 返回均为有界投影（列表强制分页、详情只回摘要与计数、事件回有界条数）。
-	// **不带 AutomationOnly**：observer 与 automation 共用（对齐其余只读段）；
-	// AutomationOnly 的真实语义是「仅 automation 可发现」，挂上即令 observer 不可见。
-	// OperationKind 留空：只读无审批语义（不触发「catalog 等级 ≥ descriptor」约束）。
-	{Name: "beacon.delivery.order.list", RiskLevel: MCPRiskLow},
-	{Name: "beacon.delivery.order.get", RiskLevel: MCPRiskLow},
-	{Name: "beacon.delivery.targets.list", RiskLevel: MCPRiskLow},
-	{Name: "beacon.delivery.impact.get", RiskLevel: MCPRiskLow},
-	{Name: "beacon.delivery.observe.get", RiskLevel: MCPRiskLow},
-	{Name: "beacon.delivery.events.list", RiskLevel: MCPRiskLow},
-
 	// ── 审批自助：撤回自己提交的申请，仅影响自身 ──
 	{Name: "beacon.approvals.own.withdraw", RiskLevel: MCPRiskLow, AutomationOnly: true},
 
@@ -116,32 +103,7 @@ var mcpCoreCatalog = []mcpToolSpec{
 	{Name: "beacon.topology.zones.update", RiskLevel: MCPRiskLow, AutomationOnly: true},
 	{Name: "beacon.topology.zones.delete", RiskLevel: MCPRiskLow, AutomationOnly: true},
 
-	// ── 配置中心：仅创建审批申请 ──
-	{Name: "beacon.config.publish", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "config.publish"},
-	{Name: "beacon.config.rollback", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "config.rollback"},
-	{Name: "beacon.config.gray.publish", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "config.gray_publish"},
-	{Name: "beacon.config.gray.promote", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "config.gray_promote"},
-	{Name: "beacon.config.delete", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "config.delete"},
-	{Name: "beacon.config.batch.delete", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "config.batch_delete"},
-	{Name: "beacon.config.batch.enable", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "config.batch_enable"},
-	{Name: "beacon.config.batch.disable", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "config.batch_disable"},
-
-	// ── 文件与覆盖集 ──
-	{Name: "beacon.files.create", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "file.create"},
-	{Name: "beacon.files.import", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "file.import"},
-	{Name: "beacon.files.publish", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "file.publish"},
-	{Name: "beacon.files.rollback", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "file.rollback"},
-	{Name: "beacon.files.delete", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "file.delete"},
-	{Name: "beacon.files.batch.delete", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "file.batch_delete"},
-	{Name: "beacon.files.batch.enable", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "file.batch_enable"},
-	{Name: "beacon.files.batch.disable", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "file.batch_disable"},
-	{Name: "beacon.override-sets.publish", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "override_set.publish"},
-	{Name: "beacon.override-sets.rollback", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "override_set.rollback"},
-	{Name: "beacon.override-sets.delete", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "override_set.delete"},
-
 	// ── 敏感内容读取：request 建票据，consume 消费已批准的 grant ──
-	{Name: "beacon.assets.preview.request", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "agent.command.fs_browse"},
-	{Name: "beacon.assets.preview.consume", RiskLevel: MCPRiskHigh, AutomationOnly: true},
 	{Name: "beacon.messages.payload.request", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "message.payload.read"},
 	{Name: "beacon.messages.payload.consume", RiskLevel: MCPRiskHigh, AutomationOnly: true},
 
@@ -172,9 +134,6 @@ var mcpCoreCatalog = []mcpToolSpec{
 	{Name: "beacon.lifecycle.server.restore", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "server.restore"},
 	{Name: "beacon.lifecycle.server.permanent-delete", RiskLevel: MCPRiskCritical, AutomationOnly: true, OperationKind: "server.permanent_delete"},
 
-	// ── Agent 命令 ──
-	{Name: "beacon.agent.server.resync", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "agent.command.resync"},
-
 	// ── 告警处置：直接执行 + 同事务写审计，无审批票据（OperationKind 留空）──
 	//
 	// 定级依据：告警处理是运维元数据的直接变更，与 HTTP 面
@@ -189,29 +148,6 @@ var mcpCoreCatalog = []mcpToolSpec{
 	{Name: "beacon.system.update.apply", RiskLevel: MCPRiskCritical, AutomationOnly: true, OperationKind: "system.update.apply"},
 	{Name: "beacon.system.update.rollback", RiskLevel: MCPRiskCritical, AutomationOnly: true, OperationKind: "system.update.rollback"},
 	{Name: "beacon.system.settings.update-dangerous", RiskLevel: MCPRiskCritical, AutomationOnly: true, OperationKind: "settings.update.dangerous"},
-
-	// ── 交付：整单回滚不可逆性最高 ──
-	{Name: "beacon.delivery.order.submit", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "delivery.approve"},
-	{Name: "beacon.delivery.order.delete", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "delivery.draft_delete"},
-	{Name: "beacon.delivery.order.resume", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "delivery.resume"},
-	{Name: "beacon.delivery.order.rollback", RiskLevel: MCPRiskCritical, AutomationOnly: true, OperationKind: "delivery.rollback"},
-	{Name: "beacon.delivery.batch.confirm", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "delivery.confirm_batch"},
-	{Name: "beacon.delivery.rollback.finish", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "delivery.rollback_finish"},
-
-	// ── 交付直执写工具（FR-246 / FR-247）：draft 阶段组单与止损，直接执行 + 同事务写审计、无审批票据 ──
-	//
-	// 组单三项取 low：均为 draft 阶段操作，无生产副作用，且领域守卫已限界（draft 状态机、
-	// selector 跨 namespace 拒绝、模板源结构校验）。止损两项取 high：直执改变生产状态
-	// （进行中的灰度被暂停 / 终止），但可逆（可 resume / 可回滚）——与告警处置同档（FR-247）。
-	//
-	// 五项 OperationKind **全部留空**：直执无审批票据（对齐告警处置先例），故不触发
-	// 「catalog 等级 ≥ descriptor」约束，也**不改覆盖测试的 wantChecked 计数**；
-	// 若将来给任一项挂上 kind，必须同步核对并更新该计数。
-	{Name: "beacon.delivery.order.create", RiskLevel: MCPRiskLow, AutomationOnly: true},
-	{Name: "beacon.delivery.order.update", RiskLevel: MCPRiskLow, AutomationOnly: true},
-	{Name: "beacon.delivery.order.diff-scan", RiskLevel: MCPRiskLow, AutomationOnly: true},
-	{Name: "beacon.delivery.order.pause", RiskLevel: MCPRiskHigh, AutomationOnly: true},
-	{Name: "beacon.delivery.order.cancel", RiskLevel: MCPRiskHigh, AutomationOnly: true},
 }
 
 // mcpToolSpecIndex 是 mcpToolCatalog 的名到登记项索引，构造期一次建成。
@@ -244,12 +180,6 @@ func mcpToolDiscoverable(name string) bool {
 	}
 	// FR-237：生产模式隐藏 critical 档（不可逆 / 影响控制面自身 / 可提权）。
 	if auth.MCPProductionModeEnabled() && spec.RiskLevel == MCPRiskCritical {
-		return false
-	}
-	// FR-284：配置下发能力总开关关闭时，四组配置工具的发现与注册一并收敛。
-	// 在此判定而非逐注册函数过滤，是为了让「清单声明」与「真实注册」继续共用同一真源
-	// （两者都经 mcpAddTool / MCPToolNames 走本函数），不会出现一侧关一侧开。
-	if !ConfigDeliveryFeatureEnabled() && isConfigDeliveryMCPTool(name) {
 		return false
 	}
 	return true

@@ -56,10 +56,10 @@ describe('/settings 运维设置页', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('44 项设置均具备独立的中英说明', async () => {
+  it('35 项设置均具备独立的中英说明', async () => {
     useScenario('normal')
     const { items } = await fetchSettings()
-    expect(items).toHaveLength(44)
+    expect(items).toHaveLength(35)
     for (const item of items) {
       const key = `system.settings.descs.${item.key}`
       for (const locale of ['zh-CN', 'en']) {

@@ -44,7 +44,7 @@ export interface IntentModel {
   params: IntentParam[]
   /** 未收录进白名单的参数，默认折叠在「更多参数」里 */
   extraParams: IntentParam[]
-  /** 交付变更单号（存在时渲染 `/changes?order=<id>` 深链） */
+  /** 交付变更单号（变更单页已下线，仅作为纯文本展示，不生成深链或查询） */
   changeOrderId: number | null
 }
 
@@ -589,7 +589,6 @@ export default function IntentCard({ row, resolver, fallbackSentence, model, hid
     () => model ?? buildIntentModel(t, resolver, row, fallbackSentence),
     [model, t, resolver, row, fallbackSentence],
   )
-  const order = resolved.changeOrderId === null ? null : orderTarget(resolver, resolved.changeOrderId)
   return (
     <section key={row.requestId} data-slot="approval-intent-card" className="grid min-w-0 gap-2 rounded-lg border border-border bg-surface-2/60 px-3 py-2.5">
       <div className="flex items-start gap-2">
@@ -600,17 +599,6 @@ export default function IntentCard({ row, resolver, fallbackSentence, model, hid
           {resolved.sentence}
         </p>
       )}
-      {/* 历史单据即使没有载荷和事实行，仍可从可靠的资源编号打开变更单。 */}
-      {order?.kind === 'change-order' ? (
-        <ApprovalReference
-          data-slot="approval-intent-change-order-link"
-          className="w-fit text-xs"
-          token={String(order.id)}
-          target={order}
-        >
-          {t('delivery.approvals.intent.openChangeOrder', { order: `#${String(order.id)}` })}
-        </ApprovalReference>
-      ) : null}
       {resolved.params.length > 0 ? (
         <dl data-slot="approval-intent-params" className="grid gap-1 text-sm">
           {resolved.params.map((param) => (

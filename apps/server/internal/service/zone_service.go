@@ -7,7 +7,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
-	"github.com/wcpe/Beacon/apps/server/internal/gitexport"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
 	"github.com/wcpe/Beacon/apps/server/internal/runtime"
@@ -34,8 +33,7 @@ type ZoneService struct {
 	assignRepo *repository.ZoneAssignmentRepository
 	auditRepo  *repository.AuditLogRepository
 	registry   *runtime.Registry
-	notifier   *ChangeNotifier // 可选，改派/取消后唤醒该 serverId 的长轮询
-	exporter   GitExporter     // 可选，改派/取消后触发 git 单向导出（FR-47，best-effort 非阻塞）
+	notifier   *ChangeNotifier // 可选，改派/取消后唤醒该 namespace 的拓扑 watch
 }
 
 // NewZoneService 构造服务。
@@ -48,31 +46,11 @@ func (s *ZoneService) SetNotifier(n *ChangeNotifier) {
 	s.notifier = n
 }
 
-// notifyServer 唤醒单个 serverId 的长轮询，并唤醒该 namespace 的拓扑 watch（改派改变拓扑 zone 归属，FR-29）。
-func (s *ZoneService) notifyServer(ns, serverID string) {
+// notifyServer 唤醒该 namespace 的拓扑 watch（改派改变拓扑 zone 归属，FR-29）。
+func (s *ZoneService) notifyServer(ns string) {
 	if s.notifier != nil {
-		s.notifier.NotifyServer(ns, serverID)
 		s.notifier.NotifyTopologyChange(ns)
 	}
-}
-
-// SetGitExporter 注入 git 导出触发器（启动时装配；未注入则不导出，FR-47）。
-func (s *ZoneService) SetGitExporter(e GitExporter) {
-	s.exporter = e
-}
-
-// exportGit 在改派/取消事务提交后触发 git 单向导出（best-effort 非阻塞，FR-47）。
-// 改派只改 zone_assignment（不导出该表），源层内容不变、commit 通常为空 diff；
-// 仍触发以与「提交后导出」时机一致，空 diff 由 git 实现自然跳过、无副作用。
-func (s *ZoneService) exportGit(ns, serverID, action, operator string) {
-	if s.exporter == nil {
-		return
-	}
-	s.exporter.ExportAsync(gitexport.ExportMeta{
-		Operator: operator,
-		Action:   action,
-		Target:   ns + "/" + serverID,
-	})
 }
 
 // Assign 禁止绕过审批适配器直接修改 V1 指派。
@@ -118,8 +96,7 @@ func (s *ZoneService) applyAssignForTest(ns, serverID, group, zone, operator, no
 		return nil, err
 	}
 	s.registry.UpdateAssignment(ns, serverID, group, zone)
-	s.notifyServer(ns, serverID)
-	s.exportGit(ns, serverID, action, operator)
+	s.notifyServer(ns)
 	slog.Info("zone 指派", "namespace", ns, "serverId", serverID, "group", group, "zone", zone, "action", action)
 	return a, nil
 }
@@ -202,8 +179,7 @@ func (s *ZoneService) applyUnassignForTest(ns, serverID, operator, clientIP stri
 		return err
 	}
 	s.registry.ClearAssignment(ns, serverID)
-	s.notifyServer(ns, serverID)
-	s.exportGit(ns, serverID, model.ActionZoneUnassign, operator)
+	s.notifyServer(ns)
 	slog.Info("取消 zone 指派", "namespace", ns, "serverId", serverID, "operator", operator)
 	return nil
 }

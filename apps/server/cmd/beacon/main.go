@@ -26,7 +26,6 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/authz"
 	"github.com/wcpe/Beacon/apps/server/internal/config"
 	"github.com/wcpe/Beacon/apps/server/internal/embedweb"
-	"github.com/wcpe/Beacon/apps/server/internal/gitexport"
 	"github.com/wcpe/Beacon/apps/server/internal/handler"
 	"github.com/wcpe/Beacon/apps/server/internal/httpx"
 	"github.com/wcpe/Beacon/apps/server/internal/metrics"
@@ -149,37 +148,6 @@ func logDevelopmentMode(enabled bool) {
 		slog.Warn("全局开发模式已开启（development-mode=true）：仅限隔离开发环境，部分功能会放宽人工步骤")
 	}
 }
-
-// logConfigDeliveryFeature 在能力关闭时打一行启动提示（FR-284 / FR-285）。
-//
-// 抽成独立函数而不是写在 run 里：run 的分支数已到 gocyclo 上限，
-// 再内联一个「关闭时说什么」的分支就会越过门禁，而这段提示本身与装配逻辑无关。
-// 开启时**不打日志**：那是既有行为，启动横幅不需要为默认情形多一行噪声。
-func logConfigDeliveryFeature(feature config.ConfigDeliveryFeature) {
-	if feature.Enabled {
-		return
-	}
-	readOnlyNote := "同时不提供历史只读查询（read-only-gateway=false）"
-	if feature.ReadOnlyGateway {
-		readOnlyNote = "历史只读查询仍可用（read-only-gateway=true），所有写端点一律 404"
-	}
-	slog.Info("配置下发能力已关闭（features.config-delivery.enabled=false）：" +
-		"配置中心 / 文件资产 / 交付变更单 / 覆盖集四组能力的写路由、MCP 工具与前端入口均不提供；" +
-		readOnlyNote + "；数据导出端点 POST /admin/v1/export/config-delivery 仍可用；" +
-		"拓扑 / 调度 / 消息 / 健康 / 身份 / 审计 / 告警不受影响")
-}
-
-// startDeliveryOrchestrator 按总开关决定是否启动交付灰度编排推进器（FR-284）。
-//
-// FR-284：总开关关闭时编排器不启动——在途变更单原地冻结（不写库、不推进、不向 agent 下发），
-// 重新开启并重启后由启动恢复逻辑按库内状态续跑。否则「关闭」会在执行面漏出一个
-// 仍能推动子服关机 / 回写的写路径，与路由 / MCP / 前端三面的关闭语义矛盾。
-func startDeliveryOrchestrator(ctx context.Context, enabled bool, orchestrator *service.DeliveryOrchestrator) {
-	if enabled {
-		go orchestrator.Run(ctx)
-	}
-}
-
 func runApprovalWorker(ctx context.Context, worker *service.ApprovalWorker) {
 	if err := worker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		slog.Error("审批执行器异常退出", "错误", err)
@@ -262,12 +230,6 @@ func run() error {
 	// 归档管理面 handler（FR-153，见 spec §5）：挂 /admin/v2/archive/*，薄接 archiveService。
 	v2ArchiveHandler := handler.NewV2ArchiveHandler(archiveService)
 
-	// 配置中心 V2（FR-160/161）：文件 + 五层作用域不可变版本链 + 有效解析 / diff / 校验，
-	// 挂 /admin/v2/config-files* 与 /admin/v2/config-versions*（spec §5 全 17 端点）。
-	configCenterService := service.NewConfigCenterService(db,
-		repository.NewConfigFileRepository(db), repository.NewConfigLayerVersionRepository(db), auditRepo)
-	v2ConfigCenterHandler := handler.NewV2ConfigCenterHandler(configCenterService)
-
 	nsRepo := repository.NewNamespaceRepository(db)
 	// 环境服务（含改名 / 删除守卫，FR-53）依赖注册表 / zone 指派 / 配置仓库查在用数据，
 	// 故其构造延后到 registry、assignRepo、configRepo 就绪之后（见下方）。
@@ -279,12 +241,8 @@ func run() error {
 	v2AgentSettingsHandler := handler.NewV2AgentSettingsHandler(agentSettingsService)
 	agentSettingsHandler := handler.NewAgentSettingsHandler(agentSettingsService)
 
-	// 配置加密密钥由数据目录同级 secrets 持久文件统一管理；目录或文件异常时拒绝启动。
+	// 审批凭据加密密钥由数据目录同级 secrets 持久文件统一管理；目录或文件异常时拒绝启动。
 	keyDirectory, err := keyDirectoryForDatabase(cfg.Database)
-	if err != nil {
-		return err
-	}
-	configCipher, err := secret.LoadOrCreateCipher(filepath.Join(keyDirectory, "config-encryption.key"))
 	if err != nil {
 		return err
 	}
@@ -293,38 +251,17 @@ func run() error {
 		return err
 	}
 
-	configRepo := repository.NewConfigItemRepository(db, configCipher)
-	revRepo := repository.NewConfigRevisionRepository(db, configCipher)
-	grayRepo := repository.NewConfigGrayRepository(db, configCipher)
 	assignRepo := repository.NewZoneAssignmentRepository(db)
-	// 实例区服归属真源（server.zone_id）：注册回填与有效配置解析都读它；旧 zone_assignment 已退役
+	// 实例区服归属真源（server.zone_id）：注册回填与归属查询都读它；旧 zone_assignment 已退役
 	placementRepo := repository.NewServerPlacementRepository(db)
 	// 主动下线拒绝态（FR-49）：server_offline 仓库，供注册前查拒绝表与下线/取消下线落库
 	offlineRepo := repository.NewServerOfflineRepository(db)
-	configService := service.NewConfigService(db, configRepo, revRepo, auditRepo)
-	configService.SetPendingChangeCipher(configCipher)
-	// 配置灰度 / Beta（FR-9）：复用 configService 发布路径完成 promote，敏感灰度走同一加密边界
-	configGrayService := service.NewConfigGrayService(db, configService, configRepo, grayRepo, auditRepo)
-	configService.SetGrayService(configGrayService)
-
-	// 文件树托管（通道B）：file_object/file_revision 仓库 + 服务
-	fileRepo := repository.NewFileObjectRepository(db)
-	fileRevRepo := repository.NewFileRevisionRepository(db)
-	fileService := service.NewFileService(db, fileRepo, fileRevRepo, auditRepo)
-	fileService.SetPendingChangeCipher(configCipher)
-
-	// 三方插件文件覆盖兼容（FR-15）：覆盖集仓库 + 服务（存"目标根 + 受限重载命令 + 成员清单"事实，提供 dry-run 预览）
-	overrideSetRepo := repository.NewFileOverrideSetRepository(db)
-	overrideSetRevRepo := repository.NewFileOverrideSetRevisionRepository(db)
-	overrideSetService := service.NewOverrideSetService(db, overrideSetRepo, overrideSetRevRepo, fileRepo, auditRepo)
-	overrideSetService.SetPendingChangeCipher(configCipher)
-	overrideSetHandler := handler.NewOverrideSetHandler(overrideSetService)
 
 	// 注册/健康运行态：内存注册表 + 健康扫描（注册/健康的内存真源）
 	registry := runtime.NewRegistry()
 
-	// 环境服务（FR-53）：registry / placementRepo / configRepo / fileRepo / overrideSetRepo 就绪后构造，供删除守卫查在用数据
-	nsService := service.NewNamespaceService(db, nsRepo, placementRepo, configRepo, fileRepo, overrideSetRepo, registry, auditRepo)
+	// 环境服务（FR-53）：registry / placementRepo 就绪后构造，供删除守卫查在用数据
+	nsService := service.NewNamespaceService(db, nsRepo, placementRepo, registry, auditRepo)
 	if err := nsService.SeedDefaults(); err != nil {
 		return err
 	}
@@ -417,25 +354,10 @@ func run() error {
 	// 而本端点恰是排障时最需要可用的——事故症状会在这里原样复现。经 store.NewBoundedPinger
 	// 拿到包装层（继承 call 预算），拿不到时它自行回退到原生池的 PingContext（仍可被 ctx 中断）。
 	// 采样器启用状态从设置 store 读、热生效（FR-61）：metric.enabled 改了页眉即反映新值。
-	// 配置下发能力总开关（FR-284，见 docs/specs/config-delivery-feature-gate/spec.md）：
-	// 启动项、非热改。**必须在使用之前**写入，有两处消费方：
-	//  1) MCP 工具可发现性（server.mcpToolDiscoverable 经 server.SetConfigDeliveryFeature 读包级开关）；
-	//  2) 前端入口与 system-status 报告（下面 systemService.SetConfigDeliveryFeature）。
-	// 路由挂载走 NewRouter 的 Handlers.Features，在装配末尾一次性读取同一个值。
-	server.SetConfigDeliveryFeature(cfg.Features.ConfigDelivery.Enabled)
-	// 关闭态只读网关（FR-285，spec §9.3）：同样启动项，同样在路由装配前写入。
-	// 只在 enabled=false 时有意义；enabled=true 时全部端点本来就在，网关判定直接跳过它。
-	server.SetConfigDeliveryReadOnlyGateway(cfg.Features.ConfigDelivery.ReadOnlyGateway)
-	logConfigDeliveryFeature(cfg.Features.ConfigDelivery)
 	logDevelopmentMode(cfg.DevelopmentMode)
 
 	systemService := service.NewSystemService(version.Version, startedAt, store.NewBoundedPinger(db), registry,
 		func() bool { return settingsService.GetBool(service.SettingMetricEnabled) }, cpuSampler)
-	// 把开关报告给前端（FR-284）：菜单与路由据此收敛，避免同一二进制要两套构建产物。
-	systemService.SetConfigDeliveryFeature(func() bool { return cfg.Features.ConfigDelivery.Enabled })
-	// 关闭态只读网关（FR-285，spec §9.3）：前端据此渲染「历史查看」入口，
-	// 而不是把整组菜单藏起来——历史可查是审计追溯的前提。
-	systemService.SetConfigDeliveryReadOnlyGateway(func() bool { return cfg.Features.ConfigDelivery.ReadOnlyGateway })
 	// 全局开发模式供系统状态与前端只读查询；启动期固定，运行期不热改。
 	systemService.SetDevelopmentMode(func() bool { return cfg.DevelopmentMode })
 	systemHandler := handler.NewSystemHandler(systemService)
@@ -445,34 +367,13 @@ func run() error {
 	schedulingService := service.NewSchedulingService(db, drainRepo, auditRepo, registry)
 	v2ControlPlaneService.SetLegacySchedulingService(schedulingService)
 
-	// 长轮询：配置与文件各持独立 Hub（唤醒集合分开，互不触发无谓重算）+ 有效解析 + 事务后唤醒
-	hub := longpoll.NewHub()
-	fileHub := longpoll.NewHub()
-	// 拓扑 watch（FR-29）：namespace 级唤醒 Hub，与配置/文件独立；实例上线/下线/改派时唤醒订阅方
+	// 拓扑 watch（FR-29）：namespace 级唤醒 Hub；实例上线/下线/改派时唤醒订阅方
 	topologyHub := longpoll.NewHub()
-	// 命令待办（FR-39）：serverId 级唤醒 Hub，与上面三通道独立；建反向抓取命令时唤醒目标 agent 的 SSE 流
+	// 命令待办（FR-39）：serverId 级唤醒 Hub；建命令时唤醒目标 agent 的 SSE 流
 	commandHub := longpoll.NewHub()
-	// 文件浏览结果（FR-110）：serverId 级唤醒 Hub，与命令待办独立；agent 回传浏览结果时唤醒等待中的 admin 请求。
-	// revRepo 注入供 per-server 有效配置变更时间线聚合该服覆盖链各 config 项的发布历史（FR-80）
-	effectiveService := service.NewEffectiveService(configRepo, placementRepo, grayRepo, revRepo, hub)
-	// 发布影响面预览（FR-79）：registry（在线真源）+ placementRepo（server.zone_id 归属真源）求交算受影响在线子服
-	impactService := service.NewImpactService(registry, placementRepo, db)
-	// 配置 admin 处理器持有 effectiveService 以支持有效配置只读预览（FR-22）+ 灰度 svc（FR-9）+ 影响面预览（FR-79）
-	configHandler := handler.NewConfigHandler(configService, effectiveService, configGrayService, impactService)
-	fileEffectiveService := service.NewFileEffectiveService(fileRepo, placementRepo, fileHub)
-	// 三方覆盖集投递（FR-15）：复用 fileHub 唤醒集合（同属通道B），解析适用覆盖集 + 成员内容
-	overrideEffectiveService := service.NewOverrideEffectiveService(overrideSetRepo, fileRepo, placementRepo, fileHub)
-	notifier := service.NewChangeNotifier(hub, fileHub, topologyHub, commandHub, registry, placementRepo)
+	notifier := service.NewChangeNotifier(topologyHub, commandHub)
 	notifier.SetMetrics(metricsSet)
 	v2ControlPlaneService.SetChangeNotifier(notifier)
-	configService.SetNotifier(notifier)
-	configService.SetMetrics(metricsSet)
-	// 灰度发布 / promote / abort 提交后按受影响 serverId 唤醒（复用配置通道 Hub，FR-9）
-	configGrayService.SetNotifier(notifier)
-	// promote 走发布路径，同样计入 beacon_config_publish_total（FR-30）
-	configGrayService.SetMetrics(metricsSet)
-	fileService.SetNotifier(notifier)
-	overrideSetService.SetNotifier(notifier)
 	zoneService.SetNotifier(notifier)
 	// 实例注册/下线唤醒拓扑 watch；健康扫描转 lost/offline 也唤醒（FR-29）
 	instanceService.SetNotifier(notifier)
@@ -480,27 +381,20 @@ func run() error {
 	// FR-232：实例由非 online 恢复为 online（心跳 / 重注册）时自动消解其未恢复告警。
 	instanceService.SetRecoverySink(alertEventService)
 
-	// 单条 SSE 推送流（FR-24）：合并配置/文件树/覆盖集三条长轮询 + 拓扑 watch（FR-29），复用同源唤醒集合 + 连接即对账。
+	// 单条 SSE 推送流（FR-24）：合并拓扑 watch（FR-29）与命令待办通知。
 	// 保活间隔取长轮询挂起上限（longpoll.max-hold-ms）：从设置 store 读、热生效（FR-61）。
-	streamService := service.NewStreamService(effectiveService, fileEffectiveService, overrideEffectiveService, registry, hub, fileHub, topologyHub, commandHub, settingsService)
-	// FR-284：配置下发关闭时推送流对 config/file/override 三通道完全静默（拓扑与命令不受影响）——
-	// 否则关闭态的连接即对账会把 agent 本地旧快照误判成内容变更，触发它去拉已 404 的端点。
-	streamService.SetConfigDeliveryFeature(func() bool { return cfg.Features.ConfigDelivery.Enabled })
+	streamService := service.NewStreamService(registry, topologyHub, commandHub, settingsService)
 
-	// agent / file 长轮询挂起点的挂起上限从设置 store 读、热生效（FR-61）。
-	agentHandler := handler.NewAgentHandler(instanceService, effectiveService, settingsService)
-	streamHandler := handler.NewStreamHandler(instanceService, streamService)
-	fileHandler := handler.NewFileHandler(fileService, fileEffectiveService, overrideEffectiveService, instanceService, settingsService)
 	// v1 数据面身份绑定（issue #146）：v1 组只挂共享 token，token 通过仅代表「某台已接入的 agent」，
 	// 请求里的 namespace / serverId 又是自报可伪造的。故这些端点在 handler 内各自再取一次 DB 权威身份
-	// 并收敛归属，杜绝任一 agent 冒充另一台（顶替心跳、读走别服配置与文件正文、抢别人待办命令）。
+	// 并收敛归属，杜绝任一 agent 冒充另一台（顶替心跳、抢别人待办命令）。
 	// 注入的校验器与 v2 上报端点同源（service.V2ControlPlaneService.AuthenticateAgentReport）。
+	agentHandler := handler.NewAgentHandler(instanceService, settingsService)
+	streamHandler := handler.NewStreamHandler(instanceService, streamService)
 	agentHandler.SetReportAuthenticator(v2ControlPlaneService)
 	streamHandler.SetReportAuthenticator(v2ControlPlaneService)
-	fileHandler.SetReportAuthenticator(v2ControlPlaneService)
-	// 实例视图渲染健康原因（FR-81）须读当前健康阈值（设置 store 热改项 FR-61），故注入 settingsService；
-	// effectiveService 供 per-server 有效配置变更时间线端点（FR-80）。
-	instanceHandler := handler.NewInstanceHandler(instanceService, settingsService, effectiveService)
+	// 实例视图渲染健康原因（FR-81）须读当前健康阈值（设置 store 热改项 FR-61），故注入 settingsService。
+	instanceHandler := handler.NewInstanceHandler(instanceService, settingsService)
 	topologyService := service.NewTopologyService(registry)
 	topologyHandler := handler.NewTopologyHandler(topologyService)
 	zoneHandler := handler.NewZoneHandler(zoneService, v2ControlPlaneService)
@@ -528,23 +422,9 @@ func run() error {
 	approvalService.SetSensitiveAccessGrantStore(repository.NewSensitiveAccessGrantRepository(db))
 	service.RegisterMessagePayloadApprovalAdapter(approvalRegistry, repository.NewMessageRepository(db), sensitiveAccessGrants)
 	v2ControlPlaneService.SetApprovalService(approvalService)
-	configService.SetApprovalService(approvalService)
-	configService.SetSensitiveAccessGrants(sensitiveAccessGrants)
-	fileService.SetApprovalService(approvalService)
-	overrideSetService.SetApprovalService(approvalService)
 	apiKeyService.SetApprovalService(approvalService)
 	service.RegisterV2ControlPlaneApprovalAdapters(approvalRegistry, v2ControlPlaneService)
-	// 配置下发能力的审批执行适配器（FR-284）：**始终注册**、执行面按开关失败关闭——
-	// 描述与适配器是登记目录事实，适配器缺失会让存量审批连驳回 / 撤回 / 过期都办不了，
-	// 跳过善后回调又会造成审批已终态、变更单却卡在待审批的孤儿状态。
-	// 门控因此下沉到执行期：描述命中的 FeatureGate 关闭时 ExecuteInTx 失败关闭，
-	// 不会在「能力已关闭」的部署上继续写入；终态簿记与善后回调则始终可用。
-	approvalRegistry.SetFeatureGateEnabled(authz.FeatureConfigDelivery, cfg.Features.ConfigDelivery.Enabled)
-	service.RegisterConfigApprovalAdapters(approvalRegistry, configService)
-	service.RegisterConfigCenterApprovalAdapters(approvalRegistry, configCenterService)
 	service.RegisterMCPArchiveApproval(approvalRegistry, archiveService)
-	service.RegisterSensitiveConfigApprovalAdapter(approvalRegistry, configService, sensitiveAccessGrants)
-	service.RegisterFileOverrideApprovalAdapters(approvalRegistry, fileService, overrideSetService)
 	service.RegisterAPIKeyApprovalAdapters(approvalRegistry, apiKeyService)
 	// MCP OAuth 客户端的高危生命周期同样只能由审批 worker 应用；协议端点在受信反代配置完成前保持未挂载。
 	mcpOAuthService := service.NewMCPOAuthService(db, repository.NewMCPOAuthRepository(db), auditRepo)
@@ -566,20 +446,16 @@ func run() error {
 	}
 	configureMCPApprovalPolicy(cfg.MCP, cfg.DevelopmentMode, approvalRegistry)
 	mcpToolRegistry := server.NewMCPToolRegistry(approvalService, apiKeyService, v2ControlPlaneService, settingsService)
-	mcpToolRegistry.SetConfigService(configService)
-	mcpToolRegistry.SetFileOverrideServices(fileService, overrideSetService)
 	mcpProtocolHandler := server.NewMCPProtocolHandler(mcpProxyPolicy, mcpOAuthService, mcpOAuthService, mcpToolRegistry)
 	approvalWorker := service.NewApprovalWorker(approvalService)
 	approvalHandler := handler.NewApprovalHandler(approvalService, apiKeyService)
 	notificationHandler := handler.NewNotificationHandler(notificationService)
 
-	// 配置导入·在线实例反向抓取（FR-39，见 ADR-0027）：命令仓库 + 服务（建命令 / 拉取 / ingest 复用 FileService.Import）+ 处理器。
+	// 命令仓库 + 服务：承载 agent 共享命令生命周期（拉取 / 过期 / 归属校验），由各业务命令复用。
 	// 建命令提交后经 notifier 唤醒目标 agent 的 SSE 流发 command-pending。
 	commandRepo := repository.NewAgentCommandRepository(db)
-	commandService := service.NewAgentCommandService(db, commandRepo, fileService, auditRepo)
+	commandService := service.NewAgentCommandService(db, commandRepo, auditRepo)
 	commandService.SetNotifier(notifier)
-	commandService.SetApprovalService(approvalService)
-	commandService.SetSensitiveAccessGrants(sensitiveAccessGrants)
 	mcpToolRegistry.SetAgentCommandService(commandService)
 	// Deprecated: 直读改造后，浏览（fs-browse）与实时日志（tail-logs）都不再走「申请-批准-消费」链路，
 	// 对应审批入口（RequestBrowseApproval / RequestTailLogsApproval / ConsumeApprovedBrowse / ConsumeApprovedLogs）
@@ -588,45 +464,16 @@ func run() error {
 	//      历史单据的落地 / 回放能力随之丢失；
 	//  2) 注销后该操作类型从审批中心的操作枚举里消失，历史单据的详情展示会退化成未知操作；
 	//  3) 注册本身不产生新单据——没有任何 handler 能创建这类申请，故不会被「批准出永无人消费的审批单」。
-	// 注意 fs-browse 这一项在下面 RegisterAssetPreviewApprovalAdapter 会以同一 operationKey 覆盖（后者生效），
-	// 故这里的浏览适配器实际已是兼容占位；tail-logs 没有覆盖者，注销它会真实影响历史单据。
+	// fs-browse 与 tail-logs 均只保留旧票据兼容注册，新的读取路径走直读与专项审计；
+	// 注销适配器会让历史单据执行失败并在审批中心退化为未知操作，故继续保留。
 	// 待确认历史单据可下线后再统一注销（属产品决策，不在本次修复范围）。
 	service.RegisterAgentCommandApprovalAdapters(approvalRegistry, commandService, sensitiveAccessGrants)
-	// 按需拓印 diff 取期望合并值复用 FR-45 有效文件树解析（FR-46）。
-	commandService.SetFileEffectiveService(fileEffectiveService)
-	commandHandler := handler.NewCommandHandler(commandService, instanceService)
+	commandHandler := handler.NewCommandHandler(commandService)
 	v2ControlPlaneService.SetDirectoryResyncCommandPort(commandRepo, notifier)
 	commandHandler.SetReportAuthenticator(v2ControlPlaneService)
 
 	browseHandler := handler.NewBrowseHandler(commandService, instanceService)
 	browseHandler.SetReportAuthenticator(v2ControlPlaneService)
-
-	// P8 装配点：文件资产索引（FR-163，见 v2-file-assets.md）：agent 面清单上报（增量 / 全量分片，摘要校准）+
-	// 管理面搜索 / 概要 / 跨服比对 / 批量重扫。重扫复用同一 commandRepo（asset-rescan 类型）经既有长轮询命令通道下发，
-	// 建命令提交后经 notifier 唤醒目标 agent。本域对目标文件系统零写入（只读索引）。
-	assetService := service.NewAssetService(db, registry,
-		repository.NewFileAssetRepository(db), repository.NewFileAssetScanRepository(db), commandRepo, auditRepo)
-	assetService.SetNotifier(notifier)
-	v2AssetsHandler := handler.NewV2AssetsHandler(assetService)
-
-	// 配置下发数据导出（FR-285，spec §9.1）：把配置 / 文件资产 / 交付 / 覆盖集四组表连同全部历史版本
-	// 打成 tar.gz 供 JM 导入。**不随 FR-284 开关消失**——关闭配置能力后它才是主要通道。
-	// 直读原表行（含敏感内容原文），导出操作本身入审计。
-	configDeliveryExportHandler := handler.NewConfigDeliveryExportHandler(
-		service.NewConfigDeliveryExportService(db, auditRepo, version.Version))
-
-	// 文件资产内容预览 / diff / 敏感规则（FR-164，见 spec §4.5/§4.6/§4.7）：控制面不存文件内容，
-	// 经 asset-read 命令下发向 agent 现取 + 内存中继同步透传。复用 commandRepo（命令生命周期）/ notifier（唤醒 agent）/
-	// instanceService（在线校验）/ auditRepo；结果 waiter 用独立 assetHub（与命令待办 / 浏览结果 Hub 分立，互不干扰）；
-	// 敏感规则读写底层设置项 assets.sensitive-path-patterns（非热改白名单、/settings 不重复暴露）。
-	assetHub := longpoll.NewHub()
-	assetPreviewService := service.NewAssetPreviewService(db, commandRepo, repository.NewFileAssetRepository(db),
-		repository.NewSettingRepository(db), auditRepo, assetHub, notifier, instanceService)
-	assetPreviewService.SetSensitiveAccessApproval(approvalService, sensitiveAccessGrants)
-	service.RegisterAssetPreviewApprovalAdapter(approvalRegistry, assetPreviewService, sensitiveAccessGrants)
-	mcpToolRegistry.SetSensitiveReadServices(assetPreviewService, nil)
-	service.RegisterMCPAssetApprovalAdapters(approvalRegistry, assetService, assetPreviewService)
-	assetHandler := handler.NewAssetHandler(assetPreviewService)
 
 	// 多级灰度文件同步中心（FR-129/FR-131）：当前切片只装配任务真源、目标规划、控制动作与管理台 SSE。
 	fileSyncService := service.NewFileSyncService(db, repository.NewFileSyncRepository(db), instanceService, auditRepo, service.NewFileSyncEventHub())
@@ -652,7 +499,7 @@ func run() error {
 	// 控制面自观测页（FR-82）：聚合控制面进程内部运行态——DB 连接池（与 FR-33 同一 sqlDB）、
 	// 长轮询四通道挂起数（配置 / 文件 / 拓扑 / 命令 Hub）、注册表规模（按健康状态）、命令队列深度（按状态）。
 	// 只读、不参与决策；区别于 FR-33 页眉条与 FR-32 agent 网络负载。
-	observabilityService := service.NewObservabilityService(sqlDB, registry, hub, fileHub, topologyHub, commandHub, commandRepo)
+	observabilityService := service.NewObservabilityService(sqlDB, registry, topologyHub, commandHub, commandRepo)
 
 	// P4 指标采样入库（FR-144，见 v2-metrics-health-scheduling.md §4）：agent 5s 批上报 → 接收端只校验 +
 	// 更 60s 内存窗口 + 非阻塞入队 → 后台写入池事务批插当日日表。请求 goroutine 不碰 DB、队列满回 429 背压。
@@ -690,8 +537,6 @@ func run() error {
 			DBPoolIdle:           snap.DBPool.Idle,
 			DBPoolWaitCount:      snap.DBPool.WaitCount,
 			DBPoolWaitDuration:   float64(snap.DBPool.WaitDurationMs) / 1000, // 毫秒 → 秒（Prometheus 惯例基本单位）
-			LongpollConfig:       snap.Longpoll.Config,
-			LongpollFile:         snap.Longpoll.File,
 			LongpollTopology:     snap.Longpoll.Topology,
 			LongpollCommand:      snap.Longpoll.Command,
 			MetricWriteDiscarded: snap.MetricWriteDiscarded,
@@ -731,93 +576,10 @@ func run() error {
 	// 指标上报响应回填自身健康视图（§5.1 self）：接收端注入视图存储，尚无视图时响应 null。
 	metricIngestService.SetHealthViews(healthViewStore)
 
-	// P9 装配点：交付编排 V2 变更单 M1（FR-162，见 v2-delivery-orchestration.md §4.1/§4.2/§5.1）。
-	// 生命周期（组单 CRUD / 提审 / 撤回 / 审批 / 驳回）与差异面（同步 diff-scan / 影响预览 / file-diff）分服务承载：
-	// 差异读文件资产最新快照（不下发重扫）、file-diff 复用 FR-164 安全预览通道（敏感路径 / 在线 / 查看审计）、
-	// 影响预览的在线 / 健康读 healthViewStore 内存真源、审批职责分离开关走设置 store 热改。
-	changeOrderRepo := repository.NewChangeOrderRepository(db)
-	deliveryOrderService := service.NewDeliveryOrderService(db, changeOrderRepo,
-		repository.NewConfigLayerVersionRepository(db), auditRepo, settingsService, healthViewStore)
-	deliveryOrderService.SetApprovalService(approvalService)
-	deliveryDiffService := service.NewDeliveryDiffService(db, changeOrderRepo,
-		repository.NewFileAssetRepository(db), auditRepo, assetPreviewService, healthViewStore)
-
-	// P9 M2 交付数据面装配（FR-165，见 ADR-0069）：全局 sha256 内容寻址 blob 中转存储 + 流式 / agent 面端点 + 后台清理器。
-	deliveryBlobRepo := repository.NewDeliveryBlobRepository(db)
-	deliveryBlobService := service.NewDeliveryBlobService(db, deliveryBlobRepo, changeOrderRepo, commandRepo, settingsService)
-	// 配置灰度渲染器装配（ADR-0071）：把 config_change 项按目标渲染为生效明文文件（控制面写内容寻址 blob、
-	// restart 读盘生效），只读调用配置中心 EffectivePlaintext 接缝、配置域代码零改动。
-	deliveryBlobService.SetConfigRenderer(configCenterService,
-		repository.NewConfigLayerVersionRepository(db), repository.NewConfigFileRepository(db))
-	deliveryStreamHandler := handler.NewDeliveryStreamHandler(deliveryBlobService)
-	deliveryAgentHandler := handler.NewDeliveryAgentHandler(deliveryBlobService)
-	deliveryBlobCleaner := service.NewDeliveryBlobCleaner(deliveryBlobService, auditRepo)
-
-	// P9 M3 灰度编排推进器装配（FR-166/171，见 v2-delivery-orchestration.md §4.1/§4.4/§4.6）：
-	// 进程内单 goroutine 驱动 rolling 单批次推进 → 命令下发 → 回执驱动三层状态机 → 熔断 / 推进门 → 完成；
-	// 回执经 blob 服务 SetProgressWaker 即时唤醒推进器（单一驱动源）、观察窗序列经 SetObserveProvider 供 /observe 接真。
-	deliveryOrchestrator := service.NewDeliveryOrchestrator(db, changeOrderRepo, deliveryBlobService,
-		commandRepo, auditRepo, healthViewStore, metricWindow, notifier)
-	// 交付失败告警扇出（FR-275）：复用健康告警同一套通道（persist + webhook + 站内信），
-	// 写 alert_event 的类型为 publish-fail，且刻意不收敛（逐条可见）。旁路依赖，不影响交付编排。
-	// 同样提到变量：关停时要 drain，避免最后一批 publish-fail 静默消失。
-	deliveryAlertDispatcher := alert.NewDispatcher(alertChannels...)
-	deliveryOrchestrator.SetAlerter(deliveryAlertDispatcher)
-	// 交付能力版本守卫（FR-264，落实 ADR-0069 L58）：启动 / 下发前校验目标与模板源 agent 版本，
-	// 不具备流式交付能力的旧 agent 被显式拒绝且原因可读；最低版本走运维设置热改（留空即关闭守卫）。
-	deliveryOrchestrator.SetCapabilityGuard(repository.NewAgentIdentityRepository(db), func() string {
-		return settingsService.GetString(service.SettingDeliveryMinAgentVersion)
-	})
-	// 「持锁期间 DB 访问」运行时守卫（P0 死锁防回归，2026-10-10）：挂探针观测编排器的 mu，
-	// 默认关、经设置项 debug.lock-db-guard-enabled 热开。装配失败只记日志、绝不阻断启动——
-	// 它只是诊断能力，不是控制面可用性的前提（故方法内自行记 WARN，不在此增加分支）。
-	//
-	// **运行期它观测的是一处死代码**（评审 P2-7 指认，此处如实记录，勿据此以为生产路径被覆盖）：
-	// 生产上所有交付迁移都走 `*InTx` 变体（delivery_dangerous_approval.go 经审批 worker 的外层事务
-	// 调用 applyStartApprovedInTx / applyResumeInTx / applyRollbackInTx / applyFinishRollbackInTx /
-	// applyConfirmBatchInTx），它们**刻意不取 s.mu**（P0 修复），故永不触发「持 mu 做 DB」。
-	// 仍持 mu 的 applyStart / applyResume / applyRollback / applyFinishRollback / applyConfirmBatch
-	// 现在只有同包测试调用，**运行期到不了**。
-	//
-	// 那为什么还挂：它是一条**回归绊线**而非运行期防护——若日后有人把某个迁移改回「持 mu + 做 DB」
-	// （或给 tick 重新加锁），守卫在开启时就能指认调用点，而不是等它再次复现成生产事故。
-	// 生产形态的常规防护在 store 层（连接等待预算，把「无限挂起」变成「快速失败」）。
-	deliveryOrchestrator.AttachLockDBGuard()
-	service.RegisterDeliveryApprovalAdapter(approvalRegistry, deliveryOrderService, deliveryOrchestrator)
-	deliveryOrchestrator.SetApprovalService(approvalService)
-	mcpToolRegistry.SetDeliveryOrchestrator(deliveryOrchestrator)
-	mcpToolRegistry.SetDeliveryOrderService(deliveryOrderService)
-	deliveryBlobService.SetProgressWaker(deliveryOrchestrator)
-	deliveryOrderService.SetObserveProvider(deliveryOrchestrator)
-	// 整单回滚配置版本回退装配（FR-167，ADR-0071 决策6）：回滚时经 config 中心把 head 记账回退到 from（幂等吞 NO_CHANGE），
-	// 与 agent 备份还原（磁盘反转）对齐；cfgVers 供 from==nil 项撤销贡献时反查 configFileID。
-	deliveryOrchestrator.SetConfigRollbacker(configCenterService, repository.NewConfigLayerVersionRepository(db))
-	deliveryHandler := handler.NewDeliveryAdminHandler(deliveryOrderService, deliveryDiffService, deliveryOrchestrator)
-
 	// 命令观测 / 审查（FR-104，增强 FR-17/FR-82）：复用同一 commandRepo，只读查询 + 聚合控制面↔agent 命令的双向生命周期。
 	// 区别于 FR-82 控制面健康（仅命令队列计数）——本服务把队列升级为逐条 + 历史过滤 + 趋势；绝不带出瞬态敏感内容（投影在 repo 排除）。
 	commandObserveService := service.NewCommandObserveService(commandRepo)
 	commandObserveHandler := handler.NewCommandObserveHandler(commandObserveService)
-
-	// 反向抓取受管任务（FR-58，见 ADR-0037）：任务仓库 + 服务（建任务 + 单实例互斥、scan 回传存清单、
-	// submit 编排、ingest 复用 FileService.Import 落库、取消、过期）+ 处理器。任务是真源、命令是其执行手段。
-	reverseFetchTaskRepo := repository.NewReverseFetchTaskRepository(db)
-	// 反向抓取单文件上限从设置 store 读、热生效（FR-61）：ReceiveScan 用该上限 + agent size 重算 overThreshold。
-	reverseFetchTaskService := service.NewReverseFetchTaskService(db, reverseFetchTaskRepo, commandRepo, fileService, auditRepo, settingsService)
-	reverseFetchTaskService.SetApprovalService(approvalService)
-	reverseFetchTaskService.SetSensitiveAccessGrants(sensitiveAccessGrants)
-	service.RegisterReverseFetchTaskApprovalAdapters(approvalRegistry, reverseFetchTaskService)
-	reverseFetchTaskService.SetNotifier(notifier)
-	// agent 复用同一 /files/ingest 端点回传 submit 选定内容，控制面据命令 mode=submit 转交受管任务编排落库。
-	commandService.SetSubmitIngestReceiver(reverseFetchTaskService)
-	// 反向抓取持久忽略规则（FR-59）：规则仓库 + 服务（建 / 列 / 删 + 审计），供扫描清单标 ignoredByRule。
-	reverseFetchIgnoreRuleRepo := repository.NewReverseFetchIgnoreRuleRepository(db)
-	reverseFetchIgnoreRuleService := service.NewReverseFetchIgnoreRuleService(db, reverseFetchIgnoreRuleRepo, auditRepo)
-	reverseFetchTaskHandler := handler.NewReverseFetchTaskHandler(reverseFetchTaskService, instanceService, reverseFetchIgnoreRuleService)
-	// 扫描 / 错误回传同样要求已确认身份（issue #146）：清单与失败成因都会写进任务真源，
-	// 共享 token 下不设门槛则可凭猜测的 commandId 覆盖他人扫描结果或定向把他人任务打成失败。
-	reverseFetchTaskHandler.SetReportAuthenticator(v2ControlPlaneService)
-	reverseFetchIgnoreRuleHandler := handler.NewReverseFetchIgnoreRuleHandler(reverseFetchIgnoreRuleService)
 
 	// P4b 装配点：调度域（FR-146）
 	// 调度决策日表落库（见 v2-metrics-health-scheduling.md §3.4/§4.3）：决策行复用同一异步写入
@@ -889,12 +651,12 @@ func run() error {
 		settingsService,
 	)
 	v2MessageAdminHandler.SetSensitiveAccessApproval(approvalService, sensitiveAccessGrants)
-	mcpToolRegistry.SetSensitiveReadServices(assetPreviewService, messagePayloadService)
+	mcpToolRegistry.SetSensitiveReadServices(messagePayloadService)
 	// 告警事件能力（FR-157 / FR-229 的 MCP 面）：只读列表走 reads，单条 / 批量处置走 registry 直执服务。
 	mcpToolRegistry.SetAlertEventService(alertEventService)
 	mcpToolRegistry.SetNotificationService(notificationService)
 	observationScopeResolver := service.NewObservationScopeResolver(repository.NewEnvRepository(db), nsRepo)
-	mcpToolRegistry.SetReadServices(server.NewMCPReadServices(v2ControlPlaneService, topologyService, healthQueryService, messageQueryService, connQueryService, commandObserveService, schedDecisionQueryService, auditService, alertEventService, deliveryDiffService, observationScopeResolver))
+	mcpToolRegistry.SetReadServices(server.NewMCPReadServices(v2ControlPlaneService, topologyService, healthQueryService, messageQueryService, connQueryService, commandObserveService, schedDecisionQueryService, auditService, alertEventService, observationScopeResolver))
 	// 工具调用流水写入方（FR-240）：装配在注册表构造之后、HTTP 对外之前；写入不阻塞调用主路径。
 	mcpToolRegistry.SetInvocationRecorder(mcpInvocationService)
 	v2HealthHandler.SetObservationScopeResolver(observationScopeResolver)
@@ -923,25 +685,10 @@ func run() error {
 	connDetailRepo.SetArchiveDB(archiveDB)
 	messageRepo.SetArchiveDB(archiveDB)
 
-	// 配置操作级撤回子系统（FR-116，见 ADR-0051）：可逆账目仓库 + 服务（记账 + 撤回编排 + 幂等 + 过期/被覆盖双闸）+ 处理器。
-	// 撤回复用 ConfigService/FileService 的事务内回滚核；记账器注入三类大操作落地处（发布/下发同事务记、ingest 落库后补记）。
-	// 提交成功后经 notifier 唤醒受影响长轮询（与正向发布同一唤醒机制）。
-	reversibleOpRepo := repository.NewReversibleOperationRepository(db)
-	reversibleOpService := service.NewReversibleOperationService(db, reversibleOpRepo, configService, fileService, auditRepo, settingsService)
-	reversibleOpService.SetNotifier(notifier)
-	configService.SetReversibleRecorder(reversibleOpService)
-	fileService.SetReversibleRecorder(reversibleOpService)
-	reverseFetchTaskService.SetReversibleRecorder(reversibleOpService)
-	reversibleOpHandler := handler.NewReversibleOperationHandler(reversibleOpService)
-
-	// 陈旧命令后台清理（FR-39/FR-46）：周期把创建超期仍未终结的命令标 expired 并清空拓印瞬态明文，避免放弃的 ready 命令明文滞留。
+	// 陈旧命令后台清理（FR-39）：周期把创建超期仍未终结的命令标 expired，避免放弃的命令滞留。
 	commandSweeper := service.NewCommandSweeper(commandService)
-	// 陈旧受管任务后台清理（FR-58）：周期把创建超期仍未终结的任务标 expired 并清空清单瞬态，避免大树清单 TEXT 长期滞留。
-	reverseFetchTaskSweeper := service.NewReverseFetchTaskSweeper(reverseFetchTaskService)
-	// 陈旧可逆账目后台清理（FR-116）：周期把创建超可撤回窗口仍 reversible 的账目标 expired 并清空反向快照瞬态。
-	reversibleOpSweeper := service.NewReversibleOperationSweeper(reversibleOpService)
-	// 过期审批迁移清理：周期把 expires_at 已过仍 pending 的审批迁移为 expired（与人工惰性过期同事务路径），
-	// 避免无人决策的申请长期滞留 pending 视图。
+	// 过期审批迁移清理：周期把到期仍 pending 的审批迁移为 expired（与人工惰性过期同事务路径），
+	// 避免无人决策的申请长期滞留在 pending 视图。
 	approvalExpireSweeper := service.NewApprovalExpireSweeper(approvalService)
 	// 失联孤儿告警后台清理（FR-232 降噪）：周期把「不在运行时注册表 + 不在 server 表活动目录 + 超阈值」的实例
 	// 未处理告警自动消解（处理外部删除实例留下的永久 open 告警）。在册实例即使离线再久也绝不会被自动关闭。
@@ -951,13 +698,6 @@ func run() error {
 		registry,
 		settingsService,
 	)
-
-	// git 单向导出镜像（FR-47，见 ADR-0030）：发布 / 回滚 / 改派提交后异步 best-effort 把源层导出 commit。
-	// 仅 enabled 时装配并接线触发器；git 仓是单向派生镜像、失败仅 WARN 不阻断发布。
-	// gitRepo 端口：未启用 NopGitRepo、启用用 go-git 实现的 GoGitRepo（见 newGitRepo / ADR-0030 决策5）。
-	exportSourceRepo := repository.NewExportSourceRepository(db)
-	gitExportService := service.NewGitExportService(exportSourceRepo, newGitRepo(cfg.GitExport))
-	wireGitExport(cfg.GitExport, gitExportService, configService, fileService, zoneService)
 
 	// 控制面在线更新核心（FR-97/FR-119，见 ADR-0044/ADR-0053）：按渠道查 Release → 下载 → SHA256 → 落位 pending → 主进程自替换重启。
 	// updateRestartCh 是「更新就绪请求重启」的进程内信号：更新服务落位 pending 成功后关闭它，
@@ -986,10 +726,8 @@ func run() error {
 		Env:      envService, Namespace: nsService, AgentSettings: agentSettingsService, Instances: instanceService,
 		Scheduling: schedulingService, Metrics: metricService, Weights: healthWeightsService,
 		Archive: archiveService, System: systemService, Observability: observabilityService,
-		Invocations: mcpInvocationService, ConfigCenter: configCenterService, Gray: configGrayService,
-		Effective: effectiveService, Impact: impactService, FileEffective: fileEffectiveService,
-		OverrideEffective: overrideEffectiveService, Reversible: reversibleOpService, AssetIndex: assetService,
-		FileSync: fileSyncService, ReverseFetch: reverseFetchTaskService, IgnoreRules: reverseFetchIgnoreRuleService,
+		Invocations: mcpInvocationService,
+		FileSync:    fileSyncService,
 	})
 	updateAPIService.SetApprovalService(approvalService)
 	settingsService.SetApprovalService(approvalService)
@@ -1009,9 +747,9 @@ func run() error {
 		return err
 	}
 	router := server.NewRouter(server.Handlers{
-		Namespace: nsHandler, Env: envHandler, V2: v2ControlPlaneHandler, V2Metrics: v2MetricsHandler, V2Health: v2HealthHandler, V2Sched: v2SchedHandler, V2Connection: v2ConnectionHandler, V2Message: v2MessageHandler, V2Roster: v2RosterHandler, V2ConnectionAdmin: v2ConnectionAdminHandler, V2MessageAdmin: v2MessageAdminHandler, V2Archive: v2ArchiveHandler, V2ConfigCenter: v2ConfigCenterHandler, V2Assets: v2AssetsHandler, V2AgentSettings: v2AgentSettingsHandler, AgentSettings: agentSettingsHandler, Delivery: deliveryHandler, DeliveryStream: deliveryStreamHandler, DeliveryAgent: deliveryAgentHandler, SchedDecision: schedDecisionAdminHandler, Config: configHandler, File: fileHandler, OverrideSet: overrideSetHandler,
+		Namespace: nsHandler, Env: envHandler, V2: v2ControlPlaneHandler, V2Metrics: v2MetricsHandler, V2Health: v2HealthHandler, V2Sched: v2SchedHandler, V2Connection: v2ConnectionHandler, V2Message: v2MessageHandler, V2Roster: v2RosterHandler, V2ConnectionAdmin: v2ConnectionAdminHandler, V2MessageAdmin: v2MessageAdminHandler, V2Archive: v2ArchiveHandler, V2AgentSettings: v2AgentSettingsHandler, AgentSettings: agentSettingsHandler, SchedDecision: schedDecisionAdminHandler,
 		Agent: agentHandler, Stream: streamHandler, Instance: instanceHandler, Topology: topologyHandler, Zone: zoneHandler, Scheduling: schedulingHandler,
-		Audit: auditHandler, Alert: alertHandler, AlertEvent: alertEventHandler, Metric: metricHandler, System: systemHandler, Observability: observabilityHandler, CommandObserve: commandObserveHandler, Update: updateHandler, Auth: authHandler, APIKey: apiKeyHandler, MCPOAuth: mcpOAuthHandler, MCPConfig: mcpConfigHandler, MCPProtocol: mcpProtocolHandler, MCPInvocation: mcpInvocationHandler, Approval: approvalHandler, Notification: notificationHandler, Command: commandHandler, Browse: browseHandler, Asset: assetHandler, FileSync: fileSyncHandler, AgentLog: agentLogHandler, ReverseFetchTask: reverseFetchTaskHandler, ReverseFetchRule: reverseFetchIgnoreRuleHandler, Settings: settingsHandler, ReversibleOp: reversibleOpHandler, ConfigDeliveryExport: configDeliveryExportHandler, HTTPMetrics: metricsSet, Web: embedweb.Handler(dist),
+		Audit: auditHandler, Alert: alertHandler, AlertEvent: alertEventHandler, Metric: metricHandler, System: systemHandler, Observability: observabilityHandler, CommandObserve: commandObserveHandler, Update: updateHandler, Auth: authHandler, APIKey: apiKeyHandler, MCPOAuth: mcpOAuthHandler, MCPConfig: mcpConfigHandler, MCPProtocol: mcpProtocolHandler, MCPInvocation: mcpInvocationHandler, Approval: approvalHandler, Notification: notificationHandler, Command: commandHandler, Browse: browseHandler, FileSync: fileSyncHandler, AgentLog: agentLogHandler, Settings: settingsHandler, HTTPMetrics: metricsSet, Web: embedweb.Handler(dist),
 	}, cfg.AgentToken, authn, apiKeyService, auditRepo)
 
 	srv := &http.Server{
@@ -1071,28 +809,13 @@ func run() error {
 	// 启动健康计算轮（FR-147）：每 5s 重算全实例健康视图、每 30s 全量快照经写入通道落库，随关停信号退出。
 	go healthComputeService.Run(ctx)
 
-	// 启动 git 导出 worker（FR-47）：单 worker 串行消费导出信号，随关停信号退出；未启用时也起（空转无害、无信号即不动）
-	if cfg.GitExport.Enabled {
-		go gitExportService.Run(ctx.Done())
-	}
-
 	// 启动陈旧命令清理器（FR-39/FR-46）：常驻 hygiene，随关停信号退出
 	go commandSweeper.Run(ctx)
 
-	// 启动陈旧受管任务清理器（FR-58）：常驻 hygiene，把超期未终结任务标 expired 并清空清单瞬态，随关停信号退出
-	go reverseFetchTaskSweeper.Run(ctx)
-
-	// 启动陈旧可逆账目清理器（FR-116）：常驻 hygiene，把超可撤回窗口仍 reversible 的账目标 expired 并清空反向快照瞬态，随关停信号退出
-	go reversibleOpSweeper.Run(ctx)
 	// 启动过期审批迁移清理器：常驻 hygiene，把到期 pending 审批迁移为 expired 并写审计，随关停信号退出
 	go approvalExpireSweeper.Run(ctx)
 	// 启动失联孤儿告警清理器（FR-232 降噪）：常驻 hygiene，把外部删除实例的未处理告警自动消解，随关停信号退出
 	go alertOrphanSweeper.Run(ctx)
-	// P9 M2：交付中转 blob 清理器（FR-165，spec §4.5.4）：周期清终态超保留期 blob 与上传残留。
-	go deliveryBlobCleaner.Run(ctx)
-	// P9 M3：交付灰度编排推进器（FR-166，spec §4.1）：启动先按库内状态恢复 rolling / paused 单，再 ticker + 回执唤醒双驱动推进。
-	startDeliveryOrchestrator(ctx, cfg.Features.ConfigDelivery.Enabled, deliveryOrchestrator)
-
 	// 容量 2 而非 1：有两个监听器（业务主服务 + 抓取端点）各自可能上报错误。
 	// 容量 1 时若两者同时失败，第二个发送方会阻塞在 channel 上——进程仍会因读到首个错误而
 	// 正常退出（不会挂死），但那一条错误被静默丢弃，而这恰恰是最需要同时看到两条信息的场景
@@ -1117,7 +840,7 @@ func run() error {
 	//
 	// 用独立的短超时而不复用 HTTP 的 35s 预算：webhook 通道默认 3s、可配 60s，
 	// 给它一个上限即可，不该让告警 drain 拖长整体关停。
-	defer drainAlertDispatchers(healthAlertDispatcher, deliveryAlertDispatcher)
+	defer drainAlertDispatchers(healthAlertDispatcher)
 
 	select {
 	case <-ctx.Done():
@@ -1318,43 +1041,4 @@ func resolvePendingPath() string {
 		return "beacon.new" + suffix
 	}
 	return filepath.Join(filepath.Dir(self), "beacon.new"+suffix)
-}
-
-// newGitRepo 按导出配置构造 git 写入端口实现（FR-47，见 ADR-0030 决策5）。
-// 未启用即 NopGitRepo（no-op）；启用则用 go-git（纯 Go、契合单二进制 alpine）实现的 GoGitRepo。
-// 具体 git 库只在 gitexport.GoGitRepo 适配器里 import，纯逻辑 / 触发链路不依赖之（端口隔离）。
-func newGitRepo(cfg config.GitExportConfig) gitexport.GitRepo {
-	if !cfg.Enabled {
-		return gitexport.NopGitRepo{}
-	}
-	return gitexport.NewGoGitRepo(gitexport.GoGitRepoConfig{
-		RepoPath:     cfg.RepoPath,
-		RemoteURL:    cfg.RemoteURL,
-		RemoteBranch: cfg.RemoteBranch,
-		AuthorName:   cfg.AuthorName,
-		AuthorEmail:  cfg.AuthorEmail,
-		RemoteToken:  cfg.RemoteToken,
-	})
-}
-
-// gitRemoteForLog 把远程地址脱敏后用于日志（空则显示「仅本地」，绝不打印可能内嵌的凭据）。
-func gitRemoteForLog(remoteURL string) string {
-	if remoteURL == "" {
-		return "仅本地"
-	}
-	return remoteURL
-}
-
-// wireGitExport 按配置接线 git 单向导出触发器（FR-47，见 ADR-0030）：仅 enabled 时把导出器
-// 注入发布 / 回滚 / 改派链路（从 run 原样提取，行为不变，控制 run 圈复杂度）。
-func wireGitExport(cfg config.GitExportConfig, gitExportService *service.GitExportService,
-	configService *service.ConfigService, fileService *service.FileService, zoneService *service.ZoneService) {
-	if !cfg.Enabled {
-		slog.Info("git 单向导出镜像未启用（git-export.enabled=false）")
-		return
-	}
-	configService.SetGitExporter(gitExportService)
-	fileService.SetGitExporter(gitExportService)
-	zoneService.SetGitExporter(gitExportService)
-	slog.Info("git 单向导出镜像已启用", "仓路径", cfg.RepoPath, "远程", gitRemoteForLog(cfg.RemoteURL))
 }

@@ -80,7 +80,7 @@ func TestSnapshotForScrapeDoesNotReadRegistry(t *testing.T) {
 	svc := NewObservabilityService(
 		fakeDBStats{stats: sql.DBStats{MaxOpenConnections: 4, OpenConnections: 2}},
 		newObsRegistry(t, 200),
-		fakeWaiter(1), fakeWaiter(2), fakeWaiter(3), fakeWaiter(4),
+		fakeWaiter(1), fakeWaiter(2),
 		fakeCmdCounter{counts: map[string]int{"pending": 5}},
 	)
 
@@ -88,7 +88,7 @@ func TestSnapshotForScrapeDoesNotReadRegistry(t *testing.T) {
 	if snap.DBPool.MaxOpenConnections != 4 || snap.DBPool.OpenConnections != 2 {
 		t.Fatalf("连接池统计应可用，实际 %+v", snap.DBPool)
 	}
-	if snap.Longpoll.Total != 1+2+3+4 {
+	if snap.Longpoll.Total != 1+2 {
 		t.Fatalf("长轮询合计应为 10，实际 %d", snap.Longpoll.Total)
 	}
 
@@ -102,7 +102,7 @@ func TestSnapshotForScrapeDoesNotReadRegistry(t *testing.T) {
 	if full.RegistryTotal != 200 || full.RegistryByStatus[rt.StatusOnline] != 200 {
 		t.Fatalf("自观测页仍应带注册表规模，实际 total=%d byStatus=%+v", full.RegistryTotal, full.RegistryByStatus)
 	}
-	if full.DBPool.MaxOpenConnections != 4 || full.Longpoll.Total != 10 {
+	if full.DBPool.MaxOpenConnections != 4 || full.Longpoll.Total != 3 {
 		t.Fatalf("拆窄后自观测页的内存类字段不应受影响，实际 pool=%+v longpoll=%+v", full.DBPool, full.Longpoll)
 	}
 }
@@ -121,7 +121,7 @@ func TestSnapshotWithoutCommandCountsDoesNotTouchDB(t *testing.T) {
 	svc := NewObservabilityService(
 		fakeDBStats{stats: sql.DBStats{MaxOpenConnections: 4, OpenConnections: 2, InUse: 1, Idle: 1}},
 		newObsRegistry(t, 2),
-		fakeWaiter(1), fakeWaiter(2), fakeWaiter(3), fakeWaiter(4),
+		fakeWaiter(1), fakeWaiter(2),
 		cc,
 	)
 
@@ -131,7 +131,7 @@ func TestSnapshotWithoutCommandCountsDoesNotTouchDB(t *testing.T) {
 		if snap.DBPool.MaxOpenConnections != 4 {
 			t.Fatalf("连接池统计应可用，实际 %+v", snap.DBPool)
 		}
-		if snap.Longpoll.Total != 1+2+3+4 {
+		if snap.Longpoll.Total != 1+2 {
 			t.Fatalf("长轮询合计应为 10，实际 %d", snap.Longpoll.Total)
 		}
 		// 命令队列在抓取侧恒为空（由后台刷新器单独填充指标缓存）。

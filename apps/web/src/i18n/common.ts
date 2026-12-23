@@ -7,6 +7,8 @@ export const common = {
   superAdmin: '超级管理员',
   // 页眉刷新按钮
   refresh: '刷新',
+  // 通用取消按钮
+  cancel: '取消',
   // 侧栏品牌区控制面状态指示
   controlPlaneOnline: '控制面在线',
   scenario: {
@@ -154,7 +156,6 @@ export const common = {
     agentOnline: 'Agent 在线',
     pendingRegistrations: '待确认',
     openAlerts: '未处理告警',
-    activeChanges: '进行中变更单',
     openDetail: '展开运维指标明细',
   },
   resources: {

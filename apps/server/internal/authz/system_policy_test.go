@@ -19,7 +19,7 @@ func TestSystemPolicyRegistryFailsClosed(t *testing.T) {
 	if _, err := registry.Evidence("retention.cleanup", "system.update"); !errors.Is(err, apperr.ErrForbidden) {
 		t.Fatalf("未登记操作应失败关闭：%v", err)
 	}
-	if err := registry.Register(SystemPolicy{Key: "bad", Operations: []string{OperationDeliveryApprove}}); !errors.Is(err, apperr.ErrForbidden) {
+	if err := registry.Register(SystemPolicy{Key: "bad", Operations: []string{OperationServerArchive}}); !errors.Is(err, apperr.ErrForbidden) {
 		t.Fatalf("危险审批操作不得登记为系统豁免：%v", err)
 	}
 }

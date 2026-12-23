@@ -28,7 +28,6 @@ function enabledFeatureStatus(): SystemStatus {
     runtime: { goroutines: 1, heapAlloc: 1, heapSys: 1 },
     cpuAvailable: true,
     cpuPercent: 0,
-    configDeliveryEnabled: true,
   }
 }
 

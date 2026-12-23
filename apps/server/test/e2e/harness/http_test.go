@@ -246,7 +246,7 @@ func TestRequestApprovalAndApproveAcceptsAlreadySucceededTicket(t *testing.T) {
 
 func TestRequestApprovalAndWaitAcceptsVerifiedImmediateSettingCompletion(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got, want := r.URL.Path, "/admin/v1/settings/delivery.approver-separation-enabled"; got != want {
+		if got, want := r.URL.Path, "/admin/v1/settings/longpoll.max-hold-ms"; got != want {
 			t.Errorf("设置即时完成路径错误：got %q want %q", got, want)
 		}
 		if r.Method != http.MethodPut {
@@ -266,7 +266,7 @@ func TestRequestApprovalAndWaitAcceptsVerifiedImmediateSettingCompletion(t *test
 	defer server.Close()
 
 	ticket, err := RequestApprovalAndWait(server.URL, "admin-token", http.MethodPut,
-		"/admin/v1/settings/delivery.approver-separation-enabled", map[string]any{
+		"/admin/v1/settings/longpoll.max-hold-ms", map[string]any{
 			"value": "false", "reason": "单管理员端到端前置",
 		}, "succeeded", time.Second, nil)
 	if err != nil {
@@ -286,13 +286,13 @@ func TestRequestApprovalAndWaitRejectsUnverifiedHTTP200(t *testing.T) {
 	}{
 		{
 			name: "非设置端点",
-			path: "/admin/v1/files/1",
+			path: "/admin/v1/namespaces",
 			body: map[string]any{"value": "false", "reason": "不得旁路"},
 			resp: `{"ok":true}`,
 		},
 		{
 			name: "未确认完成",
-			path: "/admin/v1/settings/delivery.approver-separation-enabled",
+			path: "/admin/v1/settings/longpoll.max-hold-ms",
 			body: map[string]any{"value": "false", "reason": "不得旁路"},
 			resp: `{"ok":false}`,
 		},

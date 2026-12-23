@@ -41,15 +41,6 @@ export function queryKeysForPath(pathname: string): string[][] {
   if (pathname.startsWith('/connections') || pathname.startsWith('/messages')) {
     return [['connections'], ['messages']]
   }
-  if (pathname.startsWith('/assets')) {
-    return [['assets'], ['file-assets']]
-  }
-  if (pathname.startsWith('/configs')) {
-    return [['configs'], ['config-files']]
-  }
-  if (pathname.startsWith('/changes')) {
-    return [['change-orders']]
-  }
   if (pathname.startsWith('/settings') || pathname.startsWith('/system')) {
     return [['settings'], ['system'], ['shell']]
   }

@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -113,18 +112,6 @@ func assertNotLeakedNotFound(t *testing.T, w *httptest.ResponseRecorder) {
 	}
 }
 
-// assertPassedIdentityGate 断言请求已越过身份闸：既不是 401，也不是 COMMAND_NOT_FOUND。
-// 用例刻意不装配下游服务，故只验证「没被身份闸拦下」，不验证业务结果。
-func assertPassedIdentityGate(t *testing.T, w *httptest.ResponseRecorder) {
-	t.Helper()
-	if w.Code == http.StatusUnauthorized {
-		t.Fatalf("身份一致的请求不得被判未授权，实际 %d（body=%s）", w.Code, w.Body.String())
-	}
-	if code := errCode(t, w); code == "COMMAND_NOT_FOUND" {
-		t.Fatalf("身份一致的请求不得被判命令不存在，实际 %d（body=%s）", w.Code, w.Body.String())
-	}
-}
-
 // newAgentIdentityCommandSvc 构造内存 sqlite 命令服务（命令拉取 / 回传端点用）。
 func newAgentIdentityCommandSvc(t *testing.T) (*gorm.DB, *service.AgentCommandService) {
 	t.Helper()
@@ -141,7 +128,7 @@ func newAgentIdentityCommandSvc(t *testing.T) (*gorm.DB, *service.AgentCommandSe
 			_ = sqlDB.Close()
 		}
 	})
-	return db, service.NewAgentCommandService(db, repository.NewAgentCommandRepository(db), nil, nil)
+	return db, service.NewAgentCommandService(db, repository.NewAgentCommandRepository(db), repository.NewAuditLogRepository(db))
 }
 
 // seedAgentPendingCommand 建一条指定归属的 pending 命令。
@@ -149,7 +136,7 @@ func seedAgentPendingCommand(t *testing.T, db *gorm.DB, namespace, serverID stri
 	t.Helper()
 	cmd := &model.AgentCommand{
 		NamespaceCode: namespace, ServerID: serverID,
-		Type: model.CommandTypeResyncConfig, Status: model.CommandStatusPending,
+		Type: model.CommandTypeBCDirectoryResync, Status: model.CommandStatusPending,
 		Payload: `{"mode":"scan"}`, Operator: "alice",
 	}
 	if err := db.Create(cmd).Error; err != nil {
@@ -223,7 +210,7 @@ func TestAuthenticateAgentReportFailClosedWithoutAuthenticator(t *testing.T) {
 func TestHeartbeatBindsReporterIdentity(t *testing.T) {
 	svc, reg := newAgentIdentityTestSvc(t)
 	registerTestInstance(t, reg, "prod", "lobby-1")
-	h := NewAgentHandler(svc, nil, newStubHealthSettings())
+	h := NewAgentHandler(svc, newStubHealthSettings())
 	h.SetReportAuthenticator(&agentReportAuthStub{identity: testAgentIdentity()})
 
 	w := httptest.NewRecorder()
@@ -249,7 +236,7 @@ func TestHeartbeatBindsReporterIdentity(t *testing.T) {
 func TestHeartbeatRejectsMissingIdentity(t *testing.T) {
 	svc, reg := newAgentIdentityTestSvc(t)
 	registerTestInstance(t, reg, "prod", "lobby-1")
-	h := NewAgentHandler(svc, nil, newStubHealthSettings())
+	h := NewAgentHandler(svc, newStubHealthSettings())
 	stub := &agentReportAuthStub{err: apperr.ErrUnauthorized}
 	h.SetReportAuthenticator(stub)
 
@@ -264,7 +251,7 @@ func TestHeartbeatRejectsMissingIdentity(t *testing.T) {
 func TestReportBindsReporterIdentity(t *testing.T) {
 	svc, reg := newAgentIdentityTestSvc(t)
 	registerTestInstance(t, reg, "prod", "lobby-1")
-	h := NewAgentHandler(svc, nil, newStubHealthSettings())
+	h := NewAgentHandler(svc, newStubHealthSettings())
 	h.SetReportAuthenticator(&agentReportAuthStub{identity: testAgentIdentity()})
 
 	w := httptest.NewRecorder()
@@ -283,7 +270,7 @@ func TestReportBindsReporterIdentity(t *testing.T) {
 func TestReportRejectsMissingIdentity(t *testing.T) {
 	svc, reg := newAgentIdentityTestSvc(t)
 	registerTestInstance(t, reg, "prod", "lobby-1")
-	h := NewAgentHandler(svc, nil, newStubHealthSettings())
+	h := NewAgentHandler(svc, newStubHealthSettings())
 	stub := &agentReportAuthStub{err: apperr.ErrUnauthorized}
 	h.SetReportAuthenticator(stub)
 
@@ -298,7 +285,7 @@ func TestReportRejectsMissingIdentity(t *testing.T) {
 func TestDeclarationBindsReporterIdentity(t *testing.T) {
 	svc, reg := newAgentIdentityTestSvc(t)
 	registerTestInstance(t, reg, "prod", "lobby-1")
-	h := NewAgentHandler(svc, nil, newStubHealthSettings())
+	h := NewAgentHandler(svc, newStubHealthSettings())
 	h.SetReportAuthenticator(&agentReportAuthStub{identity: testAgentIdentity()})
 
 	capacity := 100
@@ -319,7 +306,7 @@ func TestDeclarationBindsReporterIdentity(t *testing.T) {
 func TestDeclarationRejectsMissingIdentity(t *testing.T) {
 	svc, reg := newAgentIdentityTestSvc(t)
 	registerTestInstance(t, reg, "prod", "lobby-1")
-	h := NewAgentHandler(svc, nil, newStubHealthSettings())
+	h := NewAgentHandler(svc, newStubHealthSettings())
 	stub := &agentReportAuthStub{err: apperr.ErrUnauthorized}
 	h.SetReportAuthenticator(stub)
 
@@ -336,7 +323,7 @@ func TestDiscoveryNarrowsToCallerNamespace(t *testing.T) {
 	svc, reg := newAgentIdentityTestSvc(t)
 	registerTestInstance(t, reg, "prod", "lobby-1")
 	registerTestInstance(t, reg, "test", "other-1")
-	h := NewAgentHandler(svc, nil, newStubHealthSettings())
+	h := NewAgentHandler(svc, newStubHealthSettings())
 	h.SetReportAuthenticator(&agentReportAuthStub{identity: testAgentIdentity()})
 
 	// 缺省 namespace：此前会把所有环境的在线实例一起吐出来，现在只应看到本环境。
@@ -365,7 +352,7 @@ func TestDiscoveryNarrowsToCallerNamespace(t *testing.T) {
 
 func TestDiscoveryRejectsMissingIdentity(t *testing.T) {
 	svc, _ := newAgentIdentityTestSvc(t)
-	h := NewAgentHandler(svc, nil, newStubHealthSettings())
+	h := NewAgentHandler(svc, newStubHealthSettings())
 	stub := &agentReportAuthStub{err: apperr.ErrUnauthorized}
 	h.SetReportAuthenticator(stub)
 
@@ -374,95 +361,13 @@ func TestDiscoveryRejectsMissingIdentity(t *testing.T) {
 	assertUnauthorized(t, w, stub)
 }
 
-// —— GET /beacon/v1/agent/config/effective ——
-
-func TestEffectiveBindsReporterIdentity(t *testing.T) {
-	svc, _ := newAgentIdentityTestSvc(t)
-	h := NewAgentHandler(svc, nil, newStubHealthSettings())
-	// 正向用例用一台**未注册**但属于该身份的实例：请求越过身份闸后会落到「未注册」，
-	// 从而在不装配配置服务的前提下证明「身份闸放行了」。
-	unregistered := agentauth.Identity{NamespaceID: 1, Namespace: "prod", ServerID: "ghost-2", IdentityID: "identity-2"}
-	h.SetReportAuthenticator(&agentReportAuthStub{identity: unregistered})
-
-	// 冒充他服：必须 404，而不是回别人的有效配置正文。
-	w := httptest.NewRecorder()
-	h.Effective(w, newAgentTestRequest(http.MethodGet, "/beacon/v1/agent/config/effective?namespace=prod&serverId=lobby-2", nil, "identity-2", "boot-1"))
-	assertNotLeakedNotFound(t, w)
-
-	// 身份一致：越过身份闸。
-	w = httptest.NewRecorder()
-	h.Effective(w, newAgentTestRequest(http.MethodGet, "/beacon/v1/agent/config/effective?namespace=prod&serverId=ghost-2", nil, "identity-2", "boot-1"))
-	assertPassedIdentityGate(t, w)
-}
-
-func TestEffectiveRejectsMissingIdentity(t *testing.T) {
-	svc, reg := newAgentIdentityTestSvc(t)
-	registerTestInstance(t, reg, "prod", "lobby-1")
-	h := NewAgentHandler(svc, nil, newStubHealthSettings())
-	stub := &agentReportAuthStub{err: apperr.ErrUnauthorized}
-	h.SetReportAuthenticator(stub)
-
-	w := httptest.NewRecorder()
-	h.Effective(w, newAgentTestRequest(http.MethodGet, "/beacon/v1/agent/config/effective?namespace=prod&serverId=lobby-1", nil, "", ""))
-	assertUnauthorized(t, w, stub)
-}
-
-// —— 文件树 / 覆盖集拉取（四个会回正文的端点）——
-
-func TestFilePullEndpointsBindReporterIdentity(t *testing.T) {
-	svc, _ := newAgentIdentityTestSvc(t)
-	// 四个端点正向用例统一用一台**未注册**但从属于该身份的实例：越过身份闸后落到「未注册」，
-	// 从而在不装配有效配置 / 覆盖集服务（nil 会 panic）的前提下证明身份闸已放行。
-	unregistered := agentauth.Identity{NamespaceID: 1, Namespace: "prod", ServerID: "ghost-2", IdentityID: "identity-2"}
-
-	endpoints := []struct {
-		name   string
-		target string // 含 namespace=%s&serverId=%s 两处占位
-		call   func(h *FileHandler, w http.ResponseWriter, r *http.Request)
-	}{
-		{"files/manifest", "/beacon/v1/agent/files/manifest?namespace=%s&serverId=%s",
-			func(h *FileHandler, w http.ResponseWriter, r *http.Request) { h.Manifest(w, r) }},
-		{"files/content", "/beacon/v1/agent/files/content?namespace=%s&serverId=%s&path=a.yml",
-			func(h *FileHandler, w http.ResponseWriter, r *http.Request) { h.Content(w, r) }},
-		{"override-sets", "/beacon/v1/agent/override-sets?namespace=%s&serverId=%s",
-			func(h *FileHandler, w http.ResponseWriter, r *http.Request) { h.OverrideManifest(w, r) }},
-		{"override-sets/content", "/beacon/v1/agent/override-sets/content?namespace=%s&serverId=%s&set=s1&path=a.yml",
-			func(h *FileHandler, w http.ResponseWriter, r *http.Request) { h.OverrideContent(w, r) }},
-	}
-	for _, ep := range endpoints {
-		t.Run(ep.name, func(t *testing.T) {
-			// 缺身份 → 401。
-			h := &FileHandler{insSvc: svc}
-			stub := &agentReportAuthStub{err: apperr.ErrUnauthorized}
-			h.SetReportAuthenticator(stub)
-			w := httptest.NewRecorder()
-			ep.call(h, w, newAgentTestRequest(http.MethodGet, fmt.Sprintf(ep.target, "prod", "ghost-2"), nil, "", ""))
-			assertUnauthorized(t, w, stub)
-
-			// 冒充他服 → 404 COMMAND_NOT_FOUND。
-			h = &FileHandler{insSvc: svc}
-			h.SetReportAuthenticator(&agentReportAuthStub{identity: unregistered})
-			w = httptest.NewRecorder()
-			ep.call(h, w, newAgentTestRequest(http.MethodGet, fmt.Sprintf(ep.target, "prod", "lobby-9"), nil, "identity-2", "boot-1"))
-			assertNotLeakedNotFound(t, w)
-
-			// 身份一致 → 越过身份闸。
-			h = &FileHandler{insSvc: svc}
-			h.SetReportAuthenticator(&agentReportAuthStub{identity: unregistered})
-			w = httptest.NewRecorder()
-			ep.call(h, w, newAgentTestRequest(http.MethodGet, fmt.Sprintf(ep.target, "prod", "ghost-2"), nil, "identity-2", "boot-1"))
-			assertPassedIdentityGate(t, w)
-		})
-	}
-}
-
 // —— GET /beacon/v1/agent/commands（拉待办命令）——
 
 func TestPendingCommandsBindsReporterIdentity(t *testing.T) {
 	db, svc := newAgentIdentityCommandSvc(t)
 	seedAgentPendingCommand(t, db, "prod", "lobby-1")
 	other := seedAgentPendingCommand(t, db, "prod", "lobby-2")
-	h := NewCommandHandler(svc, nil)
+	h := NewCommandHandler(svc)
 	h.SetReportAuthenticator(&agentReportAuthStub{identity: testAgentIdentity()})
 
 	// 正向：身份一致 → 拉到自己的命令。
@@ -489,74 +394,13 @@ func TestPendingCommandsBindsReporterIdentity(t *testing.T) {
 func TestPendingCommandsRejectsMissingIdentity(t *testing.T) {
 	db, svc := newAgentIdentityCommandSvc(t)
 	seedAgentPendingCommand(t, db, "prod", "lobby-1")
-	h := NewCommandHandler(svc, nil)
+	h := NewCommandHandler(svc)
 	stub := &agentReportAuthStub{err: apperr.ErrUnauthorized}
 	h.SetReportAuthenticator(stub)
 
 	w := httptest.NewRecorder()
 	h.Pending(w, newAgentTestRequest(http.MethodGet, "/beacon/v1/agent/commands?namespace=prod&serverId=lobby-1", nil, "", ""))
 	assertUnauthorized(t, w, stub)
-}
-
-// —— 回传类端点（files/ingest、files/scan、files/error）——
-
-// TestAgentWriteBackEndpointsRejectMissingIdentity 锁定回传类端点的身份闸：
-// 它们写的是真源（落库文件 / 扫描清单 / 任务失败成因），此前仅凭共享 token 即可写入。
-func TestAgentWriteBackEndpointsRejectMissingIdentity(t *testing.T) {
-	_, cmdSvc := newAgentIdentityCommandSvc(t)
-	commandHandler := NewCommandHandler(cmdSvc, nil)
-	commandHandler.SetReportAuthenticator(&agentReportAuthStub{err: apperr.ErrUnauthorized})
-	scanHandler := NewReverseFetchTaskHandler(nil, nil, nil)
-	scanHandler.SetReportAuthenticator(&agentReportAuthStub{err: apperr.ErrUnauthorized})
-
-	cases := []struct {
-		name   string
-		target string
-		body   map[string]any
-		call   func(w http.ResponseWriter, r *http.Request)
-	}{
-		{"files/ingest", "/beacon/v1/agent/files/ingest",
-			map[string]any{"commandId": 1, "files": []map[string]string{{"path": "a.yml", "content": "a: 1"}}},
-			func(w http.ResponseWriter, r *http.Request) { commandHandler.Ingest(w, r) }},
-		{"files/scan", "/beacon/v1/agent/files/scan",
-			map[string]any{"commandId": 1, "files": []map[string]any{}},
-			func(w http.ResponseWriter, r *http.Request) { scanHandler.Scan(w, r) }},
-		{"files/error", "/beacon/v1/agent/files/error",
-			map[string]any{"commandId": 1, "reason": "读盘失败"},
-			func(w http.ResponseWriter, r *http.Request) { scanHandler.ReportError(w, r) }},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			w := httptest.NewRecorder()
-			tc.call(w, newAgentTestRequest(http.MethodPost, tc.target, tc.body, "", ""))
-			if w.Code != http.StatusUnauthorized {
-				t.Fatalf("缺身份的回传必须 401，实际 %d（body=%s）", w.Code, w.Body.String())
-			}
-		})
-	}
-}
-
-// TestIngestPassesIdentityGateWhenAuthenticated 是回传类的正向锁：身份校验通过后不再被 401 拦。
-func TestIngestPassesIdentityGateWhenAuthenticated(t *testing.T) {
-	db, cmdSvc := newAgentIdentityCommandSvc(t)
-	cmd := seedAgentPendingCommand(t, db, "prod", "lobby-1")
-	h := NewCommandHandler(cmdSvc, nil)
-	stub := &agentReportAuthStub{identity: testAgentIdentity()}
-	h.SetReportAuthenticator(stub)
-
-	w := httptest.NewRecorder()
-	h.Ingest(w, newAgentTestRequest(http.MethodPost, "/beacon/v1/agent/files/ingest",
-		map[string]any{"commandId": cmd.ID, "files": []map[string]string{{"path": "a.yml", "content": "a: 1"}}},
-		"identity-1", "boot-1"))
-	// 已越过身份闸：校验器被调用且响应不是未授权。
-	// 业务结果（命令态不符 → COMMAND_NOT_FOUND）由命令服务判定，不属本用例断言范围：
-	// commandId 归属比对需 service 层接受身份参数后才能真正闭环（见 issue #146 输出说明）。
-	if stub.calls != 1 {
-		t.Fatalf("身份校验器应被调用一次，实际 %d", stub.calls)
-	}
-	if w.Code == http.StatusUnauthorized {
-		t.Fatalf("身份一致的请求不得被判未授权，实际 %d（body=%s）", w.Code, w.Body.String())
-	}
 }
 
 // —— GET /beacon/v1/agent/stream（推送流订阅）——

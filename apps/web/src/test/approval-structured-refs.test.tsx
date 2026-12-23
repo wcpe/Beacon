@@ -72,10 +72,6 @@ function references(kind: string) {
   return [...document.querySelectorAll(`[data-reference-kind="${kind}"]`)]
 }
 
-vi.mock('../shell/use-feature-gates', () => ({
-  useFeatureGates: () => ({ configDelivery: true, configDeliveryReadOnly: false, isLoading: false }),
-}))
-
 function renderReferences(children: ReactNode) {
   const client = new QueryClient()
   return render(children, {
@@ -99,13 +95,14 @@ function renderEvidence(overrides: Partial<ApprovalRequest>) {
 }
 
 describe('审批意图的结构化引用', () => {
-  it.each(['change-order', 'change_order'])('历史 %s 没有载荷也保留原摘要和可查的变更单入口', (resourceType) => {
+  it.each(['change-order', 'change_order'])('历史 %s 没有载荷也保留原摘要，且不再生成变更单深链', (resourceType) => {
     const row = { resourceType, resourceId: '66' }
     expect(intent(row)).toMatchObject({ sentence: request.safeSummary, params: [], changeOrderId: 66 })
     renderIntent(row)
-    const entry = document.querySelector('[data-slot="approval-intent-change-order-link"]')
-    expect(entry).toHaveAttribute('data-reference-kind', 'change-order')
-    expect(entry).toHaveAttribute('href', '/changes?order=66')
+    expect(document.querySelector('[data-slot="approval-intent-change-order-link"]')).toBeNull()
+    for (const link of document.querySelectorAll('a')) {
+      expect(link.getAttribute('href') ?? '').not.toContain('/changes')
+    }
   })
 
   it('冲突的命名空间保留变更单参数，不显示无法操作的查看提示', () => {
@@ -192,7 +189,8 @@ describe('审批意图的结构化引用', () => {
     expect(model.params.find((param) => param.key === 'serverId')?.references?.[0].id).toBe('game-2')
     renderIntent({ frozenPayload })
     expect(references('server')).toHaveLength(4)
-    expect(references('change-order')).toHaveLength(2)
+    // 变更单深链入口已下线：只剩参数表里的只读变更单引用
+    expect(references('change-order')).toHaveLength(1)
   })
 
   it('仅有内嵌快照也可查服务器，不平铺其他快照字段', () => {

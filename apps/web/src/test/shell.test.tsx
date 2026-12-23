@@ -20,15 +20,13 @@ import { useShellStore } from '../store'
 import { i18next } from '../i18n'
 
 /**
- * 测试用控制面状态桩（FR-284）。
+ * 测试用控制面状态桩。
  *
- * Shell 渲染会读 /admin/v1/system/status 拿功能门禁，据此决定是否渲染
- * 配置 / 资产 / 变更单三页。本文件验证的是「开关打开时全站 IA 完整」，
- * 故预置一份开启状态的缓存，避免每次渲染都去发一个注定失败的请求——
- * 那会让门禁停在默认的「关闭」上，把本文件测的内容整体误判。
+ * Shell 会读 /admin/v1/system/status 渲染控制面状态与资源指示器。本文件预置一份成功
+ * 响应缓存，避免每次渲染都去发一个注定失败的请求，让用例更快、失败信息更聚焦。
  *
  * 预置缓存而不是起 MSW：这里不关心网络语义（另有 shell-resource-indicators.test.tsx
- * 用真实 msw 覆盖），预置能让用例更快、失败信息更聚焦。
+ * 用真实 msw 覆盖）。
  */
 function enabledFeatureStatus(): SystemStatus {
   return {
@@ -41,7 +39,6 @@ function enabledFeatureStatus(): SystemStatus {
     runtime: { goroutines: 1, heapAlloc: 1, heapSys: 1 },
     cpuAvailable: true,
     cpuPercent: 0,
-    configDeliveryEnabled: true,
   }
 }
 
@@ -82,10 +79,6 @@ const pageCases: [string, string][] = [
   ['/commands', '命令观测'],
   ['/audits', '审计'],
   ['/alert-events', '告警事件'],
-  ['/assets', '文件资产'],
-  ['/configs', '配置中心'],
-  ['/changes', '变更单'],
-  ['/changes/history', '交付历史'],
   ['/settings', '运维设置'],
   ['/system', '控制面健康'],
   ['/system/version', '版本与更新'],
@@ -125,7 +118,7 @@ describe('全站路由', () => {
     expect(initialTransition).not.toBeNull()
 
     main.scrollTop = 240
-    await user.click(desktopSidebar().getByRole('link', { name: '配置中心' }))
+    await user.click(desktopSidebar().getByRole('link', { name: '服务器' }))
 
     expect(main.scrollTop).toBe(0)
     expect(document.querySelector('[data-slot="route-transition"]')).not.toBe(initialTransition)
@@ -144,13 +137,19 @@ describe('全站路由', () => {
 })
 
 describe('侧栏导航', () => {
-  it('含顶层运维总览 / 审批与五个大域分组标题', () => {
+  it('含顶层运维总览 / 审批与四个大域分组标题', () => {
     renderAt('/dashboard')
     const nav = desktopSidebar()
     expect(nav.getByRole('link', { name: '运维总览' })).toBeInTheDocument()
+    // 全局审批为顶层项：紧跟运维总览
     expect(nav.getByRole('link', { name: '审批' })).toHaveAttribute('href', '/approvals')
-    for (const group of ['集群', '可观测', '交付', '接入与自动化', '系统']) {
+    for (const group of ['集群', '可观测', '接入与自动化', '系统']) {
       expect(nav.getByText(group)).toBeInTheDocument()
+    }
+    // 配置交付域已下线：不再出现「交付」分组与配置中心 / 变更单等入口
+    expect(nav.queryByText('交付')).not.toBeInTheDocument()
+    for (const removed of ['文件资产', '配置中心', '变更单', '交付历史', '配置历史']) {
+      expect(nav.queryByRole('link', { name: removed })).not.toBeInTheDocument()
     }
     // 顶层项必须先于所有分组标题出现
     const links = nav.getAllByRole('link').map((el) => el.getAttribute('href'))
@@ -190,25 +189,11 @@ describe('侧栏导航', () => {
     expect(i18next.getResource('en', 'translation', 'nav.groups.accessAutomation')).toBe('Access & automation')
   })
 
-  it('交付大域挂文件资产 / 配置中心 / 变更单 / 交付历史四页', () => {
-    renderAt('/dashboard')
-    const nav = desktopSidebar()
-    const deliveryPages: [string, string][] = [
-      ['文件资产', '/assets'],
-      ['配置中心', '/configs'],
-      ['变更单', '/changes'],
-      ['交付历史', '/changes/history'],
-    ]
-    for (const [label, path] of deliveryPages) {
-      expect(nav.getByRole('link', { name: label })).toHaveAttribute('href', path)
-    }
-  })
-
   it('当前路由对应的导航项高亮（aria-current=page）', () => {
-    renderAt('/configs')
+    renderAt('/servers')
     const nav = desktopSidebar()
-    expect(nav.getByRole('link', { name: '配置中心' })).toHaveAttribute('aria-current', 'page')
-    expect(nav.getByRole('link', { name: '变更单' })).not.toHaveAttribute('aria-current')
+    expect(nav.getByRole('link', { name: '服务器' })).toHaveAttribute('aria-current', 'page')
+    expect(nav.getByRole('link', { name: '审计' })).not.toHaveAttribute('aria-current')
   })
 
   it('审批工作台自动选中首行后，审批入口仍是当前页', async ({ onTestFinished }) => {
@@ -255,7 +240,7 @@ describe('侧栏导航', () => {
     expect(approvals).not.toHaveClass('bg-sidebar-accent')
   })
 
-  it.each(['/changes/history', '/system/version'])('%s 只高亮自己的入口，不误选父级', (path) => {
+  it.each(['/system/version'])('%s 只高亮自己的入口，不误选父级', (path) => {
     renderAt(path)
     expect(desktopSidebar().getByRole('link', { current: 'page' })).toHaveAttribute('href', path)
   })
@@ -331,7 +316,7 @@ describe('小屏抽屉侧栏（FR-189）', () => {
     await user.click(screen.getByRole('button', { name: '打开导航' }))
     expect(mobile).toHaveAttribute('data-open', 'true')
     // 抽屉内可导航
-    expect(within(mobile as HTMLElement).getByRole('link', { name: '配置中心' })).toBeInTheDocument()
+    expect(within(mobile as HTMLElement).getByRole('link', { name: '服务器' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '关闭导航' }))
     expect(mobile).toHaveAttribute('data-open', 'false')
   })
@@ -423,10 +408,10 @@ describe('侧栏图标轨折叠（FR-186）', () => {
     expect(aside?.querySelector('[data-slot="control-plane-status"]')).toBeNull()
     // 折叠后分组标题隐藏，但链接仍以 aria-label 可达
     const nav = desktopSidebar()
-    expect(nav.getByRole('link', { name: '配置中心' })).toBeInTheDocument()
-    expect(nav.getByRole('link', { name: '配置中心' })).toHaveAttribute('title', '配置中心')
+    expect(nav.getByRole('link', { name: '服务器' })).toBeInTheDocument()
+    expect(nav.getByRole('link', { name: '服务器' })).toHaveAttribute('title', '服务器')
     // 分组文案不再可见（桌面折叠轨）
-    expect(nav.queryByText('交付')).not.toBeInTheDocument()
+    expect(nav.queryByText('集群')).not.toBeInTheDocument()
     // 可再展开
     await user.click(screen.getByRole('button', { name: '展开导航' }))
     expect(aside).toHaveAttribute('data-collapsed', 'false')
@@ -438,7 +423,6 @@ describe('浏览器标签标题', () => {
   it.each([
     ['/dashboard', 'Beacon - 运维总览'],
     ['/servers', 'Beacon - 服务器'],
-    ['/changes', 'Beacon - 变更单'],
     ['/settings', 'Beacon - 运维设置'],
   ] as const)('%s → document.title = %s', (path, expected) => {
     render(

@@ -173,7 +173,7 @@ type authEnv struct {
 func TestAuthStormRealChain(t *testing.T) {
 	adminPass := requireEnv(t, "E2E_ADMIN_PASS")
 	authSecret := requireEnv(t, "E2E_AUTH_SECRET")
-	levels := blobParseIntList(t, envOr("AUTH_CONCURRENCY", authDefaultConcurrency), "AUTH_CONCURRENCY")
+	levels := parseUniqueIntList(t, envOr("AUTH_CONCURRENCY", authDefaultConcurrency), "AUTH_CONCURRENCY")
 	duration := durationEnv(t, "AUTH_DURATION", authDefaultDuration)
 	stormDuration := durationEnv(t, "AUTH_STORM_DURATION", authDefaultStormDuration)
 	stormConcurrency := intEnv(t, "AUTH_STORM_CONCURRENCY", authDefaultStormConcurrency)

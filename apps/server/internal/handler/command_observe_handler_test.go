@@ -46,8 +46,8 @@ func seedHandlerCmd(t *testing.T, db *gorm.DB, serverID, cmdType, status string,
 	if err := db.Create(&model.AgentCommand{
 		NamespaceCode: "prod", ServerID: serverID, Type: cmdType, Status: status,
 		Payload: `{"scope":"group"}`, ResultDetail: "summary",
-		ImprintContent: "SECRET-IMPRINT", LogContent: "SECRET-LOG",
-		Operator: "admin", CreatedAt: at, UpdatedAt: at,
+		LogContent: "SECRET-LOG",
+		Operator:   "admin", CreatedAt: at, UpdatedAt: at,
 	}).Error; err != nil {
 		t.Fatalf("写命令失败: %v", err)
 	}
@@ -56,7 +56,7 @@ func seedHandlerCmd(t *testing.T, db *gorm.DB, serverID, cmdType, status string,
 // TestCommandListHandlerNoSensitive 列表 200，含 ageSeconds，且响应体绝不含敏感瞬态字段内容。
 func TestCommandListHandlerNoSensitive(t *testing.T) {
 	h, db := newCommandObserveHandler(t)
-	seedHandlerCmd(t, db, "lobby-1", model.CommandTypeIngestPlugins, model.CommandStatusPending, time.Now().UTC().Add(-30*time.Second))
+	seedHandlerCmd(t, db, "lobby-1", model.CommandTypeFsBrowse, model.CommandStatusPending, time.Now().UTC().Add(-30*time.Second))
 
 	rec := httptest.NewRecorder()
 	h.List(rec, httptest.NewRequest(http.MethodGet, "/admin/v1/commands?namespace=prod", nil))
@@ -90,7 +90,7 @@ func TestCommandListHandlerNoSensitive(t *testing.T) {
 		t.Fatalf("应 1 条，实际 total=%d len=%d", body.Total, len(body.Items))
 	}
 	it := body.Items[0]
-	if it.ServerID != "lobby-1" || it.Type != model.CommandTypeIngestPlugins || it.ResultDetail != "summary" {
+	if it.ServerID != "lobby-1" || it.Type != model.CommandTypeFsBrowse || it.ResultDetail != "summary" {
 		t.Fatalf("元数据不一致: %+v", it)
 	}
 	// 已等时长应 >= 约 30 秒。
@@ -113,7 +113,7 @@ func TestCommandListHandlerInvalidStatus(t *testing.T) {
 func TestCommandAnalyticsHandler(t *testing.T) {
 	h, db := newCommandObserveHandler(t)
 	at := time.Now().UTC().Add(-2 * time.Hour)
-	seedHandlerCmd(t, db, "lobby-1", model.CommandTypeIngestPlugins, model.CommandStatusDone, at)
+	seedHandlerCmd(t, db, "lobby-1", model.CommandTypeFsBrowse, model.CommandStatusDone, at)
 	seedHandlerCmd(t, db, "lobby-2", model.CommandTypeTailLogs, model.CommandStatusFailed, at)
 
 	rec := httptest.NewRecorder()
