@@ -470,7 +470,8 @@ export const observability = {
       'asset.diff': '对比文件资产差异',
       'asset.rescan': '重扫文件资产',
       'asset.sensitive_rule_update': '更新资产敏感规则',
-      'instance.register': '实例注册',
+      'instance.register': '实例静态注册',
+      'instance.attach': '实例运行时挂载',
       // 实例生命周期常见别名（后端若写审计则前端可直接展示；未出现则 defaultValue 回退）
       'instance.offline': '实例离线',
       'instance.online': '实例上线',

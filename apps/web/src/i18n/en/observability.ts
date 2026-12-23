@@ -471,7 +471,8 @@ export const observability = {
       'asset.diff': 'Diff file asset',
       'asset.rescan': 'Rescan file assets',
       'asset.sensitive_rule_update': 'Update sensitive asset rule',
-      'instance.register': 'Instance registered',
+      'instance.register': 'Static instance registration',
+      'instance.attach': 'Runtime instance attach',
       // Common instance lifecycle aliases (shown if backend writes audits; else defaultValue fallback)
       'instance.offline': 'Instance offline',
       'instance.online': 'Instance online',

@@ -708,7 +708,7 @@ func TestAuditClientIPRecorded(t *testing.T) {
 	requestAndApplyApprovalWithHeaders(t, ts, http.MethodPost, "/admin/v2/server-assignments", t.Name()+"-server-assign", map[string]string{"X-Forwarded-For": wantIP}, map[string]any{
 		"serverIds": []uint{rowID}, "target": map[string]any{"kind": "zone", "id": zoneID}, "isDefaultEntry": false, "reason": "来源地址审计",
 	})
-	// ③ instance.register（agent 侧；来源 IP = agent 连接地址）
+	// ③ instance.attach（agent 侧；来源 IP = agent 连接地址）
 	if code := doWithIP(http.MethodPost, ts.URL+"/beacon/v1/agent/register", map[string]any{
 		"namespace": "prod", "serverId": "ip-s2", "role": "bukkit", "address": "10.0.0.9:25565",
 	}); code != http.StatusOK {
@@ -720,7 +720,7 @@ func TestAuditClientIPRecorded(t *testing.T) {
 	for _, tc := range []struct{ action, query string }{
 		{"config.create", "?namespace=prod&action=config.create"},
 		{"server.assign", "?action=server.assign"},
-		{"instance.register", "?namespace=prod&action=instance.register"},
+		{"instance.attach", "?namespace=prod&action=instance.attach"},
 	} {
 		code, audits := doJSON(t, http.MethodGet, ts.URL+"/admin/v1/audits"+tc.query, nil)
 		if code != http.StatusOK {
