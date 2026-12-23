@@ -332,31 +332,6 @@ func TestReceiveBrowseResultRejectsMismatchedIdentity(t *testing.T) {
 	}
 }
 
-// allCommands 取全部命令行，供同包敏感命令测试断言生命周期。
-func allCommands(t *testing.T, db *gorm.DB) []model.AgentCommand {
-	t.Helper()
-	var cmds []model.AgentCommand
-	if err := db.Order("id asc").Find(&cmds).Error; err != nil {
-		t.Fatalf("查命令失败: %v", err)
-	}
-	return cmds
-}
-
-// auditDetailContains 判断审计 detail 是否包含敏感正文片段。
-func auditDetailContains(t *testing.T, db *gorm.DB, action, sub string) bool {
-	t.Helper()
-	var logs []model.AuditLog
-	if err := db.Where("action = ?", action).Find(&logs).Error; err != nil {
-		t.Fatalf("查审计失败: %v", err)
-	}
-	for _, log := range logs {
-		if strings.Contains(log.Detail, sub) {
-			return true
-		}
-	}
-	return false
-}
-
 // ensureReadScopeTables 迁移读路径作用域校验所需的 namespace / server 表。
 // 命令测试库默认只迁移命令与文件表；两张表位于同一共享内存库，需逐表清理避免跨用例残留。
 func ensureReadScopeTables(t *testing.T, db *gorm.DB) {

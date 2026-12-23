@@ -10,6 +10,6 @@ Beacon 定位为**集群路由控制面**（拓扑权威 / 调度决策 / 跨服
 
 相关文档：
 
-- [架构边界与职责划分](../../ARCHITECTURE.md) §1.1
+- [架构边界与职责划分](https://github.com/wcpe/Beacon/blob/master/docs/ARCHITECTURE.md) §1.1
 - [退役规格](../specs/config-delivery-feature-gate/spec.md)
 - [回滚与交付版本（已退役）](delivery-rollback.md)

@@ -2,12 +2,10 @@ package service
 
 import (
 	"errors"
-	"log/slog"
 	"time"
 
 	"gorm.io/gorm"
 
-	"github.com/wcpe/Beacon/apps/server/internal/agentauth"
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
@@ -93,25 +91,6 @@ func (s *AgentCommandService) ExpireStale(before time.Time) (int64, error) {
 	return s.repo.ExpireStale(before)
 }
 
-// commandBelongsToAgent 判断回传命令的归属是否正是当前回传的这台 agent。
-//
-// 为什么每个回传端点都必须比对：commandId 是自增小整数、完全可枚举，而 v1 数据面的 agent 共用
-// 同一把共享 token——token 通过只说明「调用方是某台已接入的 agent」，不代表「它就是命令归属的那台」。
-// 只按 commandId 处理的话，任一 agent 都能用猜到的 id 去推进别人的命令：把别人的重同步提前标 done、
-// 把扫描清单 / 文件内容写进别人的命名空间、把别人的受管任务直接打成 failed（定向 DoS）。
-// 因此归属必须与命令行的权威 namespace / serverId 逐项比对，不一致一律拒。
-//
-// 拒因统一用 ErrCommandNotFound（404）而非 403：403 等于确认「这条命令确实存在、只是不归你」，
-// 可被用来枚举命令、探测他人实例是否存在；404 对「不存在」与「非归属」给同一答案，不泄露存在性。
-// 身份字段为空按未绑定处理（同样拒）：否则零值身份会与 namespace / serverId 为空的命令行互相匹配，
-// 把「没解析出身份」悄悄变成「放行」。
-func commandBelongsToAgent(cmd *model.AgentCommand, identity agentauth.Identity) bool {
-	if cmd == nil || identity.Namespace == "" || identity.ServerID == "" {
-		return false
-	}
-	return cmd.NamespaceCode == identity.Namespace && cmd.ServerID == identity.ServerID
-}
-
 func (s *AgentCommandService) ensureCommandActive(cmd *model.AgentCommand) error {
 	if cmd == nil {
 		return apperr.ErrCommandNotFound
@@ -123,12 +102,4 @@ func (s *AgentCommandService) ensureCommandActive(cmd *model.AgentCommand) error
 		return err
 	}
 	return nil
-}
-
-// markFailed 把命令从 fetched 迁移 failed（best-effort，CAS 失败仅告警）。
-func (s *AgentCommandService) markFailed(id uint, reason string) {
-	if _, e := s.repo.UpdateStatus(id, model.CommandStatusFetched, model.CommandStatusFailed,
-		auditJSON(map[string]any{"error": reason})); e != nil {
-		slog.Warn("标记命令失败态出错", "commandId", id, "原因", e)
-	}
 }

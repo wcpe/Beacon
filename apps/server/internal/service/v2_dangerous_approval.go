@@ -438,7 +438,7 @@ func (s *V2ControlPlaneService) executeApprovedLegacyTopologyOperation(req authz
 		}
 		s.scheduleAfterCommit(func() {
 			s.legacyZone.registry.ClearAssignment(payload.Namespace, payload.ServerID)
-			s.legacyZone.notifyServer(payload.Namespace, payload.ServerID)
+			s.legacyZone.notifyServer(payload.Namespace)
 		})
 		return nil
 	}
@@ -450,7 +450,7 @@ func (s *V2ControlPlaneService) executeApprovedLegacyTopologyOperation(req authz
 	}
 	s.scheduleAfterCommit(func() {
 		s.legacyZone.registry.UpdateAssignment(payload.Namespace, payload.ServerID, payload.Group, payload.Zone)
-		s.legacyZone.notifyServer(payload.Namespace, payload.ServerID)
+		s.legacyZone.notifyServer(payload.Namespace)
 	})
 	return nil
 }

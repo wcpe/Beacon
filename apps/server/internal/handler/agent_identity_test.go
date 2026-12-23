@@ -112,18 +112,6 @@ func assertNotLeakedNotFound(t *testing.T, w *httptest.ResponseRecorder) {
 	}
 }
 
-// assertPassedIdentityGate 断言请求已越过身份闸：既不是 401，也不是 COMMAND_NOT_FOUND。
-// 用例刻意不装配下游服务，故只验证「没被身份闸拦下」，不验证业务结果。
-func assertPassedIdentityGate(t *testing.T, w *httptest.ResponseRecorder) {
-	t.Helper()
-	if w.Code == http.StatusUnauthorized {
-		t.Fatalf("身份一致的请求不得被判未授权，实际 %d（body=%s）", w.Code, w.Body.String())
-	}
-	if code := errCode(t, w); code == "COMMAND_NOT_FOUND" {
-		t.Fatalf("身份一致的请求不得被判命令不存在，实际 %d（body=%s）", w.Code, w.Body.String())
-	}
-}
-
 // newAgentIdentityCommandSvc 构造内存 sqlite 命令服务（命令拉取 / 回传端点用）。
 func newAgentIdentityCommandSvc(t *testing.T) (*gorm.DB, *service.AgentCommandService) {
 	t.Helper()

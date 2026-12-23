@@ -47,7 +47,7 @@ func (s *ZoneService) SetNotifier(n *ChangeNotifier) {
 }
 
 // notifyServer 唤醒该 namespace 的拓扑 watch（改派改变拓扑 zone 归属，FR-29）。
-func (s *ZoneService) notifyServer(ns, serverID string) {
+func (s *ZoneService) notifyServer(ns string) {
 	if s.notifier != nil {
 		s.notifier.NotifyTopologyChange(ns)
 	}
@@ -96,7 +96,7 @@ func (s *ZoneService) applyAssignForTest(ns, serverID, group, zone, operator, no
 		return nil, err
 	}
 	s.registry.UpdateAssignment(ns, serverID, group, zone)
-	s.notifyServer(ns, serverID)
+	s.notifyServer(ns)
 	slog.Info("zone 指派", "namespace", ns, "serverId", serverID, "group", group, "zone", zone, "action", action)
 	return a, nil
 }
@@ -179,7 +179,7 @@ func (s *ZoneService) applyUnassignForTest(ns, serverID, operator, clientIP stri
 		return err
 	}
 	s.registry.ClearAssignment(ns, serverID)
-	s.notifyServer(ns, serverID)
+	s.notifyServer(ns)
 	slog.Info("取消 zone 指派", "namespace", ns, "serverId", serverID, "operator", operator)
 	return nil
 }

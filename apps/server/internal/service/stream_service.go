@@ -49,7 +49,7 @@ type EventSink interface {
 }
 
 // currentMD5 计算某 agent 各通道的当前有效 md5（拓扑摘要）。
-func (s *StreamService) currentMD5(ns, serverID, groupHint string) (ChannelMD5, error) {
+func (s *StreamService) currentMD5(ns string) (ChannelMD5, error) {
 	return ChannelMD5{Topology: s.topologyDigest(ns)}, nil
 }
 
@@ -80,7 +80,7 @@ func DiffEvents(reported, current ChannelMD5) []sse.Event {
 // 再连接即对账补发落下的增量、发 ready，最后转直播——被唤醒即重算比对、真变才发通知。
 //
 // 同步阻塞直到 ctx 取消（客户端断连/服务关停）或写出失败；调用方应在独立 goroutine（每连接一条）里跑。
-func (s *StreamService) Run(ctx context.Context, ns, serverID, groupHint string, reported ChannelMD5, sink EventSink) error {
+func (s *StreamService) Run(ctx context.Context, ns, serverID, _ string, reported ChannelMD5, sink EventSink) error {
 	// 先注册各 Hub 的 waiter：拓扑通道 + 命令待办通道（与唤醒点"先注册后算"同序，杜绝注册前发布丢唤醒）。
 	// 拓扑通道按 namespace 级唤醒（NotifyNamespace 前缀匹配），故 serverID 仅作 waiter 索引、不影响命中。
 	topologyWaiter := s.topologyHub.Register(ns, serverID)
@@ -90,7 +90,7 @@ func (s *StreamService) Run(ctx context.Context, ns, serverID, groupHint string,
 
 	// 已发往 agent 的各通道 md5：对账与直播都据此判"真变才发"，避免重复通知。
 	sent := reported
-	if err := s.reconcileAndSend(ns, serverID, groupHint, &sent, sink); err != nil {
+	if err := s.reconcileAndSend(ns, &sent, sink); err != nil {
 		return err
 	}
 	// 首轮对账补发完，发 ready 标记，转入直播。
@@ -104,7 +104,7 @@ func (s *StreamService) Run(ctx context.Context, ns, serverID, groupHint string,
 		case <-ctx.Done():
 			return nil
 		case <-topologyWaiter.NotifyChan():
-			if err := s.reconcileAndSend(ns, serverID, groupHint, &sent, sink); err != nil {
+			if err := s.reconcileAndSend(ns, &sent, sink); err != nil {
 				return err
 			}
 		case <-commandWaiter.NotifyChan():
@@ -122,8 +122,8 @@ func (s *StreamService) Run(ctx context.Context, ns, serverID, groupHint string,
 }
 
 // reconcileAndSend 重算当前 md5、与已发 md5 比对，对落后通道发 *-changed 并推进 sent。
-func (s *StreamService) reconcileAndSend(ns, serverID, groupHint string, sent *ChannelMD5, sink EventSink) error {
-	current, err := s.currentMD5(ns, serverID, groupHint)
+func (s *StreamService) reconcileAndSend(ns string, sent *ChannelMD5, sink EventSink) error {
+	current, err := s.currentMD5(ns)
 	if err != nil {
 		return err
 	}

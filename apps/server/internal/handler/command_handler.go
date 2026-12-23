@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -34,26 +33,6 @@ func NewCommandHandler(svc *service.AgentCommandService) *CommandHandler {
 // SetReportAuthenticator 注入 v2 目录重同步回执的权威身份校验器。
 func (h *CommandHandler) SetReportAuthenticator(authn commandReportAuthenticator) {
 	h.reportAuth = authn
-}
-
-// commandView 是命令对外视图（不含 payload / 结果细节，对齐前端 AgentCommandView）。
-type commandView struct {
-	ID        uint   `json:"id"`
-	Namespace string `json:"namespace"`
-	ServerID  string `json:"serverId"`
-	Type      string `json:"type"`
-	Status    string `json:"status"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
-}
-
-func toCommandView(c *model.AgentCommand) commandView {
-	return commandView{
-		ID: c.ID, Namespace: c.NamespaceCode, ServerID: c.ServerID,
-		Type: c.Type, Status: c.Status,
-		CreatedAt: c.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339),
-	}
 }
 
 // commandResultRequest 是 agent 回传命令执行结果的请求体。
