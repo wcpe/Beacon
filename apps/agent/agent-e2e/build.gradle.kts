@@ -23,7 +23,7 @@ dependencies {
     // 选 1.16.5 而非 1.20.x：本模块编译目标是 JVM 8（见下方 jvmTarget），
     // 而 paper-api 1.20.4 要求 JVM 17+，会被 Gradle 的兼容性校验直接拒绝。
     // 探针只用到 Bukkit 最基础的 API（事件订阅 / shutdown / chat），1.16.5 的位置与签名在 1.20 上同样成立。
-    compileOnly("org.spigotmc:spigot-api:1.16.5-R0.1-SNAPSHOT")
+    compileOnly("org.spigotmc:spigot-api:26.4-R0.1-SNAPSHOT")
 }
 
 taboolib {
