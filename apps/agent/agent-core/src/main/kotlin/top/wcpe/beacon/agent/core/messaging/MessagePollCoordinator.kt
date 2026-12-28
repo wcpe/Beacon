@@ -12,6 +12,34 @@ import top.wcpe.beacon.agent.core.platform.PlatformAdapter
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
+/** 轮询失败退避状态，调用方负责保证单线程推进。 */
+private class PollRetryBackoff(initialDelayMs: Long) {
+    private var initialDelayMs: Long = initialDelayMs
+    private var currentDelayMs: Long = initialDelayMs
+
+    fun configure(initialDelayMs: Long) {
+        this.initialDelayMs = initialDelayMs
+        this.currentDelayMs = initialDelayMs
+    }
+
+    fun nextDelay(): Long {
+        val delay = currentDelayMs.coerceIn(0L, MessagePollCoordinator.RETRY_MAX_DELAY_MS)
+        currentDelayMs =
+            if (delay == 0L) {
+                0L
+            } else if (delay >= MessagePollCoordinator.RETRY_MAX_DELAY_MS / 2) {
+                MessagePollCoordinator.RETRY_MAX_DELAY_MS
+            } else {
+                delay * 2
+            }
+        return delay
+    }
+
+    fun reset() {
+        currentDelayMs = initialDelayMs
+    }
+}
+
 /**
  * 跨服消息下行长轮询协调器（FR-149 §4.2 / ADR-0063）：单条自续杯「代」循环，持续 POST /messages/poll 取本服待投消息，
  * 逐条交 [MessageBus.deliverInbound] 分发本机订阅者 / 唤醒挂起 RPC future，再 POST /messages/ack 回执。
@@ -41,11 +69,8 @@ class MessagePollCoordinator(
     @Volatile
     private var maxMessages: Int = POLL_MAX
 
-    @Volatile
-    private var retryDelayMs: Long = RETRY_DELAY_MS
-
-    /** 当前连续失败退避值；成功完成一轮 poll/dispatch/ack 后复位。 */
-    private var currentRetryDelayMs: Long = RETRY_DELAY_MS
+    /** 当前连续失败退避状态；成功完成一轮 poll/dispatch/ack 后复位。 */
+    private val retryBackoff = PollRetryBackoff(RETRY_DELAY_MS)
 
     /** 长轮询是否健康：首轮先做零等待探测，连续失败只在转入失败 / 恢复各告警一次。 */
     @Volatile
@@ -66,8 +91,7 @@ class MessagePollCoordinator(
     ) {
         this.waitSec = waitSec
         this.maxMessages = maxMessages
-        this.retryDelayMs = retryDelayMs
-        this.currentRetryDelayMs = retryDelayMs
+        retryBackoff.configure(retryDelayMs)
     }
 
     fun start() {
@@ -103,12 +127,16 @@ class MessagePollCoordinator(
             if (!isCurrent(gen)) return
             val currentWaitSec = if (healthy) waitSec else 0
             val nextDelay = pollOnce(gen, currentWaitSec) ?: return
-            if (nextDelay == 0L) resetRetryBackoff()
+            if (nextDelay == 0L) {
+                synchronized(lifecycleLock) {
+                    retryBackoff.reset()
+                }
+            }
             schedulePoll(gen, nextDelay)
         } catch (t: Throwable) {
             val reason = "${t.javaClass.simpleName}: ${t.message ?: "无错误信息"}"
             onFailure(gen, reason)
-            val delay = nextRetryDelay()
+            val delay = synchronized(lifecycleLock) { retryBackoff.nextDelay() }
             if (isCurrent(gen)) {
                 adapter.error("跨服消息长轮询任务异常，将在 ${delay}ms 后自动恢复", t)
                 schedulePoll(gen, delay)
@@ -131,35 +159,22 @@ class MessagePollCoordinator(
         if (!isCurrent(gen)) return null
         return when (outcome) {
             is MessagePollOutcome.Messages ->
-                if (onRecover(gen)) dispatchAndAck(outcome.messages, gen) else retryDelayMs
+                if (onRecover(gen)) {
+                    dispatchAndAck(outcome.messages, gen)
+                } else {
+                    synchronized(lifecycleLock) { retryBackoff.nextDelay() }
+                }
 
-            is MessagePollOutcome.Empty -> if (onRecover(gen)) 0L else nextRetryDelay()
+            is MessagePollOutcome.Empty ->
+                if (onRecover(gen)) {
+                    0L
+                } else {
+                    synchronized(lifecycleLock) { retryBackoff.nextDelay() }
+                }
             is MessagePollOutcome.Failed -> {
                 onFailure(gen, outcome.reason)
-                nextRetryDelay()
+                synchronized(lifecycleLock) { retryBackoff.nextDelay() }
             }
-        }
-    }
-
-    /** 计算下一次失败退避，保留当前轮询代并封顶，避免异常风暴持续打满控制面。 */
-    private fun nextRetryDelay(): Long =
-        synchronized(lifecycleLock) {
-            val delay = currentRetryDelayMs.coerceIn(0L, RETRY_MAX_DELAY_MS)
-            currentRetryDelayMs =
-                if (delay == 0L) {
-                    0L
-                } else if (delay >= RETRY_MAX_DELAY_MS / 2) {
-                    RETRY_MAX_DELAY_MS
-                } else {
-                    delay * 2
-                }
-            delay
-        }
-
-    /** 成功完成一轮取回、分发和回执后，从初始退避重新开始。 */
-    private fun resetRetryBackoff() {
-        synchronized(lifecycleLock) {
-            currentRetryDelayMs = retryDelayMs
         }
     }
 
@@ -190,7 +205,7 @@ class MessagePollCoordinator(
             is MessageAckOutcome.Applied -> 0L
             is MessageAckOutcome.Failed -> {
                 onFailure(gen, outcome.reason)
-                retryDelayMs
+                synchronized(lifecycleLock) { retryBackoff.nextDelay() }
             }
         }
     }
