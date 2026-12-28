@@ -91,6 +91,7 @@ func TestProxyLinkIsolation(t *testing.T) {
 }
 
 func testProxyLinkApprovalFlow(t *testing.T, fixture *proxyLinkIsolationFixture) model.NamespaceTrust {
+	t.Helper()
 	source, target := fixture.clusters[0], fixture.proxies[1]
 	if _, err := fixture.svc.prepareProxyLink(fixture.input); err == nil {
 		t.Fatal("无信任不应允许")
@@ -130,6 +131,7 @@ func testProxyLinkApprovalFlow(t *testing.T, fixture *proxyLinkIsolationFixture)
 }
 
 func testProxyLinkIsolationRules(t *testing.T, fixture *proxyLinkIsolationFixture, trust model.NamespaceTrust) {
+	t.Helper()
 	identity, input := fixture.identity, fixture.input
 	wrong := identity
 	wrong.IdentityID = "other"
