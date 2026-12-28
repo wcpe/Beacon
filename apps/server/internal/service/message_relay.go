@@ -319,39 +319,41 @@ func (r *MessageRelay) drain(key serverKey, limit int) []DispatchedMessage {
 	var expired []model.MessageRecord
 	r.mu.Lock()
 	q := r.queues[key]
-	if q != nil {
-		n := min(limit, len(q.pending))
-		for i := 0; i < n; i++ {
-			msg := q.pending[i]
-			if msg.meta.ExpiresAtMs != 0 && msg.meta.ExpiresAtMs <= nowMs {
-				delete(r.all, msg.key())
-				if record, ok := r.settleLocked(msg, model.MsgStatusExpired, model.MsgFailTTLExpired, 0); ok {
-					expired = append(expired, record)
-				}
-				continue
-			}
-			msg.status = model.MsgStatusDispatched
-			msg.dispatchedAtMs = nowMs
-			msg.dispatchCount++
-			if msg.agg != nil {
-				// 广播链路只记 fan-out 概要：首个目标取走时记一次 dispatched，不逐目标展开（防 TEXT 膨胀）。
-				if msg.agg.firstDispatchedMs == 0 {
-					msg.agg.firstDispatchedMs = nowMs
-					msg.agg.hops = appendHopEvent(msg.agg.hops, nodeBeacon, hopDispatched, nowMs, "")
-				}
-			} else {
-				msg.appendHop(nodeBeacon, hopDispatched, nowMs, "")
-			}
-			out = append(out, DispatchedMessage{
-				ExpiresAtMs: msg.meta.ExpiresAtMs,
-				MessageID:   msg.meta.MessageID, MsgType: msg.meta.MsgType,
-				SourceServerID: msg.meta.SourceServerID, CorrelationID: msg.meta.CorrelationID,
-				Payload: msg.meta.Payload, PayloadRaw: msg.meta.PayloadRaw, CreatedAtMs: msg.meta.CreatedAtMs,
-				Broadcast: msg.agg != nil,
-			})
-		}
-		q.pending = q.pending[n:]
+	if q == nil {
+		r.mu.Unlock()
+		return out
 	}
+	n := min(limit, len(q.pending))
+	for i := 0; i < n; i++ {
+		msg := q.pending[i]
+		if msg.meta.ExpiresAtMs != 0 && msg.meta.ExpiresAtMs <= nowMs {
+			delete(r.all, msg.key())
+			if record, ok := r.settleLocked(msg, model.MsgStatusExpired, model.MsgFailTTLExpired, 0); ok {
+				expired = append(expired, record)
+			}
+			continue
+		}
+		msg.status = model.MsgStatusDispatched
+		msg.dispatchedAtMs = nowMs
+		msg.dispatchCount++
+		if msg.agg != nil {
+			// 广播链路只记 fan-out 概要：首个目标取走时记一次 dispatched，不逐目标展开（防 TEXT 膨胀）。
+			if msg.agg.firstDispatchedMs == 0 {
+				msg.agg.firstDispatchedMs = nowMs
+				msg.agg.hops = appendHopEvent(msg.agg.hops, nodeBeacon, hopDispatched, nowMs, "")
+			}
+		} else {
+			msg.appendHop(nodeBeacon, hopDispatched, nowMs, "")
+		}
+		out = append(out, DispatchedMessage{
+			ExpiresAtMs: msg.meta.ExpiresAtMs,
+			MessageID:   msg.meta.MessageID, MsgType: msg.meta.MsgType,
+			SourceServerID: msg.meta.SourceServerID, CorrelationID: msg.meta.CorrelationID,
+			Payload: msg.meta.Payload, PayloadRaw: msg.meta.PayloadRaw, CreatedAtMs: msg.meta.CreatedAtMs,
+			Broadcast: msg.agg != nil,
+		})
+	}
+	q.pending = q.pending[n:]
 	r.mu.Unlock()
 	if len(expired) > 0 {
 		r.persist(expired)

@@ -150,7 +150,12 @@ internal class ActiveProxy<D : ProxyServerDirectory>(
             adapter.warn("同步 Beacon 子服目录失败：${e.javaClass.simpleName}")
         }
         if (gate.isCurrent(generation)) {
-            val delay = if (failures == 0) DIRECTORY_SYNC_INTERVAL_MS else minOf(500L shl failures, 10000L) + ThreadLocalRandom.current().nextLong(500L)
+            val delay =
+                if (failures == 0) {
+                    DIRECTORY_SYNC_INTERVAL_MS
+                } else {
+                    minOf(500L shl failures, 10000L) + ThreadLocalRandom.current().nextLong(500L)
+                }
             adapter.runAsyncDelayed(delay) { syncDirectory(generation) }
         }
     }

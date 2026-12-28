@@ -16,11 +16,15 @@ internal class VelocityServerDirectory(private val proxy: ProxyServer) : ProxySe
     private var closed = false
     private val links = ConcurrentHashMap<String, RegisteredServer>()
 
-    override fun ownsLink(alias: String): Boolean =
-        links[alias]?.let { it === proxy.getServer(alias).orElse(null) } == true
+    override fun ownsLink(alias: String): Boolean {
+        return links[alias]?.let { it === proxy.getServer(alias).orElse(null) } == true
+    }
 
     @Synchronized
-    override fun installLink(alias: String, address: String): Boolean {
+    override fun installLink(
+        alias: String,
+        address: String,
+    ): Boolean {
         if (closed || hasServer(alias)) return false
         val server = proxy.registerServer(ServerInfo(alias, address(address)))
         links[alias] = server

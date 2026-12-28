@@ -239,7 +239,9 @@ func (s *V2ControlPlaneService) applyProxyLink(req authz.ApprovalRequest, permit
 			return err
 		}
 	} else {
-		update := s.db.Model(&model.ProxyLink{}).Where("id = ? AND revision = ?", link.ID, link.Revision-1).Select("*").Updates(&link)
+		update := s.db.Model(&model.ProxyLink{}).Where("id = ? AND revision = ?", link.ID, link.Revision-1).
+			Select("source_cluster_id", "alias", "target_server_id", "target_cluster_id", "target_identity_id", "endpoint_key", "trust_id", "granted_at_micros", "enabled", "revision").
+			Updates(&link)
 		if update.Error != nil {
 			return update.Error
 		}

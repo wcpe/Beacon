@@ -1,5 +1,6 @@
 package top.wcpe.beacon.agent.core.messaging
 
+import top.wcpe.beacon.agent.core.client.OutboundMessage
 import top.wcpe.beacon.agent.core.command.ReceiptRetry
 import top.wcpe.beacon.agent.core.id.Uuid7
 import top.wcpe.beacon.agent.core.transport.JsonCodec
@@ -33,6 +34,7 @@ import java.util.concurrent.TimeoutException
  *   绝不阻塞调用者（含 MC 主线程）；默认同步执行器（测试向后兼容），生产由壳层注入 adapter::runAsync
  * @param warn          告警日志（无法配对的回信、非法消息等）
  */
+@Suppress("TooManyFunctions")
 class MessageBus(
     internal val transport: MessageTransport,
     internal val codec: JsonCodec,
@@ -123,7 +125,11 @@ class MessageBus(
         val sentAt = System.currentTimeMillis()
         val id = Uuid7.generate()
         val deadline = sentAt + ttlMillis
-        val request = http.prepareIdempotent(id, targetServerId, type, payload, sentAt, deadline)
+        val request =
+            http.prepareIdempotent(
+                OutboundMessage(id, type, Message.TARGET_SERVER, targetServerId, null, null, payload, sentAt),
+                deadline,
+            )
         val queue = retries
         submitOutbound {
             queue.submit(id, deadline, request) { ok ->

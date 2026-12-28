@@ -6,6 +6,13 @@ internal class ReceiptRetry<Key>(
     private val schedule: (Long, () -> Unit) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
+    private data class Request<Key>(
+        val id: Key,
+        val until: Long,
+        val send: () -> Int?,
+        val finish: (Boolean) -> Unit,
+    )
+
     private val pending = mutableSetOf<Key>()
     private var closed = false
 
@@ -15,29 +22,66 @@ internal class ReceiptRetry<Key>(
         send: () -> Int?,
         finish: (Boolean) -> Unit,
     ) {
-        synchronized(this) {
-            if (closed || id in pending) return
-            if (pending.size >= 128) return finish(false)
-            pending.add(id)
-        }
-        val until = minOf(deadline, now() + 30000L)
+        val accepted =
+            synchronized(this) {
+                when {
+                    closed || id in pending -> false
+                    pending.size >= 128 -> {
+                        finish(false)
+                        false
+                    }
+                    else -> {
+                        pending.add(id)
+                        true
+                    }
+                }
+            }
+        if (!accepted) return
+        attempt(Request(id, minOf(deadline, now() + 30000L), send, finish), 0)
+    }
 
-        fun done(ok: Boolean) {
-            if (synchronized(this) { pending.remove(id) }) finish(ok)
-        }
+    private fun complete(
+        request: Request<Key>,
+        ok: Boolean,
+    ) {
+        if (synchronized(this) { pending.remove(request.id) }) request.finish(ok)
+    }
 
-        fun attempt(index: Int) {
-            if (synchronized(this) { closed || id !in pending }) return
-            if (now() >= until) return done(false)
-            val code = runCatching(send).getOrElse { return done(false) }
-            if (code == 200) return done(true)
-            if (index >= 6 || (code != null && code !in setOf(408, 429, 500, 502, 503, 504))) return done(false)
-            val base = 300L shl index
-            val delay = base + ThreadLocalRandom.current().nextLong(base / 2)
-            if (now() + delay >= until) return done(false)
-            runCatching { schedule(delay) { attempt(index + 1) } }.onFailure { done(false) }
+    private fun attempt(
+        request: Request<Key>,
+        index: Int,
+    ) {
+        val active = synchronized(this) { !closed && request.id in pending }
+        if (!active) return
+        if (now() >= request.until) {
+            complete(request, false)
+        } else {
+            val result = runCatching(request.send)
+            when {
+                result.isFailure -> complete(request, false)
+                result.getOrNull() == 200 -> complete(request, true)
+                !canRetry(index, result.getOrNull()) -> complete(request, false)
+                else -> scheduleNext(request, index)
+            }
         }
-        attempt(0)
+    }
+
+    private fun canRetry(
+        index: Int,
+        code: Int?,
+    ): Boolean = index < 6 && (code == null || code in setOf(408, 429, 500, 502, 503, 504))
+
+    private fun scheduleNext(
+        request: Request<Key>,
+        index: Int,
+    ) {
+        val base = 300L shl index
+        val delay = base + ThreadLocalRandom.current().nextLong(base / 2)
+        if (now() + delay >= request.until) {
+            complete(request, false)
+        } else {
+            runCatching { schedule(delay) { attempt(request, index + 1) } }.onFailure { complete(request, false) }
+        }
     }
 
     @Synchronized

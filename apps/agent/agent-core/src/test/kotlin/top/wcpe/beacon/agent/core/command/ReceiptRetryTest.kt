@@ -12,7 +12,15 @@ class ReceiptRetryTest {
         val retry = ReceiptRetry<Long>({ _, task -> tasks.addLast(task) }, { now })
         var calls = 0
         val results = mutableListOf<Boolean>()
-        retry.submit(1, 5000, { calls++; if (calls == 1) null else 200 }, results::add)
+        retry.submit(
+            1,
+            5000,
+            {
+                calls++
+                if (calls == 1) null else 200
+            },
+            results::add,
+        )
         assertEquals(1, calls)
         tasks.removeFirst()()
         assertEquals(listOf(true), results)

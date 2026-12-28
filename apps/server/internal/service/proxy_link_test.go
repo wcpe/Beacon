@@ -10,6 +10,7 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
 	"github.com/wcpe/Beacon/apps/server/internal/runtime"
+	"gorm.io/gorm"
 )
 
 func TestDirectoryWarmup(t *testing.T) {
@@ -34,44 +35,64 @@ func TestDirectoryWarmup(t *testing.T) {
 	}
 }
 
-func TestProxyLinkIsolation(t *testing.T) {
+type proxyLinkIsolationFixture struct {
+	db       *gorm.DB
+	svc      *v2ControlPlaneTestService
+	clusters []model.BCCluster
+	proxies  []model.Server
+	identity agentauth.Identity
+	input    ProxyLinkChange
+}
+
+func mustCreateProxyLink(t *testing.T, db *gorm.DB, row any) {
+	t.Helper()
+	if err := db.Create(row).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newProxyLinkIsolationFixture(t *testing.T) proxyLinkIsolationFixture {
+	t.Helper()
 	db, svc := newV2ControlPlaneTestService(t)
 	if err := db.AutoMigrate(&model.ProxyLink{}, &model.ApprovalRequest{}, &model.ApprovalExecutionReceipt{}); err != nil {
 		t.Fatal(err)
 	}
 	reg := runtime.NewRegistry()
 	svc.SetRuntimeRegistry(reg)
-	create := func(row any) {
-		if err := db.Create(row).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
 	var clusters []model.BCCluster
 	var proxies []model.Server
 	for _, code := range []string{"prod", "test", "other"} {
 		space := model.Namespace{Code: code, Name: code}
-		create(&space)
+		mustCreateProxyLink(t, db, &space)
 		cluster := model.BCCluster{NamespaceID: space.ID, Code: code, Name: code}
-		create(&cluster)
+		mustCreateProxyLink(t, db, &cluster)
 		clusters = append(clusters, cluster)
 		proxy := model.Server{NamespaceID: space.ID, ServerID: code + "-proxy", Kind: model.ServerKindProxy, BCClusterID: &cluster.ID}
-		create(&proxy)
+		mustCreateProxyLink(t, db, &proxy)
 		proxies = append(proxies, proxy)
 		agent := model.AgentIdentity{IdentityID: code, NamespaceID: space.ID, ServerID: model.NullableServerID(proxy.ServerID), Kind: model.ServerKindProxy, Status: model.AgentIdentityStatusActive}
-		create(&agent)
-		create(&model.AgentEndpoint{AgentIdentityID: agent.ID, EndpointKey: "primary", DetectedAddress: "127.0.0.1:20090", Active: true})
+		mustCreateProxyLink(t, db, &agent)
+		mustCreateProxyLink(t, db, &model.AgentEndpoint{AgentIdentityID: agent.ID, EndpointKey: "primary", DetectedAddress: "127.0.0.1:20090", Active: true})
 		if _, err := reg.Register(&runtime.Instance{Namespace: code, ServerID: proxy.ServerID}, 0, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	source, target := clusters[0], proxies[1]
-	identity := agentauth.Identity{NamespaceID: source.NamespaceID, Namespace: "prod", ServerID: "prod-proxy", Kind: model.ServerKindProxy, IdentityID: "prod"}
-	input := ProxyLinkChange{SourceClusterID: source.ID, TargetServerID: target.ID, Alias: "test-entry", EndpointKey: "primary", Enabled: true}
+	return proxyLinkIsolationFixture{
+		db: db, svc: svc, clusters: clusters, proxies: proxies,
+		identity: agentauth.Identity{NamespaceID: clusters[0].NamespaceID, Namespace: "prod", ServerID: "prod-proxy", Kind: model.ServerKindProxy, IdentityID: "prod"},
+		input:    ProxyLinkChange{SourceClusterID: clusters[0].ID, TargetServerID: proxies[1].ID, Alias: "test-entry", EndpointKey: "primary", Enabled: true},
+	}
+}
+
+func TestProxyLinkIsolation(t *testing.T) {
+	fixture := newProxyLinkIsolationFixture(t)
+	source, target := fixture.clusters[0], fixture.proxies[1]
+	db, svc, identity, input := fixture.db, fixture.svc, fixture.identity, fixture.input
 	if _, err := svc.prepareProxyLink(input); err == nil {
 		t.Fatal("无信任不应允许")
 	}
 	trust := model.NamespaceTrust{FromNamespaceID: source.NamespaceID, ToNamespaceID: target.NamespaceID, Capability: "proxy_link", Status: "active", GrantedAt: time.Now().UTC()}
-	create(&trust)
+	mustCreateProxyLink(t, db, &trust)
 	registry := authz.NewApprovalRegistry()
 	approval := NewApprovalService(db, repository.NewApprovalRequestRepository(db), repository.NewAuditLogRepository(db), registry)
 	svc.SetApprovalService(approval)
@@ -110,9 +131,9 @@ func TestProxyLinkIsolation(t *testing.T) {
 	if _, err := svc.prepareProxyLink(input); err == nil {
 		t.Fatal("不可覆盖本地服务器")
 	}
-	input.SourceClusterID = clusters[1].ID
-	input.TargetServerID = proxies[2].ID
-	create(&model.NamespaceTrust{FromNamespaceID: clusters[1].NamespaceID, ToNamespaceID: clusters[2].NamespaceID, Capability: "proxy_link", Status: "active", GrantedAt: time.Now().UTC()})
+	input.SourceClusterID = fixture.clusters[1].ID
+	input.TargetServerID = fixture.proxies[2].ID
+	mustCreateProxyLink(t, db, &model.NamespaceTrust{FromNamespaceID: fixture.clusters[1].NamespaceID, ToNamespaceID: fixture.clusters[2].NamespaceID, Capability: "proxy_link", Status: "active", GrantedAt: time.Now().UTC()})
 	if _, err := svc.prepareProxyLink(input); err == nil {
 		t.Fatal("不能向第三层贯通")
 	}

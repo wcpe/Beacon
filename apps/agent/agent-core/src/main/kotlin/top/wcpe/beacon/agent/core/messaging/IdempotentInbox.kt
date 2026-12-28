@@ -14,12 +14,17 @@ internal class IdempotentInbox {
         deliver: () -> InboundOutcome,
     ): InboundOutcome {
         delivered.entries.removeIf { it.value.expiresAt <= now }
-        if (expiresAt <= now || expiresAt > now + 31000L) return InboundOutcome.failed("ttl_expired")
         val key = source to id
-        delivered[key]?.let { return it.outcome }
-        if (delivered.size >= 4096) return InboundOutcome.failed("queue_overflow")
-        val outcome = runCatching(deliver).getOrElse { InboundOutcome.failed("handler_error") }
-        delivered[key] = Receipt(expiresAt, outcome)
+        val valid = expiresAt > now && expiresAt <= now + 31000L
+        val cached = delivered[key]
+        val outcome =
+            when {
+                !valid -> InboundOutcome.failed("ttl_expired")
+                cached != null -> cached.outcome
+                delivered.size >= 4096 -> InboundOutcome.failed("queue_overflow")
+                else -> runCatching(deliver).getOrElse { InboundOutcome.failed("handler_error") }
+            }
+        if (valid && cached == null && delivered.size < 4096) delivered[key] = Receipt(expiresAt, outcome)
         return outcome
     }
 }

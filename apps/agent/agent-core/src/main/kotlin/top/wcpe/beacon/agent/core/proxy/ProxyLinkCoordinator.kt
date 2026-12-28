@@ -1,7 +1,10 @@
 package top.wcpe.beacon.agent.core.proxy
 
 interface ProxyLinkDirectory {
-    fun installLink(alias: String, address: String): Boolean = false
+    fun installLink(
+        alias: String,
+        address: String,
+    ): Boolean = false
 
     fun ownsLink(alias: String): Boolean = false
 
@@ -46,14 +49,15 @@ class ProxyLinkCoordinator(
     }
 
     @Synchronized
-    fun apply(snapshot: ProxyLinkSnapshot, ordinary: Set<String>) {
+    fun apply(
+        snapshot: ProxyLinkSnapshot,
+        ordinary: Set<String>,
+    ) {
         if (closed) return
         expire()
         val until = now() + snapshot.leaseMs.coerceIn(0L, 30000L)
         for ((alias, entry) in owned.toMap()) {
-            if (alias in ordinary || !directory.ownsLink(alias) ||
-                (alias !in snapshot.warming && entry.address != snapshot.links[alias])
-            ) {
+            if (alias in ordinary || !directory.ownsLink(alias) || changed(alias, entry, snapshot)) {
                 remove(alias)
             }
         }
@@ -64,6 +68,12 @@ class ProxyLinkCoordinator(
             }
         }
     }
+
+    private fun changed(
+        alias: String,
+        entry: Entry,
+        snapshot: ProxyLinkSnapshot,
+    ): Boolean = alias !in snapshot.warming && entry.address != snapshot.links[alias]
 
     @Synchronized
     fun close() {

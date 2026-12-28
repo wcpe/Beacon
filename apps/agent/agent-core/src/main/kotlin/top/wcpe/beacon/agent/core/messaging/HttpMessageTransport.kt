@@ -47,16 +47,12 @@ class HttpMessageTransport(
     }
 
     internal fun prepareIdempotent(
-        id: String,
-        target: String,
-        type: String,
-        payload: Any?,
-        sentAt: Long,
+        message: OutboundMessage,
         deadline: Long,
     ): () -> Int? =
         apiClient.prepareIdempotentSend(
             identity,
-            OutboundMessage(id, type, Message.TARGET_SERVER, target, null, null, payload, sentAt),
+            message,
             deadline,
         )
 

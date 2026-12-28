@@ -11,7 +11,10 @@ class ProxyLinkCoordinatorTest {
         val managed = mutableMapOf<String, String>()
         val directory =
             object : ProxyLinkDirectory {
-                override fun installLink(alias: String, address: String): Boolean {
+                override fun installLink(
+                    alias: String,
+                    address: String,
+                ): Boolean {
                     if (platform.putIfAbsent(alias, address) != null) return false
                     managed[alias] = address
                     return true

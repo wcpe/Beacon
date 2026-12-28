@@ -24,18 +24,22 @@ class BungeeServerDirectory : ProxyServerDirectory, ManagedServerLookup {
     private val replaced: MutableMap<String, ServerInfo> = ConcurrentHashMap()
     private val links = ConcurrentHashMap<String, ServerInfo>()
 
-    override fun ownsLink(alias: String): Boolean =
-        links[alias]?.let { it === ProxyServer.getInstance().servers[alias] } == true
+    override fun ownsLink(alias: String): Boolean {
+        return links[alias]?.let { it === ProxyServer.getInstance().servers[alias] } == true
+    }
 
     @Synchronized
-    override fun installLink(alias: String, address: String): Boolean {
-        val endpoint = parseAddress(address) ?: return false
+    override fun installLink(
+        alias: String,
+        address: String,
+    ): Boolean {
+        val endpoint = parseAddress(address)
         val proxy = ProxyServer.getInstance()
-        if (proxy.servers.keys.any { it.equals(alias, ignoreCase = true) }) return false
+        if (endpoint == null || proxy.servers.keys.any { it.equals(alias, ignoreCase = true) }) return false
         val info = proxy.constructServerInfo(alias, endpoint, "Beacon 下游代理 $alias", false)
-        if (proxy.servers.putIfAbsent(alias, info) != null) return false
-        links[alias] = info
-        return true
+        val installed = proxy.servers.putIfAbsent(alias, info) == null
+        if (installed) links[alias] = info
+        return installed
     }
 
     @Synchronized

@@ -50,7 +50,8 @@ func (s *AgentCommandService) ResultCommandType(commandID uint) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if cmd == nil || (cmd.Status != model.CommandStatusFetched && !(cmd.Type == model.CommandTypeBCDirectoryResync && (cmd.Status == model.CommandStatusDone || cmd.Status == model.CommandStatusFailed))) {
+	if cmd == nil || (cmd.Status != model.CommandStatusFetched &&
+		(cmd.Type != model.CommandTypeBCDirectoryResync || (cmd.Status != model.CommandStatusDone && cmd.Status != model.CommandStatusFailed))) {
 		return "", apperr.ErrCommandNotFound
 	}
 	if err := s.ensureCommandActive(cmd); err != nil {
