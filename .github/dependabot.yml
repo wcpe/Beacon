@@ -6,6 +6,9 @@ registries:
   wcpe-maven:
     type: maven-repository
     url: https://repo.wcpe.top/repository/maven-public/
+  taboolib-maven:
+    type: maven-repository
+    url: https://repo.tabooproject.org/repository/releases
 updates:
   # 根 go.mod 的 Go 模块依赖（对应根 go.mod / go.sum）
   - package-ecosystem: "gomod"
@@ -20,6 +23,7 @@ updates:
     directory: "/apps/agent"
     registries:
       - wcpe-maven
+      - taboolib-maven
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
