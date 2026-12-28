@@ -38,6 +38,28 @@ const server = setupServer(
       total: 1,
     }),
   ),
+  http.get('/admin/v2/namespaces', () =>
+    HttpResponse.json({
+      items: [
+        {
+          id: 1,
+          code: 'prod',
+          name: 'prod',
+          displayName: '生产命名空间',
+          description: '',
+          serverCount: 0,
+          bcClusterCount: 0,
+          activeTrustCount: 0,
+          lifecycle: 'active',
+          effectiveActive: true,
+          envId: 1,
+          envName: '生产',
+          createdAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+      total: 1,
+    }),
+  ),
 )
 
 beforeAll(() => {
@@ -74,6 +96,13 @@ describe('页眉观测范围选择器', () => {
       requests.push(page)
       return HttpResponse.json({ items: [{ id: page, name: `env-${String(page)}`, namespaces: [{ id: page, name: `ns-${String(page)}` }] }], total: 3 })
     }))
+    server.use(http.get('/admin/v2/namespaces', () => HttpResponse.json({
+      items: [1, 2, 3].map((id) => ({
+        id, name: `ns-${String(id)}`, code: `ns-${String(id)}`, displayName: `ns-${String(id)}`,
+        description: '', serverCount: 0, bcClusterCount: 0, activeTrustCount: 0,
+        lifecycle: 'active', effectiveActive: true, createdAt: '2026-01-01T00:00:00Z',
+      })), total: 3,
+    })))
     setObservationScope({ kind: 'all', namespaceId: 3 })
     renderFilter()
     expect((await screen.findAllByText('ns-3')).length).toBeGreaterThan(0)
@@ -208,6 +237,43 @@ describe('页眉观测范围选择器', () => {
     // 互斥：具体项选中时，「全部命名空间」必须变为未选中。
     expect(within(reopened).getByRole('menuitemradio', { name: /^prod-2/ })).toHaveAttribute('aria-checked', 'true')
     expect(within(reopened).getByRole('menuitemradio', { name: /全部命名空间/ })).toHaveAttribute('aria-checked', 'false')
+  })
+
+  it('环境目录为空时仍默认显示可用的独立命名空间', async () => {
+    server.use(
+      http.get('/admin/v2/envs', () => HttpResponse.json({ items: [], total: 0 })),
+      http.get('/admin/v2/namespaces', () => HttpResponse.json({
+        items: [{
+          id: 9, code: 'standalone', name: 'standalone', displayName: '独立空间', description: '',
+          serverCount: 0, bcClusterCount: 0, activeTrustCount: 0, lifecycle: 'active', effectiveActive: true,
+          envId: null, envName: null, createdAt: '2026-01-01T00:00:00Z',
+        }], total: 1,
+      })),
+    )
+    renderFilter()
+
+    const triggers = await screen.findAllByRole('button', { name: /环境|命名空间|全部/ })
+    await userEvent.click(triggers[1])
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).getByRole('menuitemradio', { name: /独立空间/ })).toBeInTheDocument()
+    await userEvent.click(within(menu).getByRole('menuitemradio', { name: /独立空间/ }))
+    expect(getObservationScopeSelection()).toMatchObject({ kind: 'all', namespaceId: 9 })
+  })
+
+  it('没有环境或命名空间时在下拉中显示可访问空态', async () => {
+    server.use(
+      http.get('/admin/v2/envs', () => HttpResponse.json({ items: [], total: 0 })),
+      http.get('/admin/v2/namespaces', () => HttpResponse.json({ items: [], total: 0 })),
+    )
+    renderFilter()
+
+    const triggers = await screen.findAllByRole('button', { name: /环境|命名空间|全部/ })
+    await userEvent.click(triggers[0])
+    expect(await screen.findByText('暂无可用环境')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('menuitemradio', { name: '全部环境' }))
+    await userEvent.click((await screen.findAllByRole('button', { name: /环境|命名空间|全部/ }))[1])
+    expect(await screen.findByText('暂无可用命名空间')).toBeInTheDocument()
   })
 
 })

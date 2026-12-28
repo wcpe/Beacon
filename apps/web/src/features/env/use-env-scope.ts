@@ -8,11 +8,11 @@
 // ⚠️ 修复：作用域真源为页眉 observation-scope 选择器（FR-213 起页眉已切到它）。
 // 此前误读 state/env-filter（该 store 自 FR-213 起再无写入方、恒为「全部」），
 // 导致所有观测 / 集群页的 env 收窄静默失效；现统一以页眉实际选择为准。
-import type { EnvItem } from '@beacon/contracts'
+import type { EnvItem, NamespaceItem } from '@beacon/contracts'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
-import { fetchEnvList } from '../../api/system'
+import { fetchEnvList, fetchNamespaceList } from '../../api/system'
 import { fetchAllPagedItems } from '../../api/http'
 import {
   ALL_OBSERVATION_ENV,
@@ -45,6 +45,29 @@ export function useEnvOptionsQuery() {
   })
 }
 
+/**
+ * 全量可用 namespace 候选。
+ *
+ * namespace 是独立于 env 的隔离边界，未分配到环境的 namespace 也必须可以被页眉选中。
+ * 请求 active 目录，避免历史生命周期项占用页眉候选，同时避免候选因环境映射缺失而消失。
+ */
+export function useNamespaceOptionsQuery() {
+  return useQuery({
+    queryKey: ['namespaces', 'options'],
+    queryFn: async () => {
+      const response = await fetchNamespaceList({ lifecycleStatus: 'active' })
+      const items = response.items.filter((item) => (item.lifecycle ?? 'active') === 'active' && item.effectiveActive !== false)
+      return { items, total: items.length }
+    },
+  })
+}
+
+/** 全量可用 namespace 选项（页眉过滤器与作用域解析共用同一 query key）。 */
+export function useNamespaceOptions(): NamespaceItem[] {
+  const query = useNamespaceOptionsQuery()
+  return query.isError ? [] : query.data?.items ?? []
+}
+
 /** 全量 env 选项（顶栏过滤器与作用域解析共用同一 query key，避免重复请求）。 */
 export function useEnvOptions(): EnvItem[] {
   const query = useEnvOptionsQuery()
@@ -59,8 +82,11 @@ export function useEnvOptions(): EnvItem[] {
  */
 export function useEnvScopePending(): boolean {
   const selection = useObservationScopeSelection()
-  const query = useEnvOptionsQuery()
-  return (selection.kind === 'env' || (selection.kind === 'all' && !!selection.namespaceId)) && query.isLoading
+  const envQuery = useEnvOptionsQuery()
+  const namespaceQuery = useNamespaceOptionsQuery()
+  const envPending = selection.kind === 'env' && envQuery.isLoading
+  const namespacePending = selection.kind === 'all' && !!selection.namespaceId && namespaceQuery.isLoading
+  return envPending || namespacePending
 }
 
 /** 将选中的 env id 解析为 namespace id 作用域；失效选项和空映射均停止查询。 */
@@ -96,7 +122,9 @@ export function resolveObservationScopeNamespaceIds(
 /** 当前页眉观测范围对应的 namespace id 集合（数据收窄真源）。 */
 export function useEnvNamespaceScope(): number[] | null {
   const envs = useEnvOptions()
-  return resolveObservationScopeNamespaceIds(deriveObservationScope(useObservationScopeSelection(), envs), envs)
+  const namespaces = useNamespaceOptions()
+  const scope = deriveObservationScope(useObservationScopeSelection(), envs, namespaces.map((namespace) => namespace.id))
+  return resolveObservationScopeNamespaceIds(scope, envs)
 }
 
 /** 将选中的 env id 解析为 namespace 名称作用域；失效选项和空映射均停止查询。 */
@@ -114,11 +142,16 @@ export function resolveEnvNamespaceCodes(
 /** 当前页眉观测范围映射的 namespace 名称集合。 */
 export function useEnvNamespaceCodes(): string[] | null {
   const envs = useEnvOptions()
-  const ids = resolveObservationScopeNamespaceIds(deriveObservationScope(useObservationScopeSelection(), envs), envs)
+  const namespaces = useNamespaceOptions()
+  const scope = deriveObservationScope(useObservationScopeSelection(), envs, namespaces.map((namespace) => namespace.id))
+  const ids = resolveObservationScopeNamespaceIds(scope, envs)
   if (ids === null) {
     return null
   }
-  const nameById = new Map(envs.flatMap((env) => env.namespaces).map((namespace) => [namespace.id, namespace.code ?? namespace.name]))
+  const nameById = new Map([
+    ...envs.flatMap((env) => env.namespaces).map((namespace) => [namespace.id, namespace.code ?? namespace.name] as const),
+    ...namespaces.map((namespace) => [namespace.id, namespace.code ?? namespace.name] as const),
+  ])
   return ids.map((id) => nameById.get(id)).filter((name): name is string => name !== undefined)
 }
 
@@ -131,7 +164,8 @@ export interface ObservationScopeQuery {
 /** 取当前页眉观测范围的 scope 查询参数；「全部环境」返回空对象（server 端即全量）。 */
 export function useObservationScopeQuery(): ObservationScopeQuery {
   const envs = useEnvOptions()
-  const scope = deriveObservationScope(useObservationScopeSelection(), envs)
+  const namespaces = useNamespaceOptions()
+  const scope = deriveObservationScope(useObservationScopeSelection(), envs, namespaces.map((namespace) => namespace.id))
   if (scope.kind === 'invalid') {
     // 无效范围：显式传一个必然越界的 namespaceId，令 scope 端点 fail-closed（不回退全量）。
     return { namespaceId: -1 }

@@ -828,6 +828,7 @@ export const system = {
     listHint: 'Page {{page}} / {{pageCount}} · {{total}} total',
     // List main column + non-modal detail panel
     listTitle: 'Namespaces',
+    availableDefault: 'Available now',
     detailTitle: 'Namespace details',
     trustDegree: 'Out {{out}} · In {{in}}',
     trustDegreeHeader: 'Trust degree',

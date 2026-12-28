@@ -7,7 +7,7 @@ import { Badge, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, Dro
 
 import { fetchEnvList } from '../api/system'
 import { OPTION_PAGE_SIZE, resourceName, Retry } from '../features/env/resource-directory'
-import { useEnvOptionsQuery } from '../features/env/use-env-scope'
+import { useEnvOptionsQuery, useNamespaceOptionsQuery } from '../features/env/use-env-scope'
 import {
   ALL_OBSERVATION_ENV, ALL_OBSERVATION_NAMESPACE, deriveObservationScope, selectObservationEnv,
   selectObservationNamespace, setObservationScope, useObservationScopeSelection,
@@ -19,10 +19,18 @@ export default function EnvFilter() {
   const queryClient = useQueryClient()
   const selection = useObservationScopeSelection()
   const query = useEnvOptionsQuery()
+  const namespaceQuery = useNamespaceOptionsQuery()
   const envs = query.isError ? [] : query.data?.items ?? []
-  const scope = deriveObservationScope(selection, envs)
+  const availableNamespaces = namespaceQuery.isError ? [] : namespaceQuery.data?.items ?? []
+  const scope = deriveObservationScope(selection, envs, availableNamespaces.map((namespace) => namespace.id))
   const selectedEnv = envs.find((env) => env.id === scope.envId)
-  const namespaces = scope.kind === 'env' ? selectedEnv?.namespaces ?? [] : envs.flatMap((env) => env.namespaces)
+  const mappedNamespaces = scope.kind === 'env' ? selectedEnv?.namespaces ?? [] : envs.flatMap((env) => env.namespaces)
+  const namespaceById = new Map(availableNamespaces.map((namespace) => [namespace.id, namespace]))
+  // 全部环境显示独立 namespace 目录，避免 env 尚未建立映射时页眉没有可选项。
+  // 具体环境仍以该环境的映射为准，目录数据只用来补全展示名与生命周期字段。
+  const namespaces = scope.kind === 'all'
+    ? Array.from(new Map([...mappedNamespaces, ...availableNamespaces].map((namespace) => [namespace.id, namespace])).values())
+    : mappedNamespaces.map((namespace) => namespaceById.get(namespace.id) ?? namespace)
   const selectedNamespace = namespaces.find((namespace) => namespace.id === scope.namespaceId)
   const invalid = scope.kind === 'invalid'
   const update = (next: Parameters<typeof setObservationScope>[0]) => {
@@ -31,18 +39,23 @@ export default function EnvFilter() {
   }
   const envGroup = (
     <ScopeOptions kind="env" items={envs} selectedId={scope.envId} active={!invalid}
-      allLabel={t('common.envFilter.all')} onSelect={(id) => { update(selectObservationEnv(selection, id)) }} />
+      allLabel={t('common.envFilter.all')} emptyLabel={t('common.envFilter.noEnvironments')}
+      onSelect={(id) => { update(selectObservationEnv(selection, id)) }} />
   )
   const nsGroup = (
     <>
       <ScopeOptions kind="namespace" items={namespaces} selectedId={scope.namespaceId} active={!invalid}
         allLabel={t(scope.kind === 'env' ? 'common.envFilter.envAllNamespaces' : 'common.envFilter.allNamespaces')}
+        loading={selection.kind === 'all' && namespaceQuery.isLoading}
+        error={selection.kind === 'all' ? namespaceQuery.error : undefined}
+        retry={() => { void namespaceQuery.refetch() }}
+        emptyLabel={t('common.envFilter.noNamespaces')}
         onSelect={(id) => { if (!invalid) update(selectObservationNamespace(selection, id)) }} />
       {scope.empty && !invalid && <p className="px-2 py-2 text-xs text-ink-4">{t('common.envFilter.emptyNote')}</p>}
     </>
   )
   // 全部范围不依赖目录即可确定；只有具体目标在等待映射时才显示解析中。
-  const resolving = query.isLoading && invalid
+  const resolving = (query.isLoading || namespaceQuery.isLoading) && invalid
   const nsValue = resolving ? t('system.resources.loading') : invalid ? t('common.envFilter.invalidPick') : selectedNamespace ? resourceName(selectedNamespace) : t(scope.kind === 'env' ? 'common.envFilter.envAllNamespaces' : 'common.envFilter.allNamespaces')
   return (
     <div data-slot="observation-scope-filter" className="flex min-w-0 items-center gap-1.5">
@@ -74,9 +87,10 @@ export default function EnvFilter() {
   )
 }
 
-// 环境候选按服务端分页；命名空间必须来自已验证的完整映射，不能把未映射空间放入范围。
-function ScopeOptions({ kind, items, selectedId, active, allLabel, onSelect }: {
+// 环境候选按服务端分页，namespace 候选来自独立目录并保留分页体验。
+function ScopeOptions({ kind, items, selectedId, active, allLabel, onSelect, loading = false, error, retry, emptyLabel }: {
   kind: 'env' | 'namespace'; items: EnvNamespaceRef[]; selectedId: number; active: boolean; allLabel: string; onSelect: (id: number) => void
+  loading?: boolean; error?: unknown; retry?: () => void; emptyLabel?: string
 }) {
   const { t } = useTranslation()
   const [keyword, setKeyword] = useState('')
@@ -89,6 +103,9 @@ function ScopeOptions({ kind, items, selectedId, active, allLabel, onSelect }: {
   const total = kind === 'env' ? envQuery.data?.total ?? matches.length : matches.length
   const selected = matches.find((row) => row.id === selectedId)
   const options = selected && !rows.some((row) => row.id === selectedId) ? [selected, ...rows] : rows
+  const candidateLoading = loading || (kind === 'env' && envQuery.isLoading)
+  const candidateError = error ?? (kind === 'env' ? envQuery.error : undefined)
+  const candidateEmptyLabel = emptyLabel ?? t(kind === 'env' ? 'common.envFilter.noEnvironments' : 'common.envFilter.noNamespaces')
   return (
     <>
       <Input className="mb-1 h-8" value={keyword} aria-label={t(kind === 'env' ? 'system.envs.keyword' : 'system.resources.memberSearch')}
@@ -97,7 +114,11 @@ function ScopeOptions({ kind, items, selectedId, active, allLabel, onSelect }: {
         onKeyDown={(event) => { if (!['Escape', 'ArrowDown', 'ArrowUp'].includes(event.key)) event.stopPropagation() }} />
       <ScopeItem active={active && selectedId === 0} label={allLabel}
         onSelect={() => { onSelect(kind === 'env' ? ALL_OBSERVATION_ENV : ALL_OBSERVATION_NAMESPACE) }} />
-      {envQuery.isError && kind === 'env' ? <Retry error={envQuery.error} retry={() => { void envQuery.refetch() }} /> : options.map((row) => (
+      {candidateLoading ? <p role="status" className="px-2 py-2 text-xs text-ink-4">{t('common.envFilter.loading')}</p>
+        : candidateError && (retry || kind === 'env') ? <Retry error={candidateError} retry={retry ?? (() => { void envQuery.refetch() })} />
+        : envQuery.isError && kind === 'env' ? <Retry error={envQuery.error} retry={() => { void envQuery.refetch() }} />
+        : options.length === 0 ? <p role="status" className="px-2 py-2 text-xs text-ink-4">{keyword ? t('common.envFilter.noMatches') : candidateEmptyLabel}</p>
+        : options.map((row) => (
         <ScopeItem key={row.id} active={active && row.id === selectedId} label={resourceName(row)}
           meta={kind === 'env' ? t('common.envFilter.nsCount', { count: (row as EnvItem).namespaces.length }) : `#${String(row.id)}`}
           onSelect={() => { onSelect(row.id) }} />

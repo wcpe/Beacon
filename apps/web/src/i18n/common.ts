@@ -74,6 +74,10 @@ export const common = {
     scopeLabel: '环境与命名空间',
     environmentGroup: '环境',
     namespaceGroup: '命名空间',
+    loading: '正在加载可用范围…',
+    noEnvironments: '暂无可用环境',
+    noNamespaces: '暂无可用命名空间',
+    noMatches: '没有匹配的范围',
     emptyNote: '该环境没有映射命名空间，观测页将显示空态。',
     invalidRangeAria: '观测范围失效，请重新选择环境',
     // 审批页页眉的静态范围标记：审批是全局闸门，不继承观测范围

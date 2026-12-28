@@ -7,7 +7,7 @@ import {
   Button, DestructiveConfirmDialog, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader,
   DialogTitle, Input, Label, PageHeader, TableSkeleton, Textarea, type DataTableColumn,
 } from '@beacon/ui'
-import type { LifecycleStatus, NamespaceItem, NamespaceTrustItem } from '@beacon/contracts'
+import type { NamespaceItem, NamespaceTrustItem } from '@beacon/contracts'
 
 import { createNamespace, fetchNamespaceList, grantTrust, revokeTrust, rotateNamespaceToken, updateNamespace } from '../api/system'
 import { ResourceDocs, ResourcePicker, ResourceSplit, Retry, useNamespaceRef } from '../features/env/resource-directory'
@@ -22,7 +22,12 @@ import NamespaceEditDialog from './namespaces/namespace-edit-dialog'
 import TokenDialog from './namespaces/token-dialog'
 
 const PAGE_SIZE = 15
-const lifecycleOptions = ['all', 'active', 'archived', 'tombstoned'] as const
+const lifecycleOptions = ['active', 'all', 'archived', 'tombstoned'] as const
+type LifecycleFilter = (typeof lifecycleOptions)[number]
+
+function readLifecycleFilter(value: string | null): LifecycleFilter {
+  return lifecycleOptions.includes(value as LifecycleFilter) ? value as LifecycleFilter : 'active'
+}
 
 export default function NamespacesPage() {
   const { t } = useTranslation()
@@ -32,7 +37,8 @@ export default function NamespacesPage() {
   const [page, setPage] = useState(1)
   const [envId, setEnvId] = useState(params.get('envId') ?? '')
   const [unassigned, setUnassigned] = useState(false)
-  const [lifecycle, setLifecycle] = useState<LifecycleStatus | 'all'>('all')
+  // 默认只展示仍可使用的命名空间。归档与墓碑项仍可通过显式筛选找回，避免历史数据占满首屏。
+  const [lifecycle, setLifecycle] = useState<LifecycleFilter>(readLifecycleFilter(params.get('lifecycle')))
   const ref = params.get('namespaceId')
   const detail = useNamespaceRef(ref)
   const selected = detail.data
@@ -60,6 +66,15 @@ export default function NamespacesPage() {
     setParams(next, { replace: true })
   }
   const resetList = (nextEnvId = envId) => { setPage(1); select(undefined, nextEnvId) }
+  const changeLifecycle = (next: LifecycleFilter) => {
+    setLifecycle(next)
+    setPage(1)
+    const nextParams = new URLSearchParams(params)
+    if (next === 'active') nextParams.delete('lifecycle')
+    else nextParams.set('lifecycle', next)
+    nextParams.delete('namespaceId')
+    setParams(nextParams, { replace: true })
+  }
   const invalidate = async () => {
     await Promise.all(['namespaces', 'namespace-trusts', 'envs'].map((key) => client.invalidateQueries({ queryKey: [key] })))
   }
@@ -112,6 +127,7 @@ export default function NamespacesPage() {
     <div className="grid gap-3">
       <div className="flex flex-wrap items-baseline gap-2">
         <h2 className="text-sm font-semibold text-ink-1">{t('system.namespaces.listTitle')}</h2>
+        {lifecycle === 'active' && <span className="rounded-full bg-ok/10 px-2 py-0.5 text-[11px] font-medium text-ok">{t('system.namespaces.availableDefault')}</span>}
         {query.data && <span className="text-xs text-ink-4">{t('observability.common.total', { count: total })}</span>}
       </div>
       <div className="flex flex-wrap items-start gap-2">
@@ -121,7 +137,7 @@ export default function NamespacesPage() {
             onChange={(event) => { setKeyword(event.target.value); resetList() }} />
         </div>
         <select aria-label={t('system.resources.lifecycle')} className="h-9 rounded-lg border border-input bg-card px-2 text-sm text-ink-2 focus-visible:ring-2 focus-visible:ring-ring"
-          value={lifecycle} onChange={(event) => { setLifecycle(event.target.value as LifecycleStatus | 'all'); resetList() }}>
+          value={lifecycle} onChange={(event) => { changeLifecycle(event.target.value as LifecycleFilter) }}>
           {lifecycleOptions.map((key) => <option key={key} value={key}>{t(`system.resources.statuses.${key}`)}</option>)}
         </select>
       </div>
@@ -141,7 +157,7 @@ export default function NamespacesPage() {
       <PageAsyncSection isLoading={query.isLoading} skeleton={<TableSkeleton columns={columns.length} rows={6} />}>
         {query.isError ? <Retry error={query.error} retry={() => { void query.refetch() }} /> : (
           <PageDataTable columns={columns} rows={query.data?.items ?? []} rowKey={(row) => String(row.id)} density="compact"
-            emptyText={t(keyword.trim() || envId || unassigned || lifecycle !== 'all' ? 'system.resources.noMatches' : 'system.namespaces.empty')}
+            emptyText={t(keyword.trim() || envId || unassigned || lifecycle !== 'active' ? 'system.resources.noMatches' : 'system.namespaces.empty')}
             onRowClick={(row) => { select(row.id) }} rowClassName={(row) => row.id === selected?.id ? 'bg-brand-50/60' : undefined} />
         )}
       </PageAsyncSection>

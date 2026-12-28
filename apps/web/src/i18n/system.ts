@@ -806,6 +806,7 @@ export const system = {
     listHint: '第 {{page}} / {{pageCount}} 页 · 共 {{total}} 个',
     // 列表主列 + 非模态详情面板
     listTitle: '命名空间列表',
+    availableDefault: '当前可用',
     detailTitle: '命名空间详情',
     trustDegree: '出 {{out}} · 入 {{in}}',
     trustDegreeHeader: '信任出入度',

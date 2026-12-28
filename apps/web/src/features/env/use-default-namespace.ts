@@ -1,7 +1,7 @@
 // 交付域命名空间范围读取：只读取页眉观测范围，不猜默认值，也不改写用户的全局选择。
 // 未选具体命名空间时，页面交由调用方显示引导并禁用依赖明确目标的写操作。
 import { deriveObservationScope, useObservationScopeSelection } from './observation-scope'
-import { useEnvOptionsQuery } from './use-env-scope'
+import { useEnvOptionsQuery, useNamespaceOptionsQuery } from './use-env-scope'
 
 /** 观测命名空间解析结果：页面据此区分加载中、加载失败与尚未选定。 */
 export interface ObservationNamespaceState {
@@ -22,10 +22,13 @@ export interface ObservationNamespaceState {
 export function useObservationNamespaceState(): ObservationNamespaceState {
   const selection = useObservationScopeSelection()
   const query = useEnvOptionsQuery()
+  const namespaceQuery = useNamespaceOptionsQuery()
   const envs = query.data?.items ?? []
-  const error = query.isError ? query.error : null
-  const namespaceId = error === null ? deriveObservationScope(selection, envs).namespaceId : 0
-  const pending = error === null && selection.kind !== 'invalid' && query.isLoading
+  const namespaceIds = namespaceQuery.data?.items.map((namespace) => namespace.id) ?? []
+  const namespaceNeedsLookup = selection.kind === 'all' && !!selection.namespaceId
+  const error = query.isError ? query.error : namespaceNeedsLookup && namespaceQuery.isError ? namespaceQuery.error : null
+  const namespaceId = error === null ? deriveObservationScope(selection, envs, namespaceIds).namespaceId : 0
+  const pending = error === null && selection.kind !== 'invalid' && (query.isLoading || (namespaceNeedsLookup && namespaceQuery.isLoading))
 
   return {
     namespaceId,
@@ -33,6 +36,7 @@ export function useObservationNamespaceState(): ObservationNamespaceState {
     error,
     retry: () => {
       void query.refetch()
+      void namespaceQuery.refetch()
     },
   }
 }

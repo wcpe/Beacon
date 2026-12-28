@@ -35,6 +35,13 @@ describe('FR-214 observation scope selection', () => {
     expect(deriveObservationScope({ kind: 'env', envId: 1 }, incomplete).kind).toBe('invalid')
   })
 
+  it('全部环境可以选择未分配但仍可用的 namespace', () => {
+    expect(deriveObservationScope({ kind: 'all', namespaceId: 99 }, envs, [99])).toMatchObject({
+      kind: 'all', envId: ALL_OBSERVATION_ENV, namespaceId: 99, empty: false,
+    })
+    expect(deriveObservationScope({ kind: 'all', namespaceId: 99 }, envs)).toMatchObject({ kind: 'invalid' })
+  })
+
   it('失效 env 或错配 namespace 必须进入 invalid，绝不回退全部', () => {
     expect(deriveObservationScope({ kind: 'env', envId: 99 }, envs).kind).toBe('invalid')
     expect(deriveObservationScope({ kind: 'env', envId: 1, namespaceId: 21 }, envs).kind).toBe('invalid')

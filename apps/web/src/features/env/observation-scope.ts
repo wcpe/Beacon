@@ -73,12 +73,18 @@ export function completeMapping(env: ScopeEnv): boolean {
     refs.every((ns) => Number.isSafeInteger(ns.id) && ns.id > 0 && (ns.code ?? ns.name).trim() !== '')
 }
 
-export function deriveObservationScope(selection: ObservationScopeSelection, envs: readonly ScopeEnv[]): DerivedObservationScope {
+export function deriveObservationScope(
+  selection: ObservationScopeSelection,
+  envs: readonly ScopeEnv[],
+  availableNamespaceIds: readonly number[] = [],
+): DerivedObservationScope {
   if (selection.kind === 'invalid') return { kind: 'invalid', envId: 0, namespaceId: 0, empty: true, selection }
   if (selection.kind === 'all') {
     const namespaceId = selection.namespaceId ?? ALL_OBSERVATION_NAMESPACE
     const owners = namespaceId === ALL_OBSERVATION_NAMESPACE ? [] : envs.filter((env) => env.namespaces.some((ns) => ns.id === namespaceId))
-    const valid = namespaceId === ALL_OBSERVATION_NAMESPACE || (owners.length === 1 && completeMapping(owners[0]))
+    const valid = namespaceId === ALL_OBSERVATION_NAMESPACE ||
+      (owners.length === 1 && completeMapping(owners[0])) ||
+      (owners.length === 0 && availableNamespaceIds.includes(namespaceId))
     return valid
       ? { kind: 'all', envId: 0, namespaceId, empty: false, selection }
       : { kind: 'invalid', envId: 0, namespaceId: 0, empty: true, selection: { kind: 'invalid', savedNamespaceId: namespaceId } }
