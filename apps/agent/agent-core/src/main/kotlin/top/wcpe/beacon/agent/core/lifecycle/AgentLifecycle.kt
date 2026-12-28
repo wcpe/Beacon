@@ -118,6 +118,9 @@ class AgentLifecycle(
     /** 注册成功监听器：供平台壳启动依赖控制面身份的子系统。 */
     internal val registeredListeners = CopyOnWriteArrayList<() -> Unit>()
 
+    /** 401 诊断是否已提示过，避免退避重试刷屏；注册恢复后复位并提示一次。 */
+    internal val registrationAuthFailureReported = AtomicBoolean(false)
+
     /**
      * 停机监听器：装配期注入的子系统在 [shutdown] 时复位自己（如节点自声明门面回到降级态）。
      *

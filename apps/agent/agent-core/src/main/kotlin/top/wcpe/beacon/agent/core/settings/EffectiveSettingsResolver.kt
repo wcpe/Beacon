@@ -142,7 +142,11 @@ class EffectiveSettingsResolver(
         if (hasRealConnectionConfig(settings)) {
             return settings
         }
-        return settings.copy(endpoints = listOf(credentials.endpoint), bootstrapToken = credentials.token)
+        return settings.copy(
+            endpoints = listOf(credentials.endpoint),
+            bootstrapToken = credentials.token,
+            credentialSource = CredentialSource.PERSISTED_CREDENTIALS,
+        )
     }
 }
 

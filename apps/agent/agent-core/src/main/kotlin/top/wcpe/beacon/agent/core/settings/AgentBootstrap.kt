@@ -35,9 +35,17 @@ object AgentBootstrap {
         reader: ConfigReader,
         onClamped: ((String) -> Unit)? = null,
     ): AgentSettings {
+        val bootstrapToken = reader.string("beacon.bootstrap-token", "")
+        val credentialSource =
+            when {
+                bootstrapToken.isBlank() -> CredentialSource.NONE
+                reader.source("beacon.bootstrap-token") == ConfigValueSource.ENVIRONMENT -> CredentialSource.ENVIRONMENT
+                reader.source("beacon.bootstrap-token") == ConfigValueSource.CONFIG_FILE -> CredentialSource.CONFIG_FILE
+                else -> CredentialSource.UNKNOWN
+            }
         return AgentSettings(
             endpoints = reader.stringList("beacon.endpoints"),
-            bootstrapToken = reader.string("beacon.bootstrap-token", ""),
+            bootstrapToken = bootstrapToken,
             pollTimeoutMs = reader.long("timing.poll-timeout-ms", 30000),
             requestTimeoutMs = reader.long("timing.request-timeout-ms", 5000),
             heartbeatFallbackMs = reader.long("timing.heartbeat-fallback-ms", 10000),
@@ -92,6 +100,7 @@ object AgentBootstrap {
                 clampLong(reader, PushedConfigCoordinator.KEY_RELOAD_TIMEOUT_MS, 30_000L, reloadTimeoutRange, onClamped),
             // 并发重载的插件数上限（FR-280）。收口到 [1, 256]（见 reloadPoolRange）。
             configReloadPoolSize = clampInt(reader, PushedConfigCoordinator.KEY_RELOAD_POOL_SIZE, 64, reloadPoolRange, onClamped),
+            credentialSource = credentialSource,
         )
     }
 

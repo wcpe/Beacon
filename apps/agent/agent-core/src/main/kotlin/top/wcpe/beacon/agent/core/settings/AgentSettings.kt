@@ -2,6 +2,17 @@ package top.wcpe.beacon.agent.core.settings
 
 import top.wcpe.beacon.agent.core.messaging.MessagingSettings
 
+/** 接入令牌最终来源，只用于安全的诊断提示。 */
+enum class CredentialSource(
+    val label: String,
+) {
+    PERSISTED_CREDENTIALS("持久化凭据文件"),
+    ENVIRONMENT("环境变量"),
+    CONFIG_FILE("config.yml"),
+    NONE("未发现"),
+    UNKNOWN("未知"),
+}
+
 /**
  * agent 运行参数（由壳层读 config.yml 构造）。不含身份（身份见 AgentIdentity）。
  *
@@ -59,6 +70,8 @@ data class AgentSettings(
     // 并发重载的插件数上限（FR-280）。默认 64：单服装 60+ 插件是常见形态（大厅服），
     // 并发位小于插件数时多出来的会排队，总耗时退化成「批次 × 最慢插件」。
     val configReloadPoolSize: Int = 64,
+    // 接入令牌来源仅用于诊断，默认 UNKNOWN 兼容直接构造 AgentSettings 的调用方。
+    val credentialSource: CredentialSource = CredentialSource.UNKNOWN,
 ) {
     /** 当前选用的控制面基址（MVP：首个 endpoint）。 */
     fun primaryEndpoint(): String = endpoints.first().trimEnd('/')

@@ -49,6 +49,7 @@ class EffectiveSettingsResolverTest {
         assertEquals(AgentBootstrap.readSettings(local), resolved, "config.yml 齐全时解析结果必须与直接读取完全相同")
         assertEquals(listOf("https://beacon.example.com"), resolved.endpoints)
         assertEquals("bn_local", resolved.bootstrapToken)
+        assertEquals(CredentialSource.CONFIG_FILE, resolved.credentialSource)
         assertTrue(subject.hasConnectionConfig(resolved), "配齐了就必须判定为可接入")
     }
 
@@ -101,7 +102,23 @@ class EffectiveSettingsResolverTest {
 
         assertEquals(listOf("https://joined.example.com"), resolved.endpoints, "地址与令牌必须成对取自凭据")
         assertEquals("bn_joined", resolved.bootstrapToken)
+        assertEquals(CredentialSource.PERSISTED_CREDENTIALS, resolved.credentialSource)
         assertTrue(subject.hasConnectionConfig(resolved), "补齐后必须判定为可接入")
+    }
+
+    @Test
+    fun `环境变量令牌来源被记录`() {
+        val dir = tempDir()
+        val local =
+            EnvOverridingConfigReader(
+                legacyConfig(),
+                { name -> if (name == "BEACON_AGENT_BEACON_BOOTSTRAP_TOKEN") "bn_from_env" else null },
+            )
+
+        val resolved = resolver(dir, local).resolve()
+
+        assertEquals(CredentialSource.ENVIRONMENT, resolved.credentialSource)
+        assertEquals("bn_from_env", resolved.bootstrapToken)
     }
 
     /** 全空（零配置、未 join）：只提示不报错——这是正常状态，不是配置错误。 */
@@ -180,12 +197,16 @@ class EffectiveSettingsResolverTest {
                 "beacon.endpoints" to listOf("https://beacon.example.com"),
                 "beacon.bootstrap-token" to "bn_local",
             ),
+            ConfigValueSource.CONFIG_FILE,
         )
 
     /** 测试用的最小 ConfigReader：只回答 map 里写了的键，其余一律返回默认（= 没写）。 */
     private class MapConfigReader(
         private val values: Map<String, Any?>,
+        private val valueSource: ConfigValueSource = ConfigValueSource.UNKNOWN,
     ) : ConfigReader {
+        override fun source(path: String): ConfigValueSource = valueSource
+
         override fun string(
             path: String,
             default: String,

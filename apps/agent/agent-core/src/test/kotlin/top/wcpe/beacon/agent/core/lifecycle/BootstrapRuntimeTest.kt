@@ -3,10 +3,13 @@ package top.wcpe.beacon.agent.core.lifecycle
 import top.wcpe.beacon.agent.core.client.BeaconApiClient
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
 import top.wcpe.beacon.agent.core.identity.IdentityBindingSnapshotStore
+import top.wcpe.beacon.agent.core.platform.PlatformAdapter
 import top.wcpe.beacon.agent.core.settings.AgentSettings
 import top.wcpe.beacon.agent.core.settings.BackoffSettings
+import top.wcpe.beacon.agent.core.settings.CredentialSource
 import top.wcpe.beacon.agent.core.settings.FileTreeSettings
 import top.wcpe.beacon.agent.core.settings.OverrideSettings
+import top.wcpe.beacon.agent.core.testsupport.ManualAsyncAdapter
 import top.wcpe.beacon.agent.core.testutil.ThreadPoolPlatformAdapter
 import top.wcpe.beacon.agent.core.transport.HttpRequest
 import top.wcpe.beacon.agent.core.transport.HttpResponse
@@ -36,6 +39,42 @@ class BootstrapRuntimeTest {
         Thread.sleep(100)
 
         assertEquals(0, activeCalls.get())
+    }
+
+    @Test
+    fun `401 首次限频提示凭据来源并在恢复后提示成功`() {
+        val manual = ManualAsyncAdapter()
+        val activeCalls = AtomicInteger()
+        val calls = AtomicInteger()
+        val settings = settings().copy(bootstrapToken = "do-not-log-this", credentialSource = CredentialSource.PERSISTED_CREDENTIALS)
+        val runtime =
+            runtime(
+                responseProvider = {
+                    when (calls.getAndIncrement()) {
+                        0, 1 -> HttpResponse(401, "unauthorized")
+                        else -> HttpResponse(200, "active-address-changed")
+                    }
+                },
+                activeCalls = activeCalls,
+                terminated = CountDownLatch(1),
+                snapshot = emptyMap(),
+                adapterOverride = manual,
+                settingsOverride = settings,
+            )
+
+        runtime.start()
+        assertEquals(1, manual.errors.count { it.contains(REGISTRATION_AUTH_401_CODE) })
+        assertTrue(manual.errors.single().contains(CredentialSource.PERSISTED_CREDENTIALS.label))
+        assertTrue(manual.errors.single().contains("agent-token"))
+        assertTrue(manual.errors.single().contains("docs/OPERATIONS.md"))
+        assertTrue(!manual.errors.single().contains(settings.bootstrapToken))
+
+        manual.drainOne()
+        assertEquals(1, manual.errors.count { it.contains(REGISTRATION_AUTH_401_CODE) }, "相同 401 不应刷屏")
+        manual.drainOne()
+
+        assertEquals(1, activeCalls.get())
+        assertTrue(manual.infos.any { it.contains(REGISTRATION_RECOVERED_CODE) }, "鉴权恢复后应提示一次成功")
     }
 
     @Test
@@ -186,6 +225,8 @@ class BootstrapRuntimeTest {
         snapshot: Map<String, Any?>,
         snapshotFile: java.io.File = Files.createTempFile("binding", ".json").toFile(),
         onActive: () -> Unit = {},
+        adapterOverride: PlatformAdapter = adapter,
+        settingsOverride: AgentSettings = settings(),
     ): BootstrapRuntime {
         val codec =
             object : JsonCodec {
@@ -227,9 +268,9 @@ class BootstrapRuntimeTest {
             )
         return BootstrapRuntime(
             identity = identity,
-            settings = settings(),
-            adapter = adapter,
-            apiClient = BeaconApiClient(transport, codec, settings()),
+            settings = settingsOverride,
+            adapter = adapterOverride,
+            apiClient = BeaconApiClient(transport, codec, settingsOverride),
             snapshots = IdentityBindingSnapshotStore(snapshotFile.apply { writeText("snapshot") }, codec),
             onActive = { _, _ ->
                 activeCalls.incrementAndGet()

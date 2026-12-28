@@ -70,7 +70,9 @@ internal fun AgentLifecycle.doRegister() {
         is RegisterOutcome.Unbound -> stopForAuthority("身份绑定已被控制面解除：${identity.serverId}")
 
         is RegisterOutcome.Unauthorized -> {
-            adapter.error("注册被拒：X-Beacon-Token 缺失或错误", null)
+            if (registrationAuthFailureReported.compareAndSet(false, true)) {
+                adapter.error(registrationUnauthorizedMessage(settings, identity), null)
+            }
             degradeAndRetryRegister()
         }
 
@@ -80,7 +82,7 @@ internal fun AgentLifecycle.doRegister() {
         }
 
         is RegisterOutcome.Failed -> {
-            adapter.warn("注册失败（${outcome.reason}），按本地快照降级运行并退避重试")
+            adapter.warn("[$REGISTRATION_FAILED_CODE] 注册失败（${outcome.reason}），按本地快照降级运行并退避重试")
             degradeAndRetryRegister()
         }
     }
@@ -88,6 +90,9 @@ internal fun AgentLifecycle.doRegister() {
 
 internal fun AgentLifecycle.onRegisterSuccess(result: RegisterResult) {
     registerBackoff.reset()
+    if (registrationAuthFailureReported.compareAndSet(true, false)) {
+        adapter.info("[$REGISTRATION_RECOVERED_CODE] v2 注册鉴权已恢复")
+    }
     if (result.heartbeatIntervalSec > 0) {
         heartbeatIntervalMs = result.heartbeatIntervalSec * 1000L
     }

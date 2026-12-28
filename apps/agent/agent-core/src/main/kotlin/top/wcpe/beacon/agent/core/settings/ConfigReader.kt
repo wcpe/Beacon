@@ -1,11 +1,21 @@
 package top.wcpe.beacon.agent.core.settings
 
+/** 配置值来源，只用于诊断展示，不携带配置值本身。 */
+enum class ConfigValueSource {
+    UNKNOWN,
+    CONFIG_FILE,
+    ENVIRONMENT,
+}
+
 /**
  * 配置读取抽象：由壳层基于 TabooLib Configuration 适配实现，使 core 不依赖 TabooLib。
  *
  * 路径用点分（如 "identity.serverId"、"timing.pollTimeoutMs"）。
  */
 interface ConfigReader {
+    /** 返回配置路径的来源，旧实现未提供来源时回退 UNKNOWN。 */
+    fun source(path: String): ConfigValueSource = ConfigValueSource.UNKNOWN
+
     /** 读字符串，缺失返回默认值。 */
     fun string(
         path: String,

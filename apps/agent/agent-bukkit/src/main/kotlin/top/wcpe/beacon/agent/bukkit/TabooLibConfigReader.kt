@@ -2,6 +2,7 @@ package top.wcpe.beacon.agent.bukkit
 
 import taboolib.module.configuration.Configuration
 import top.wcpe.beacon.agent.core.settings.ConfigReader
+import top.wcpe.beacon.agent.core.settings.ConfigValueSource
 
 /**
  * 基于 TabooLib Configuration 的 ConfigReader 适配（使 core 不依赖 TabooLib）。
@@ -11,6 +12,8 @@ import top.wcpe.beacon.agent.core.settings.ConfigReader
 class TabooLibConfigReader(
     private val config: Configuration,
 ) : ConfigReader {
+    override fun source(path: String): ConfigValueSource = ConfigValueSource.CONFIG_FILE
+
     override fun string(
         path: String,
         default: String,
