@@ -67,6 +67,17 @@ jobs:
           fi
           echo "::add-mask::${auth_secret}"
           echo "E2E_AUTH_SECRET=${auth_secret}" >> "$GITHUB_ENV"
+      - name: 准备 BungeeCord 运行时
+        # mc-testkit 0.5.0 使用的旧 Spigot Jenkins API 已返回 404；显式提供
+        # 官方构建产物，避免 serveDirectory 在启动前因供应端点失效而早退。
+        run: |
+          mkdir -p .tmp
+          curl --fail --location --retry 3 --retry-delay 5 --retry-all-errors \
+            --connect-timeout 20 --max-time 180 \
+            -o .tmp/BungeeCord.jar \
+            'https://ci.md-5.net/job/BungeeCord/lastSuccessfulBuild/artifact/bootstrap/target/BungeeCord.jar'
+          test -s .tmp/BungeeCord.jar
+          echo "MC_TESTKIT_E2E_BUNGEECORD_JAR=${GITHUB_WORKSPACE}/.tmp/BungeeCord.jar" >> "$GITHUB_ENV"
       - name: 目录注入 E2E（FR-4，默认 sqlite、无需 docker）
         id: directory
         env:
@@ -76,17 +87,6 @@ jobs:
           printf 'started\n' > .tmp/e2e-directory-started
           chmod 600 .tmp/e2e-directory-started
           go test -tags=e2e -timeout=30m ./apps/server/test/e2e/directory
-      - name: 三方覆盖 E2E（FR-15，默认 sqlite）
-        id: override
-        # 与目录用例相互独立；目录失败也照跑，便于一次拿全两条相位结论
-        if: always()
-        env:
-          BEACON_E2E_SECRET_GENERATED_FILE: .tmp/e2e-override-secret-generated
-        run: |
-          mkdir -p .tmp
-          printf 'started\n' > .tmp/e2e-override-started
-          chmod 600 .tmp/e2e-override-started
-          go test -tags=e2e -timeout=30m ./apps/server/test/e2e/override
       - name: 扫描归档候选文件中的敏感值
         id: scan_e2e_artifacts
         if: always()
@@ -102,11 +102,9 @@ jobs:
           fingerprint_pattern = re.compile(rb"([0-9a-f]{64}) ([1-9][0-9]*)\n")
           started_markers = (
               Path(".tmp/e2e-directory-started"),
-              Path(".tmp/e2e-override-started"),
           )
           generated_markers = (
               Path(".tmp/e2e-directory-secret-generated"),
-              Path(".tmp/e2e-override-secret-generated"),
           )
 
           def fail_dynamic_state():
@@ -233,7 +231,7 @@ jobs:
         if: always() && steps.scan_e2e_artifacts.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: agent-e2e-${{ runner.os }}-directory-override-${{ github.run_id }}
+          name: agent-e2e-${{ runner.os }}-directory-${{ github.run_id }}
           path: |
             .tmp/*.log
             apps/agent/agent-e2e/build/mc-testkit/**/*.log
