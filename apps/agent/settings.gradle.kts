@@ -25,7 +25,7 @@ pluginManagement {
         // detekt 官方静态检查插件：结构 / 复杂度 / 坏味道检查（兼容 Kotlin 1.9.x）。
         id("io.gitlab.arturbosch.detekt") version "1.23.8"
         // 真实 Paper/BungeeCord E2E 的统一拓扑编排插件。
-        id("top.wcpe.mc-testkit") version "0.5.0"
+        id("top.wcpe.mc-testkit") version "0.23.1"
     }
 }
 
