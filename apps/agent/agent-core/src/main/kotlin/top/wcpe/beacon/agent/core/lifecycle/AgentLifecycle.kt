@@ -263,6 +263,7 @@ class AgentLifecycle(
         streamGen.set(streamGen.get() + 1)
         metricsSampling.stop()
         schedulingRuntime?.stop()
+        reverseFetchExecutor?.close()
         assetScan?.stop()
         // 停机回调：复位装配期注入的持有者（如节点自声明门面），使其不再对外呈现「可用」。
         shutdownListeners.forEach { listener ->

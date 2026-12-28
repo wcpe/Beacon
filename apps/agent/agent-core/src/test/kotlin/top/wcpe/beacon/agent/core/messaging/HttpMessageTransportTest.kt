@@ -1,6 +1,7 @@
 package top.wcpe.beacon.agent.core.messaging
 
 import top.wcpe.beacon.agent.core.client.BeaconApiClient
+import top.wcpe.beacon.agent.core.client.OutboundMessage
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
 import top.wcpe.beacon.agent.core.settings.AgentSettings
 import top.wcpe.beacon.agent.core.settings.BackoffSettings
@@ -62,6 +63,33 @@ class HttpMessageTransportTest {
     }
 
     private fun apiClientWith(transport: HttpTransport) = BeaconApiClient(transport, sendResponseCodec(), settings())
+
+    @Test
+    fun idempotentWireIsFrozenAcrossAttempts() {
+        val transport = SendCaptureTransport()
+        val http = startedHttp(transport)
+        val retry =
+            http.prepareIdempotent(
+                OutboundMessage(
+                    "m1",
+                    "state",
+                    Message.TARGET_SERVER,
+                    "target",
+                    null,
+                    null,
+                    "fixed",
+                    1000L,
+                ),
+                5000L,
+            )
+        assertEquals(200, retry())
+        val first = transport.lastRequest.get()
+        assertTrue(first.url.endsWith("/messages/send-idempotent"))
+        assertEquals(200, retry())
+        assertEquals(first.body, transport.lastRequest.get().body)
+        assertEquals(5000L, wireBody(transport)["expiresAtMs"])
+        assertEquals("m1", wireBody(transport)["messageId"])
+    }
 
     private fun startedHttp(
         transport: HttpTransport,

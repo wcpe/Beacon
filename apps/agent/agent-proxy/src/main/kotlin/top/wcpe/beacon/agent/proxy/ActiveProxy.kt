@@ -13,15 +13,20 @@ import top.wcpe.beacon.agent.core.api.mapDiscoveryResult
 import top.wcpe.beacon.agent.core.client.ActiveBinding
 import top.wcpe.beacon.agent.core.client.DiscoveryFilters
 import top.wcpe.beacon.agent.core.client.discoverResult
+import top.wcpe.beacon.agent.core.client.proxyLinks
 import top.wcpe.beacon.agent.core.connection.ConnectionEventBuffer
 import top.wcpe.beacon.agent.core.connection.ConnectionReportCoordinator
 import top.wcpe.beacon.agent.core.connection.ProxyConnectionTracker
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
 import top.wcpe.beacon.agent.core.proxy.DirectorySyncLoopGate
 import top.wcpe.beacon.agent.core.proxy.InitialLobbyRouter
+import top.wcpe.beacon.agent.core.proxy.ProxyLinkCoordinator
 import top.wcpe.beacon.agent.core.proxy.ProxyServerDirectory
 import top.wcpe.beacon.agent.core.proxy.ProxyServerDirectorySyncer
 import top.wcpe.beacon.agent.core.proxy.ReconnectRouter
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ThreadLocalRandom
+import java.util.concurrent.atomic.AtomicReference
 
 /** 仅在控制面确认身份或校验本地绑定快照后创建；按原代理协议装配 HTTP 消息和名册。 */
 internal class ActiveProxy<D : ProxyServerDirectory>(
@@ -39,7 +44,10 @@ internal class ActiveProxy<D : ProxyServerDirectory>(
     private val assembled = assemble(invalidate)
     private val buffer = ConnectionEventBuffer()
     private val reporter = ConnectionReportCoordinator(adapter, assembled.apiClient, identity, buffer, identity.bootId)
-    private val syncer = createSyncer()
+    private val links = ProxyLinkCoordinator(directory)
+    private val syncer = createSyncer().also { it.links = links }
+    private val refreshing = AtomicReference<CompletableFuture<Boolean>?>()
+    private var failures = 0
     private var stopped = false
 
     private fun assemble(invalidate: () -> Unit): AssembledAgent {
@@ -62,7 +70,7 @@ internal class ActiveProxy<D : ProxyServerDirectory>(
                     backendsProvider = { directory.backendServerIds().toList() },
                     proxyMetricsProvider = cache::current,
                     selfPluginDirNames = setOf("BeaconAgentProxy", adapter.dataFolder().name),
-                    onBcDirectoryResync = { syncer.syncOnce() },
+                    onBcDirectoryResync = ::refresh,
                     authorityInvalidated = invalidate,
                 ),
         )
@@ -102,18 +110,53 @@ internal class ActiveProxy<D : ProxyServerDirectory>(
         assembled.messaging.rosterDirectoryHolder.set(HttpRosterDirectory(assembled.apiClient, identity))
         reporter.start()
         cache.start()
-        gate.start { generation -> adapter.runAsync { syncDirectory(generation) } }
+        gate.start { generation ->
+            adapter.runAsync { syncDirectory(generation) }
+            adapter.runAsyncDelayed(1000L) { expireLinks(generation) }
+        }
+    }
+
+    private fun expireLinks(generation: DirectorySyncLoopGate.Generation) {
+        if (!gate.isCurrent(generation)) return
+        runCatching { links.expire() }.onFailure { adapter.warn("下游引用租约清理失败，将重试") }
+        adapter.runAsyncDelayed(1000L) { expireLinks(generation) }
+    }
+
+    private fun refresh(): Boolean {
+        val pending = CompletableFuture<Boolean>()
+        val existing = refreshing.getAndUpdate { it ?: pending }
+        if (existing != null) return existing.join()
+        try {
+            val success = syncer.syncOnce()
+            val snapshot = assembled.apiClient.proxyLinks(identity, links.current())
+            if (snapshot != null) {
+                val local = syncer.snapshot().byServerId.keys.mapTo(linkedSetOf()) { it.lowercase() }
+                links.apply(snapshot, local)
+            }
+            pending.complete(success)
+            return success
+        } finally {
+            pending.complete(false)
+            refreshing.compareAndSet(pending, null)
+        }
     }
 
     private fun syncDirectory(generation: DirectorySyncLoopGate.Generation) {
         if (!gate.isCurrent(generation)) return
         try {
-            syncer.syncOnce()
+            failures = if (refresh()) 0 else minOf(failures + 1, 5)
         } catch (e: Exception) {
+            failures = minOf(failures + 1, 5)
             adapter.warn("同步 Beacon 子服目录失败：${e.javaClass.simpleName}")
         }
         if (gate.isCurrent(generation)) {
-            adapter.runAsyncDelayed(DIRECTORY_SYNC_INTERVAL_MS) { syncDirectory(generation) }
+            val delay =
+                if (failures == 0) {
+                    DIRECTORY_SYNC_INTERVAL_MS
+                } else {
+                    minOf(500L shl failures, 10000L) + ThreadLocalRandom.current().nextLong(500L)
+                }
+            adapter.runAsyncDelayed(delay) { syncDirectory(generation) }
         }
     }
 
@@ -124,6 +167,7 @@ internal class ActiveProxy<D : ProxyServerDirectory>(
         BeaconAgentProvider.unregister()
         host.stop()
         gate.stop()
+        links.close()
         reporter.stop()
         cache.stop()
         assembled.messaging.messagingRuntime.stop()

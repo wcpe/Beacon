@@ -133,6 +133,7 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 		r.Route("/beacon/v2/agent", func(r chi.Router) {
 			r.Post("/register", h.V2.AgentRegister)
 			r.Get("/registration", h.V2.AgentRegistration)
+			r.With(agentV2ReportMiddleware(h.V2)).Post("/proxy-links/snapshot", h.V2.ProxyLinkSnapshot)
 			// 指标上报（FR-144，见 §5.1）：挂 token↔namespace + identity 鉴权中间件（未确认 403）、
 			// 注入权威身份供归属；接收端只校验 + 更内存窗口 + 异步入队，请求 goroutine 不碰 DB。
 			if h.V2Metrics != nil {
@@ -159,6 +160,7 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 			// send 上行 / poll 长轮询下行 / ack 回执；寻址走内存名册、中转走内存队列、终态异步落库，请求 goroutine 不碰 DB。
 			if h.V2Message != nil {
 				r.With(agentV2ReportMiddleware(h.V2)).Post("/messages/send", h.V2Message.Send)
+				r.With(agentV2ReportMiddleware(h.V2)).Post("/messages/send-idempotent", h.V2Message.SendIdempotent)
 				r.With(agentV2ReportMiddleware(h.V2)).Post("/messages/poll", h.V2Message.Poll)
 				r.With(agentV2ReportMiddleware(h.V2)).Post("/messages/ack", h.V2Message.Ack)
 			}
@@ -258,6 +260,7 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 			}
 
 			r.Post("/bc-clusters", h.V2.CreateBCCluster)
+			r.Get("/bc-clusters/{id}/proxy-links", h.V2.ProxyLinkViews)
 			r.Patch("/bc-clusters/{id}", h.V2.UpdateBCCluster)
 			r.Delete("/bc-clusters/{id}", h.V2.DeleteBCCluster)
 			r.Post("/regions", h.V2.CreateRegion)

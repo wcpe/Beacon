@@ -79,14 +79,15 @@ func IsActiveAgentIdentityStatus(status string) bool {
 
 // v2 namespace 信任能力。
 const (
-	NamespaceTrustCapabilitySchedule = "schedule"
-	NamespaceTrustCapabilityMessage  = "message"
-	NamespaceTrustCapabilityAgentOps = "agent_ops"
+	NamespaceTrustCapabilitySchedule  = "schedule"
+	NamespaceTrustCapabilityMessage   = "message"
+	NamespaceTrustCapabilityProxyLink = "proxy_link"
+	NamespaceTrustCapabilityAgentOps  = "agent_ops"
 )
 
 func IsValidNamespaceTrustCapability(capability string) bool {
 	switch capability {
-	case NamespaceTrustCapabilitySchedule, NamespaceTrustCapabilityMessage, NamespaceTrustCapabilityAgentOps:
+	case NamespaceTrustCapabilitySchedule, NamespaceTrustCapabilityMessage, NamespaceTrustCapabilityAgentOps, NamespaceTrustCapabilityProxyLink:
 		return true
 	default:
 		return false

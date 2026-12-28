@@ -46,6 +46,20 @@ class VelocityProxyTest {
         )
 
     @Test
+    fun linksNeverReplaceOrRemoveExternalServers() {
+        assertFalse(directory.installLink("login", "127.0.0.1:20090"))
+        assertSame(lobby, fixture.servers["login"])
+        assertTrue(directory.installLink("downstream", "127.0.0.1:20090"))
+        assertTrue(directory.ownsLink("downstream"))
+        assertFalse("downstream" in directory.backendServerIds())
+        assertNull(directory.managed("downstream"))
+        fixture.servers.remove("downstream")
+        val external = fixture.register("downstream", 20091)
+        directory.removeLink("downstream")
+        assertSame(external, fixture.servers["downstream"])
+    }
+
+    @Test
     fun `接管相同地址不替换原对象，改址后撤回还原最初地址，停止后迟到刷新无效`() {
         assertTrue(directory.upsertManaged(instance("login", 23001)))
         assertSame(lobby, directory.managed("login"))

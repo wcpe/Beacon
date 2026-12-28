@@ -23,6 +23,7 @@ class ProxyServerDirectorySyncer(
     private val discover: () -> DiscoveryFetchResult<ServiceInstance>,
 ) {
     private val seenManaged: MutableSet<String> = linkedSetOf()
+    var links: ProxyLinkCoordinator? = null
     private val syncLock = ReentrantLock()
 
     @Volatile
@@ -50,6 +51,7 @@ class ProxyServerDirectorySyncer(
     private fun syncSuccessfulSnapshot(discovered: List<ServiceInstance>) {
         val instances = discovered.filter { it.role() == ROLE_BUKKIT && it.status() in MANAGED_STATUSES }
         val desired = instances.map { it.serverId() }.toSet()
+        links?.exclude(desired.mapTo(linkedSetOf()) { it.lowercase() })
         for (instance in instances) {
             val existedManual = directory.hasServer(instance.serverId()) && !directory.isManaged(instance.serverId())
             if (directory.upsertManaged(instance)) {

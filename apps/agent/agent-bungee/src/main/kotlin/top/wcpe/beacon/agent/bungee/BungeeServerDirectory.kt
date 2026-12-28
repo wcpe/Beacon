@@ -22,6 +22,32 @@ fun interface ManagedServerLookup {
 class BungeeServerDirectory : ProxyServerDirectory, ManagedServerLookup {
     private val managed: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val replaced: MutableMap<String, ServerInfo> = ConcurrentHashMap()
+    private val links = ConcurrentHashMap<String, ServerInfo>()
+
+    override fun ownsLink(alias: String): Boolean {
+        return links[alias]?.let { it === ProxyServer.getInstance().servers[alias] } == true
+    }
+
+    @Synchronized
+    override fun installLink(
+        alias: String,
+        address: String,
+    ): Boolean {
+        val endpoint = parseAddress(address)
+        val proxy = ProxyServer.getInstance()
+        if (endpoint == null || proxy.servers.keys.any { it.equals(alias, ignoreCase = true) }) return false
+        val info = proxy.constructServerInfo(alias, endpoint, "Beacon 下游代理 $alias", false)
+        val installed = proxy.servers.putIfAbsent(alias, info) == null
+        if (installed) links[alias] = info
+        return installed
+    }
+
+    @Synchronized
+    override fun removeLink(alias: String) {
+        val info = links[alias] ?: return
+        if (ownsLink(alias)) ProxyServer.getInstance().servers.remove(alias, info)
+        links.remove(alias)
+    }
 
     override fun hasServer(serverId: String): Boolean {
         return ProxyServer.getInstance().servers.containsKey(serverId)
@@ -62,6 +88,7 @@ class BungeeServerDirectory : ProxyServerDirectory, ManagedServerLookup {
     }
 
     override fun resetManaged() {
+        links.keys.toList().forEach(::removeLink)
         managed.toList().forEach(::restoreServer)
         managed.clear()
     }
@@ -78,7 +105,7 @@ class BungeeServerDirectory : ProxyServerDirectory, ManagedServerLookup {
      * 返回防御性副本，避免外部修改代理目录视图。
      */
     override fun backendServerIds(): Set<String> {
-        return ProxyServer.getInstance().servers.keys.toSet()
+        return ProxyServer.getInstance().servers.keys.filterNotTo(linkedSetOf(), ::ownsLink)
     }
 
     private fun restoreServer(serverId: String) {

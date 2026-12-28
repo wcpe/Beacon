@@ -14,6 +14,29 @@ internal class VelocityServerDirectory(private val proxy: ProxyServer) : ProxySe
 
     private val entries = ConcurrentHashMap<String, Entry>()
     private var closed = false
+    private val links = ConcurrentHashMap<String, RegisteredServer>()
+
+    override fun ownsLink(alias: String): Boolean {
+        return links[alias]?.let { it === proxy.getServer(alias).orElse(null) } == true
+    }
+
+    @Synchronized
+    override fun installLink(
+        alias: String,
+        address: String,
+    ): Boolean {
+        if (closed || hasServer(alias)) return false
+        val server = proxy.registerServer(ServerInfo(alias, address(address)))
+        links[alias] = server
+        return true
+    }
+
+    @Synchronized
+    override fun removeLink(alias: String) {
+        val server = links[alias] ?: return
+        if (ownsLink(alias)) proxy.unregisterServer(server.serverInfo)
+        links.remove(alias)
+    }
 
     override fun hasServer(serverId: String) = proxy.getServer(serverId).isPresent
 
@@ -21,7 +44,7 @@ internal class VelocityServerDirectory(private val proxy: ProxyServer) : ProxySe
 
     fun managed(id: String): RegisteredServer? = entries[id]?.server?.takeIf { it === proxy.getServer(id).orElse(null) }
 
-    override fun backendServerIds() = proxy.allServers.mapTo(linkedSetOf()) { it.serverInfo.name }
+    override fun backendServerIds() = proxy.allServers.map { it.serverInfo.name }.filterNotTo(linkedSetOf(), ::ownsLink)
 
     @Synchronized
     override fun upsertManaged(instance: ServiceInstance): Boolean {
@@ -73,6 +96,7 @@ internal class VelocityServerDirectory(private val proxy: ProxyServer) : ProxySe
     override fun resetManaged() {
         // 关闭后忽略已经在途的发现请求，避免旧身份停用后重新写回目录。
         closed = true
+        links.keys.toList().forEach(::removeLink)
         entries.keys.toList().forEach(::removeManaged)
     }
 

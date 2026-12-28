@@ -10,6 +10,43 @@ import top.wcpe.beacon.agent.core.transport.HttpRequest
  * （全 camelCase，sentAt 为 UTC ISO8601；targetZone 仅广播 zone 级定向时携带，FR-180）。
  * 200 受理（回报 status）；403 跨域无信任、400 payload 超限等被拒、其它失败。
  */
+internal fun BeaconApiClient.prepareIdempotentSend(
+    identity: AgentIdentity,
+    message: OutboundMessage,
+    deadline: Long,
+): () -> Int? {
+    val body =
+        codec.encode(
+            mapOf(
+                "messageId" to message.messageId,
+                "msgType" to message.msgType,
+                "targetKind" to message.targetKind,
+                "targetServerId" to message.targetServerId,
+                "correlationId" to message.correlationId,
+                "payload" to message.payload,
+                "sentAt" to isoUtc(message.sentAtMs),
+                "expiresAtMs" to deadline,
+            ),
+        )
+    val request =
+        HttpRequest(
+            method = "POST",
+            url = "$base/beacon/v2/agent/messages/send-idempotent",
+            headers = headers(withBody = true, identity = identity),
+            body = body,
+            readTimeoutMs = settings.requestTimeoutMs,
+        )
+    return {
+        val response = exec(request)
+        if (response?.statusCode == 200) {
+            val result = parseMessageSent(response.body, "")
+            if (result.messageId == message.messageId && result.status == "accepted") 200 else 400
+        } else {
+            response?.statusCode
+        }
+    }
+}
+
 fun BeaconApiClient.sendMessage(
     identity: AgentIdentity,
     message: OutboundMessage,
@@ -124,6 +161,7 @@ internal fun BeaconApiClient.parsePolledMessages(jsonBody: String): List<PolledM
             correlationId = JsonTree.str(m, "correlationId"),
             payload = m["payload"],
             createdAt = JsonTree.strOr(m, "createdAt", ""),
+            expiresAtMs = JsonTree.longOr(m, "expiresAtMs", 0L),
             // 广播投递标记（additive 键，FR-180）：定向消息不带，缺省 false。
             broadcast = JsonTree.boolOr(m, "broadcast", false),
         )

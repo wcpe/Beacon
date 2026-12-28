@@ -76,9 +76,10 @@ func (h *CommandHandler) ReportResult(w http.ResponseWriter, r *http.Request) {
 
 // agentCommandResponse 是 agent 拉待办命令的响应（含执行参考载荷）。
 type agentCommandResponse struct {
-	ID      uint            `json:"id"`
-	Type    string          `json:"type"`
-	Payload json.RawMessage `json:"payload"`
+	DeadlineMs int64           `json:"deadlineMs,omitempty"`
+	ID         uint            `json:"id"`
+	Type       string          `json:"type"`
+	Payload    json.RawMessage `json:"payload"`
 }
 
 // Pending 处理 GET /beacon/v1/agent/commands：返回该 agent 最早 pending 命令并 CAS 标 fetched；无则 204。
@@ -101,7 +102,7 @@ func (h *CommandHandler) Pending(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	cmd, err := h.svc.FetchPending(ns, serverID)
+	cmd, err := h.svc.FetchForIdentity(ns, serverID, identity.IdentityID)
 	if err != nil {
 		render.WriteError(w, r, err)
 		return
@@ -115,7 +116,11 @@ func (h *CommandHandler) Pending(w http.ResponseWriter, r *http.Request) {
 	if payload == "" {
 		payload = "{}"
 	}
-	render.WriteJSON(w, http.StatusOK, agentCommandResponse{ID: cmd.ID, Type: cmd.Type, Payload: json.RawMessage(payload)})
+	response := agentCommandResponse{ID: cmd.ID, Type: cmd.Type, Payload: json.RawMessage(payload)}
+	if cmd.Type == model.CommandTypeBCDirectoryResync {
+		response.DeadlineMs = service.CommandDeadline(cmd)
+	}
+	render.WriteJSON(w, http.StatusOK, response)
 }
 
 // parseUintParam 解析指定名的无符号整型路由参数；非法即写 INVALID_PARAM 并返回 ok=false。

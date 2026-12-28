@@ -6,6 +6,7 @@ import "time"
 // 各业务域（日志 / 文件浏览 / 文件同步 / 拓扑目录重同步）复用同一命令队列与生命周期
 // （pending→fetched→done/failed/expired）；真源落库，可跨 SSE 断连重拉、可审计。
 type AgentCommand struct {
+	ClaimedIdentityID string `gorm:"column:claimed_identity_id;size:64" json:"-"`
 	// 自增主键，兼作命令 id（agent 回传时带回引用）
 	ID uint `gorm:"primaryKey;autoIncrement"`
 	// 目标实例所属环境

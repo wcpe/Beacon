@@ -19,6 +19,7 @@ const tagParamPrefix = "tag."
 
 // AgentHandler 处理 agent 侧请求（register / heartbeat / report / discovery）。
 type AgentHandler struct {
+	Warmup   *service.DirectoryWarmup
 	svc      *service.InstanceService
 	settings longpollSettings // 长轮询挂起上限从设置 store 读，热生效（FR-61）
 	// reportAuth 解析心跳 / 上报 / 声明 / 配置 / 发现各端点的调用者权威身份。
@@ -321,6 +322,10 @@ func (h *AgentHandler) Discover(w http.ResponseWriter, r *http.Request) {
 	}
 	ns, ok := bindAgentNamespace(w, r, identity, q.Get("namespace"))
 	if !ok {
+		return
+	}
+	if h.Warmup.Waiting(ns) {
+		directoryWarming(w, r)
 		return
 	}
 	insts := h.svc.Discover(runtime.Filter{

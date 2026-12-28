@@ -18,6 +18,7 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
 	"github.com/wcpe/Beacon/apps/server/internal/runtime"
+	"github.com/wcpe/Beacon/apps/server/internal/runtime/healthview"
 	"github.com/wcpe/Beacon/apps/server/internal/service"
 )
 
@@ -318,6 +319,53 @@ func TestDeclarationRejectsMissingIdentity(t *testing.T) {
 }
 
 // —— GET /beacon/v1/agent/discovery ——
+
+func TestColdStartPreservesDirectoryAndLobby(t *testing.T) {
+	db, _ := newAgentIdentityCommandSvc(t)
+	if err := db.AutoMigrate(&model.Namespace{}, &model.Server{}, &model.AgentIdentity{}); err != nil {
+		t.Fatal(err)
+	}
+	space := model.Namespace{Code: "prod", Name: "prod"}
+	if err := db.Create(&space).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"lobby", "game"} {
+		if err := db.Create(&model.Server{NamespaceID: space.ID, ServerID: name, Kind: model.ServerKindBackend}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.AgentIdentity{NamespaceID: space.ID, ServerID: model.NullableServerID(name), IdentityID: name, Kind: model.ServerKindBackend, Status: model.AgentIdentityStatusActive}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc, registry := newAgentIdentityTestSvc(t)
+	gate, err := service.NewDirectoryWarmup(db, registry, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate.Views = healthview.NewStore()
+	discovery := NewAgentHandler(svc, newStubHealthSettings())
+	discovery.SetReportAuthenticator(&agentReportAuthStub{identity: testAgentIdentity()})
+	discovery.Warmup = gate
+	schedule := newSchedHandlerForTest(nil)
+	schedule.Warmup = gate
+	assertCodes := func(directoryCode, candidateCode int) {
+		t.Helper()
+		first, second := httptest.NewRecorder(), httptest.NewRecorder()
+		discovery.Discover(first, newAgentTestRequest(http.MethodGet, "/beacon/v1/agent/discovery", nil, "identity-1", "boot-1"))
+		schedule.Candidates(second, schedAgentRequest(http.MethodGet, "/beacon/v2/agent/schedule/candidates", nil))
+		if first.Code != directoryCode || second.Code != candidateCode {
+			t.Fatalf("实际状态 %d/%d，期望 %d/%d", first.Code, second.Code, directoryCode, candidateCode)
+		}
+	}
+	assertCodes(503, 503)
+	registerTestInstance(t, registry, "prod", "lobby")
+	assertCodes(503, 503)
+	registerTestInstance(t, registry, "prod", "game")
+	assertCodes(200, 503)
+	stamp := time.Now().Add(time.Minute).UnixMilli()
+	gate.Views.ReplaceAll([]healthview.View{{NamespaceID: space.ID, ServerID: "lobby", ComputedAtMs: stamp}, {NamespaceID: space.ID, ServerID: "game", ComputedAtMs: stamp}})
+	assertCodes(200, 200)
+}
 
 func TestDiscoveryNarrowsToCallerNamespace(t *testing.T) {
 	svc, reg := newAgentIdentityTestSvc(t)

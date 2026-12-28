@@ -5,6 +5,7 @@ import top.wcpe.beacon.agent.core.config.ConfigApplier
 import top.wcpe.beacon.agent.core.config.EffectiveConfigStore
 import top.wcpe.beacon.agent.core.config.EffectiveResult
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
+import top.wcpe.beacon.agent.core.platform.PlatformAdapter
 import top.wcpe.beacon.agent.core.settings.AgentSettings
 import top.wcpe.beacon.agent.core.settings.BackoffSettings
 import top.wcpe.beacon.agent.core.settings.FileTreeSettings
@@ -14,9 +15,13 @@ import top.wcpe.beacon.agent.core.testutil.CannedJsonCodec
 import top.wcpe.beacon.agent.core.testutil.FakeBeaconBackend
 import top.wcpe.beacon.agent.core.testutil.FakeStreamTransport
 import top.wcpe.beacon.agent.core.testutil.ThreadPoolPlatformAdapter
+import top.wcpe.beacon.agent.core.transport.StreamListener
+import top.wcpe.beacon.agent.core.transport.StreamRequest
+import top.wcpe.beacon.agent.core.transport.StreamTransport
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -151,6 +156,44 @@ class AgentLifecycleStreamTest {
         val url = stream.lastRequest.get()!!.url
         // agent 不本地维护拓扑，首连上报空拓扑摘要让控制面补一次 topology-changed。
         assertTrue(url.contains("topologyMd5="), "open URL 应携带 topologyMd5 参数，实际 $url")
+    }
+
+    @Test
+    fun `SSE 重连退避到期后只投递任务不在定时器读取流`() {
+        val workers = ArrayDeque<() -> Unit>()
+        val timer =
+            object : PlatformAdapter by adapter {
+                override fun runAsync(task: () -> Unit) {
+                    workers.addLast(task)
+                }
+
+                override fun runAsyncDelayed(
+                    delayMs: Long,
+                    task: () -> Unit,
+                ) = task()
+            }
+        var opened = 0
+        val transport =
+            object : StreamTransport {
+                override fun open(
+                    request: StreamRequest,
+                    listener: StreamListener,
+                ) {
+                    opened++
+                }
+            }
+        val client = BeaconApiClient(backend, CannedJsonCodec(), settings(), transport)
+        val lifecycle = AgentLifecycle(identity(), settings(), timer, client, store, ConfigApplier(store, null, timer), null)
+        lifecycle.running.set(true)
+        val generation = lifecycle.streamGen.get()
+        lifecycle.scheduleStream(generation, 50)
+        assertEquals(0, opened)
+        workers.removeFirst().invoke()
+        assertEquals(1, opened)
+        lifecycle.scheduleStream(generation, 50)
+        lifecycle.running.set(false)
+        workers.removeFirst().invoke()
+        assertEquals(1, opened)
     }
 
     @Test

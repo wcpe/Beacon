@@ -26,6 +26,7 @@ func NewV2MessageHandler(svc *service.MessageService) *V2MessageHandler {
 // msgSendRequest 是 POST /beacon/v2/agent/messages/send 的请求体（camelCase，对齐 spec §5.1；
 // targetZone 为广播 zone 级定向的 additive 键，FR-180）。
 type msgSendRequest struct {
+	ExpiresAtMs      int64           `json:"expiresAtMs"`
 	MessageID        string          `json:"messageId"`
 	MsgType          string          `json:"msgType"`
 	TargetKind       string          `json:"targetKind"`
@@ -40,6 +41,14 @@ type msgSendRequest struct {
 // Send 处理 POST /beacon/v2/agent/messages/send：上行一条跨服消息。
 // 200 {messageId, status}；跨域无信任 403；payload 超限 400 payload_too_large；目标无效 200 status=failed。
 func (h *V2MessageHandler) Send(w http.ResponseWriter, r *http.Request) {
+	h.send(w, r, false)
+}
+
+func (h *V2MessageHandler) SendIdempotent(w http.ResponseWriter, r *http.Request) {
+	h.send(w, r, true)
+}
+
+func (h *V2MessageHandler) send(w http.ResponseWriter, r *http.Request, idempotent bool) {
 	identity, ok := agentauth.FromContext(r.Context())
 	if !ok {
 		render.WriteError(w, r, apperr.ErrUnauthorized)
@@ -50,13 +59,18 @@ func (h *V2MessageHandler) Send(w http.ResponseWriter, r *http.Request) {
 		render.WriteError(w, r, apperr.ErrInvalidParam)
 		return
 	}
+	if idempotent != (req.ExpiresAtMs > 0) || req.ExpiresAtMs < 0 {
+		render.WriteError(w, r, apperr.ErrInvalidParam)
+		return
+	}
 	payload, payloadRaw, err := decodeMessagePayload(req.Payload)
 	if err != nil {
 		render.WriteError(w, r, apperr.ErrInvalidParam)
 		return
 	}
 	result, err := h.svc.Send(service.MessageSendParams{
-		Identity: identity, MessageID: req.MessageID, MsgType: req.MsgType,
+		ExpiresAtMs: req.ExpiresAtMs,
+		Identity:    identity, MessageID: req.MessageID, MsgType: req.MsgType,
 		TargetKind: req.TargetKind, TargetServerID: req.TargetServerID,
 		TargetPlayerUUID: req.TargetPlayerUUID, TargetZone: req.TargetZone,
 		CorrelationID: req.CorrelationID,
@@ -122,6 +136,9 @@ func (h *V2MessageHandler) Poll(w http.ResponseWriter, r *http.Request) {
 			"sourceServerId": m.SourceServerID,
 			"payload":        pollMessagePayload(m),
 			"createdAt":      isoFromMs(m.CreatedAtMs),
+		}
+		if m.ExpiresAtMs > 0 {
+			item["expiresAtMs"] = m.ExpiresAtMs
 		}
 		if m.CorrelationID != "" {
 			item["correlationId"] = m.CorrelationID

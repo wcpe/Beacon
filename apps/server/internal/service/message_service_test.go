@@ -56,6 +56,32 @@ func backendID(ns uint, server string) agentauth.Identity {
 }
 
 // TestMessageSendServerAccepted 校验 server 目标发送入队、状态 accepted、可被 poll 取走。
+func TestIdempotentMessageDeadlineAndReplay(t *testing.T) {
+	svc, relay, _, _, _ := newMsgSvc(t)
+	now := svc.now().UnixMilli()
+	svc.now = func() time.Time { return time.UnixMilli(now) }
+	relay.now = svc.now
+	send := sendParams(uuid7(now, "retry"), backendID(1, "game-1"))
+	send.SentAtMs, send.ExpiresAtMs = now, now+5000
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := svc.Send(send); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rows := relay.Poll(context.Background(), 1, "game-2", 0, 10); len(rows) != 1 || rows[0].ExpiresAtMs != send.ExpiresAtMs {
+		t.Fatal("重试不应重复下发或延长过期时间")
+	}
+	send.Payload = "changed"
+	if _, err := svc.Send(send); err == nil {
+		t.Fatal("同一消息 ID 不可更改内容")
+	}
+	send.Payload = "hi"
+	now += 5001
+	if _, err := svc.Send(send); err == nil {
+		t.Fatal("过期消息不可重放")
+	}
+}
+
 func TestMessageSendServerAccepted(t *testing.T) {
 	svc, _, _, _, _ := newMsgSvc(t)
 	mid := uuid7(time.Now().UTC().UnixMilli(), "s1")

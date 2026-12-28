@@ -594,6 +594,13 @@ func run() error {
 	// 只读接入；未装配时带非空作用域的决策请求按 503 报出（当前状态），不静默忽略作用域。
 	schedulingV2Service.SetDeclarationLabels(service.RegistryDeclarationLabels{Registry: registry})
 	v2SchedHandler := handler.NewV2SchedHandler(schedulingV2Service)
+	warmup, err := service.NewDirectoryWarmup(db, registry, currentTTL())
+	if err != nil {
+		return err
+	}
+	warmup.Views = healthViewStore
+	agentHandler.Warmup, v2SchedHandler.Warmup = warmup, warmup
+	v2ControlPlaneService.DirectoryWarmup = warmup
 	// 决策记录管理面查询（§5.2）：跨日并表列表 / 详情 / 概览，只读、查询侧不隐式建日表。
 	schedDecisionQueryService := service.NewSchedDecisionQueryService(schedDecisionRepo)
 	schedDecisionAdminHandler := handler.NewSchedDecisionAdminHandler(schedDecisionQueryService, settingsService)

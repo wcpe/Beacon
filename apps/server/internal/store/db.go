@@ -92,6 +92,7 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 		&model.FileSyncTarget{},
 		&model.FileSyncLog{},
 		&model.NamespaceTrust{},
+		&model.ProxyLink{},
 		&model.Env{},
 		&model.EnvNamespace{},
 		&model.BCCluster{},

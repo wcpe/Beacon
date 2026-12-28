@@ -32,6 +32,7 @@ const (
 
 	OperationNamespaceTrustGrant = "namespace_trust.grant"
 
+	OperationTopologyProxyLink          = "topology.proxy_link"
 	OperationTopologyServerAssign       = "topology.server_assign"
 	OperationTopologyServerRezone       = "topology.server_rezone"
 	OperationTopologyDefaultEntryChange = "topology.default_entry.change"
@@ -115,6 +116,7 @@ func capabilityFor(kind string) string {
 		OperationMCPOAuthClientRotate,
 		OperationMCPOAuthClientEnable,
 		OperationNamespaceTrustGrant,
+		OperationTopologyProxyLink,
 		OperationTopologyServerAssign,
 		OperationTopologyServerRezone,
 		OperationTopologyDefaultEntryChange,

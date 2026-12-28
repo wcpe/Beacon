@@ -186,6 +186,9 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "covered", Domain: "拓扑", Reason: "拓扑管理路由与 MCP 显式工具对应。", Tools: []string{"beacon.topology.bc-clusters.update"}, Keys: []string{
 		"PATCH /admin/v2/bc-clusters/{id}",
 	}},
+	{Status: "covered", Domain: "拓扑", Reason: "读取来源集群的下游代理引用和实际目录同步状态。", Tools: []string{"beacon.topology.proxy-links.list"}, Keys: []string{
+		"GET /admin/v2/bc-clusters/{id}/proxy-links",
+	}},
 	{Status: "covered", Domain: "拓扑", Reason: "拓扑管理路由与 MCP 显式工具对应。", Tools: []string{"beacon.topology.regions.create"}, Keys: []string{
 		"POST /admin/v2/regions",
 	}},
@@ -618,6 +621,7 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 		"beacon.topology.server.tags.set",
 		"beacon.topology.server.transfer-placement",
 		"beacon.topology.server.update",
+		"beacon.topology.proxy-links.set",
 		"beacon.topology.servers.assign",
 		"beacon.topology.servers.rezone",
 		"beacon.topology.zones.create",
@@ -628,6 +632,7 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 		"beacon.lifecycle.server.impact",
 		"beacon.topology.lobby-clusters.get",
 		"beacon.topology.lobby-clusters.list",
+		"beacon.topology.proxy-links.list",
 		"beacon.topology.servers.list",
 		"beacon.topology.shared-pools.get",
 		"beacon.topology.shared-pools.list",

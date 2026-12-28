@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/wcpe/Beacon/apps/server/internal/agentauth"
@@ -43,11 +46,13 @@ type onlineViewSource interface {
 // send 校验 + 寻址解析 + 跨域信任 + 交中转；poll / ack 转发中转。请求 goroutine 全程不碰 DB
 // （寻址走内存名册 / 健康视图、信任走内存信任集、落库由中转在终态经异步通道完成）。
 type MessageService struct {
-	relay  *MessageRelay
-	roster *roster.Store
-	trust  namespaceTrustChecker
-	views  onlineViewSource // 广播 fan-out 的在线服集合来源（健康视图内存真源）
-	now    func() time.Time
+	retryMu sync.Mutex
+	recent  map[string]messageReceipt
+	relay   *MessageRelay
+	roster  *roster.Store
+	trust   namespaceTrustChecker
+	views   onlineViewSource // 广播 fan-out 的在线服集合来源（健康视图内存真源）
+	now     func() time.Time
 }
 
 // NewMessageService 构造消息服务。views 供广播寻址解析当前在线服集合（healthview.Store）。
@@ -63,6 +68,7 @@ func NewMessageService(relay *MessageRelay, rosterStore *roster.Store, trust nam
 
 // MessageSendParams 是一次发送的入参（身份为中间件注入的权威绑定）。
 type MessageSendParams struct {
+	ExpiresAtMs      int64
 	Identity         agentauth.Identity
 	MessageID        string
 	MsgType          string
@@ -86,11 +92,53 @@ type MessageSendResult struct {
 //
 // 返回约定（spec §5.1）：正常入队 200 {status:accepted}；payload 超限 400 payload_too_large；
 // 跨域无信任 403（并记 failed 落库）；目标玩家不在线 / 广播无在线目标 200 {status:failed}（记 failed 落库）。
+type messageReceipt struct {
+	signature [32]byte
+	expires   int64
+}
+
+func (s *MessageService) acceptIdempotent(input MessageSendParams, msg IncomingMessage) error {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return apperr.ErrInvalidParam
+	}
+	signature := sha256.Sum256(raw)
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	now := s.now().UnixMilli()
+	if input.ExpiresAtMs <= now {
+		return apperr.ErrInvalidParam
+	}
+	if s.recent == nil {
+		s.recent = make(map[string]messageReceipt)
+	}
+	for id, receipt := range s.recent {
+		if receipt.expires <= now {
+			delete(s.recent, id)
+		}
+	}
+	if receipt, ok := s.recent[input.MessageID]; ok {
+		if receipt.signature != signature {
+			return apperr.ErrInvalidParam
+		}
+		return nil
+	}
+	if len(s.recent) >= 4096 {
+		return apperr.New(429, "message_retry_busy", "幂等消息窗口已满")
+	}
+	s.recent[input.MessageID] = messageReceipt{signature: signature, expires: input.ExpiresAtMs}
+	s.relay.Accept(msg)
+	return nil
+}
+
 func (s *MessageService) Send(p MessageSendParams) (MessageSendResult, error) {
 	if err := validateSendParams(p); err != nil {
 		return MessageSendResult{}, err
 	}
 	nowMs := s.now().UnixMilli()
+	if p.ExpiresAtMs != 0 && (p.TargetKind != model.MsgTargetKindServer || p.ExpiresAtMs <= nowMs || p.SentAtMs <= 0 || p.SentAtMs > nowMs+1000 || p.ExpiresAtMs <= p.SentAtMs || p.ExpiresAtMs-p.SentAtMs > 30000) {
+		return MessageSendResult{}, apperr.ErrInvalidParam
+	}
 	sentAtMs := p.SentAtMs
 	if sentAtMs <= 0 {
 		// sentAt 缺省回退 message_id 内嵌 UUIDv7 时间（≈ 发出时刻），保证 sent 链路事件时间完整（spec §3.3）。
@@ -105,7 +153,7 @@ func (s *MessageService) Send(p MessageSendParams) (MessageSendResult, error) {
 		MsgType: p.MsgType, TargetKind: p.TargetKind, TargetServerID: p.TargetServerID,
 		TargetPlayer: p.TargetPlayerUUID, TargetZone: p.TargetZone, CorrelationID: p.CorrelationID,
 		Payload: p.Payload, PayloadRaw: p.PayloadRaw, PayloadSize: len(p.Payload),
-		SentAtMs: sentAtMs, CreatedAtMs: nowMs,
+		SentAtMs: sentAtMs, CreatedAtMs: nowMs, ExpiresAtMs: p.ExpiresAtMs,
 	}
 	if p.TargetKind == model.MsgTargetKindBroadcast {
 		return s.sendBroadcast(msg), nil
@@ -119,7 +167,13 @@ func (s *MessageService) Send(p MessageSendParams) (MessageSendResult, error) {
 		s.relay.RecordTerminal(msg, model.MsgStatusFailed, failReason)
 		return MessageSendResult{MessageID: p.MessageID, Status: model.MsgStatusFailed}, nil
 	}
-	s.relay.Accept(msg)
+	if p.ExpiresAtMs != 0 {
+		if err := s.acceptIdempotent(p, msg); err != nil {
+			return MessageSendResult{}, err
+		}
+	} else {
+		s.relay.Accept(msg)
+	}
 	return MessageSendResult{MessageID: p.MessageID, Status: model.MsgStatusAccepted}, nil
 }
 
