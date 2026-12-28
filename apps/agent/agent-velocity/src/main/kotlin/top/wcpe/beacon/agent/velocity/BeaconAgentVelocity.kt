@@ -17,6 +17,7 @@ import taboolib.module.configuration.Configuration
 import taboolib.platform.VelocityPlugin
 import top.wcpe.beacon.agent.core.identity.AgentCredentialsStore
 import top.wcpe.beacon.agent.core.identity.ProxyListenerEndpoint
+import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRunner
 import top.wcpe.beacon.agent.proxy.ProxyHost
 import top.wcpe.beacon.agent.proxy.ProxyRuntime
 import top.wcpe.beacon.agent.proxy.ProxySession
@@ -74,9 +75,10 @@ internal object BeaconAgentVelocity : Plugin(), ProxyHost<VelocityServerDirector
     override fun registerJoin(
         credentials: AgentCredentialsStore,
         onJoined: () -> Unit,
+        preflight: RegistrationPreflightRunner,
     ) {
         val descriptor = proxy.commandManager.metaBuilder("beacon").plugin(VelocityPlugin.getInstance()).build()
-        val handler = VelocityCommand(credentials, onJoined)
+        val handler = VelocityCommand(credentials, onJoined).also { it.preflightRunner = preflight }
         proxy.commandManager.register(descriptor, handler)
         meta = descriptor
         command = handler

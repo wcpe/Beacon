@@ -37,6 +37,9 @@ import top.wcpe.beacon.agent.core.identity.IdentityBindingSnapshotStore
 import top.wcpe.beacon.agent.core.identity.toCredentialsBinding
 import top.wcpe.beacon.agent.core.lifecycle.AgentLifecycle
 import top.wcpe.beacon.agent.core.lifecycle.BootstrapRuntime
+import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRequest
+import top.wcpe.beacon.agent.core.lifecycle.runRegistrationPreflight
+import top.wcpe.beacon.agent.core.lifecycle.toConfig
 import top.wcpe.beacon.agent.core.messaging.MessagingRuntime
 import top.wcpe.beacon.agent.core.messaging.RosterDirectoryHolder
 import top.wcpe.beacon.agent.core.settings.AgentBootstrap
@@ -146,6 +149,17 @@ object BeaconAgentBukkit : Plugin() {
             credentials = credentialsStore,
             onJoined = { startBootstrap() },
             logger = BeaconJoinCommand.JoinLogger(info = ::info, warning = ::warning),
+            preflight = { request: RegistrationPreflightRequest ->
+                val settings = settingsResolver().resolve()
+                val identityId =
+                    credentialsStore.load()?.identityId
+                        ?: AgentIdentityStore(getDataFolder().toPath()).loadExisting().takeIf { it.isValid }?.identityId
+                runRegistrationPreflight(
+                    request.toConfig(settings, identityId),
+                    OkHttpTransport(connectTimeoutMs = settings.requestTimeoutMs),
+                    jsonCodec,
+                )
+            },
         )
         startBootstrap()
     }

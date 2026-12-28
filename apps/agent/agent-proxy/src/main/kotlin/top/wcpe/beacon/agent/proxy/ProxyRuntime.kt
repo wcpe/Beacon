@@ -23,6 +23,9 @@ import top.wcpe.beacon.agent.core.identity.EndpointReport
 import top.wcpe.beacon.agent.core.identity.IdentityBindingSnapshotStore
 import top.wcpe.beacon.agent.core.identity.toCredentialsBinding
 import top.wcpe.beacon.agent.core.lifecycle.BootstrapRuntime
+import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRequest
+import top.wcpe.beacon.agent.core.lifecycle.runRegistrationPreflight
+import top.wcpe.beacon.agent.core.lifecycle.toConfig
 import top.wcpe.beacon.agent.core.proxy.ProxyServerDirectory
 import top.wcpe.beacon.agent.core.settings.AgentBootstrap
 import top.wcpe.beacon.agent.core.settings.AgentSettings
@@ -81,7 +84,17 @@ internal class ProxyRuntime<D : ProxyServerDirectory>(private val host: ProxyHos
 
     fun enable() {
         info("Beacon 代理平台 ${host.platformName}，通信角色 bungee")
-        host.registerJoin(credentials, ::connect)
+        host.registerJoin(credentials, ::connect) { request: RegistrationPreflightRequest ->
+            val settings = resolver.resolve()
+            val identityId =
+                credentials.load()?.identityId
+                    ?: AgentIdentityStore(folder.toPath()).loadExisting().takeIf { it.isValid }?.identityId
+            runRegistrationPreflight(
+                request.toConfig(settings, identityId),
+                OkHttpTransport(connectTimeoutMs = settings.requestTimeoutMs),
+                codec,
+            )
+        }
         connect()
     }
 

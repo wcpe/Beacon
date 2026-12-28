@@ -2,9 +2,12 @@ package top.wcpe.beacon.agent.bungee
 
 import taboolib.common.platform.ProxyCommandSender
 import taboolib.common.platform.command.command
+import taboolib.common.platform.function.submitAsync
 import top.wcpe.beacon.agent.core.client.sendMessage
 import top.wcpe.beacon.agent.core.identity.AgentCredentialsStore
 import top.wcpe.beacon.agent.core.identity.JoinDecision
+import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRequest
+import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRunner
 
 /**
  * `/beacon join <控制面地址> <令牌>`：零配置接入的入口（FR-276）。
@@ -38,6 +41,7 @@ object BeaconJoinCommand {
         credentials: AgentCredentialsStore,
         onJoined: () -> Unit,
         logger: JoinLogger,
+        preflight: RegistrationPreflightRunner,
     ) {
         command("beacon", permission = "beacon.admin") {
             literal("join", description = "接入 Beacon：/beacon join <控制面地址> <令牌>") {
@@ -63,6 +67,21 @@ object BeaconJoinCommand {
             literal("join", description = "接入 Beacon") {
                 execute<ProxyCommandSender> { sender, _, _ ->
                     sender.sendMessage(USAGE)
+                }
+            }
+            literal("preflight", description = "只读检查首次接入状态，不提交注册或写入凭据") {
+                execute<ProxyCommandSender> { sender, context, _ ->
+                    val args = context.self().trim().split(WHITESPACE).filter { it.isNotEmpty() }.drop(1)
+                    if (args.isNotEmpty() && args.size != JoinDecision.REQUIRED_ARG_COUNT) {
+                        sender.sendMessage(RegistrationPreflightRequest.USAGE)
+                        return@execute
+                    }
+                    val request =
+                        if (args.isEmpty()) RegistrationPreflightRequest() else RegistrationPreflightRequest(args[0], args[1])
+                    submitAsync {
+                        val lines = runCatching { preflight(request) }.getOrElse { listOf("预检未完成：${it.javaClass.simpleName}") }
+                        lines.forEach { sender.sendMessage(it) }
+                    }
                 }
             }
         }

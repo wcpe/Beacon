@@ -4,6 +4,7 @@ import top.wcpe.beacon.agent.core.connection.ProxyConnectionTracker
 import top.wcpe.beacon.agent.core.identity.AgentCredentialsStore
 import top.wcpe.beacon.agent.core.identity.ProxyListenerEndpoint
 import top.wcpe.beacon.agent.core.lifecycle.AgentLifecycle
+import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRunner
 import top.wcpe.beacon.agent.core.platform.PlatformAdapter
 import top.wcpe.beacon.agent.core.proxy.InitialLobbyRouter
 import top.wcpe.beacon.agent.core.proxy.ManagedDirectorySnapshot
@@ -30,6 +31,7 @@ internal interface ProxyHost<D : ProxyServerDirectory> {
     fun registerJoin(
         credentials: AgentCredentialsStore,
         onJoined: () -> Unit,
+        preflight: RegistrationPreflightRunner,
     )
 
     fun start(session: ProxySession<D>)

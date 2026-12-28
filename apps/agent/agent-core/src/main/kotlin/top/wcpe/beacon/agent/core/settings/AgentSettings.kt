@@ -9,6 +9,7 @@ enum class CredentialSource(
     PERSISTED_CREDENTIALS("持久化凭据文件"),
     ENVIRONMENT("环境变量"),
     CONFIG_FILE("config.yml"),
+    COMMAND_ARGUMENTS("命令参数"),
     NONE("未发现"),
     UNKNOWN("未知"),
 }
