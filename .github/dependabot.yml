@@ -1,5 +1,11 @@
 # 依赖自动更新配置：每周小批量提 PR，全部经 PR 门禁合入 master，不直推。
 version: 2
+registries:
+  # apps/agent 的 Gradle 依赖包含 repo.wcpe.top 上的公开正式工件；在这里声明
+  # 仓库是为了让 Dependabot proxy 放行该域名，不代表需要认证。
+  wcpe-maven:
+    type: maven-repository
+    url: https://repo.wcpe.top/repository/maven-public/
 updates:
   # 根 go.mod 的 Go 模块依赖（对应根 go.mod / go.sum）
   - package-ecosystem: "gomod"
@@ -12,6 +18,8 @@ updates:
   # apps/agent 的 Gradle 依赖（对应 apps/agent/build.gradle.kts，含 gradle wrapper）
   - package-ecosystem: "gradle"
     directory: "/apps/agent"
+    registries:
+      - wcpe-maven
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
