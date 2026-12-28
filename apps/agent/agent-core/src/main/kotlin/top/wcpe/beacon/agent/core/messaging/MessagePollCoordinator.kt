@@ -34,7 +34,7 @@ class MessagePollCoordinator(
     private val pollGen = AtomicReference(0)
     private val lifecycleLock = Any()
 
-    /** 长轮询挂起上限（秒，≤25）、单次取回上限（≤50）、连接失败重连退避（毫秒）：默认生产值，[configure] 供测试覆盖。 */
+    /** 长轮询挂起上限（秒，≤25）、单次取回上限（≤50）、连接失败重连初始退避（毫秒）：默认生产值，[configure] 供测试覆盖。 */
     @Volatile
     private var waitSec: Int = POLL_WAIT_SEC
 
@@ -43,6 +43,9 @@ class MessagePollCoordinator(
 
     @Volatile
     private var retryDelayMs: Long = RETRY_DELAY_MS
+
+    /** 当前连续失败退避值；成功完成一轮 poll/dispatch/ack 后复位。 */
+    private var currentRetryDelayMs: Long = RETRY_DELAY_MS
 
     /** 长轮询是否健康：首轮先做零等待探测，连续失败只在转入失败 / 恢复各告警一次。 */
     @Volatile
@@ -64,6 +67,7 @@ class MessagePollCoordinator(
         this.waitSec = waitSec
         this.maxMessages = maxMessages
         this.retryDelayMs = retryDelayMs
+        this.currentRetryDelayMs = retryDelayMs
     }
 
     fun start() {
@@ -99,27 +103,25 @@ class MessagePollCoordinator(
             if (!isCurrent(gen)) return
             val currentWaitSec = if (healthy) waitSec else 0
             val nextDelay = pollOnce(gen, currentWaitSec) ?: return
+            if (nextDelay == 0L) resetRetryBackoff()
             schedulePoll(gen, nextDelay)
         } catch (t: Throwable) {
             val reason = "${t.javaClass.simpleName}: ${t.message ?: "无错误信息"}"
-            try {
-                onFailure(gen, reason)
-            } finally {
-                synchronized(lifecycleLock) {
-                    if (isCurrent(gen)) {
-                        active.set(false)
-                        pollGen.set(pollGen.get() + 1)
-                    }
-                }
+            onFailure(gen, reason)
+            val delay = nextRetryDelay()
+            if (isCurrent(gen)) {
+                adapter.error("跨服消息长轮询任务异常，将在 ${delay}ms 后自动恢复", t)
+                schedulePoll(gen, delay)
+            } else {
+                adapter.error("跨服消息长轮询任务异常，轮询已停止", t)
             }
-            adapter.error("跨服消息长轮询任务异常，当前轮询代已停用", t)
         }
     }
 
     /**
      * 长轮询一次并分发回执。
      *
-     * @return 下一轮续杯延迟：成功（含 204）立即续杯（0）；连接失败退避 [retryDelayMs]；代失效返回 null。
+     * @return 下一轮续杯延迟：成功（含 204）立即续杯（0）；连接失败按指数退避；代失效返回 null。
      */
     private fun pollOnce(
         gen: Int,
@@ -131,11 +133,33 @@ class MessagePollCoordinator(
             is MessagePollOutcome.Messages ->
                 if (onRecover(gen)) dispatchAndAck(outcome.messages, gen) else retryDelayMs
 
-            is MessagePollOutcome.Empty -> if (onRecover(gen)) 0L else retryDelayMs
+            is MessagePollOutcome.Empty -> if (onRecover(gen)) 0L else nextRetryDelay()
             is MessagePollOutcome.Failed -> {
                 onFailure(gen, outcome.reason)
-                retryDelayMs
+                nextRetryDelay()
             }
+        }
+    }
+
+    /** 计算下一次失败退避，保留当前轮询代并封顶，避免异常风暴持续打满控制面。 */
+    private fun nextRetryDelay(): Long =
+        synchronized(lifecycleLock) {
+            val delay = currentRetryDelayMs.coerceIn(0L, RETRY_MAX_DELAY_MS)
+            currentRetryDelayMs =
+                if (delay == 0L) {
+                    0L
+                } else if (delay >= RETRY_MAX_DELAY_MS / 2) {
+                    RETRY_MAX_DELAY_MS
+                } else {
+                    delay * 2
+                }
+            delay
+        }
+
+    /** 成功完成一轮取回、分发和回执后，从初始退避重新开始。 */
+    private fun resetRetryBackoff() {
+        synchronized(lifecycleLock) {
+            currentRetryDelayMs = retryDelayMs
         }
     }
 
@@ -212,7 +236,10 @@ class MessagePollCoordinator(
         /** 单次取回上限（spec §5.1 max ≤50）。 */
         const val POLL_MAX: Int = 50
 
-        /** 连接失败重连退避（毫秒）。 */
+        /** 连接失败重连初始退避（毫秒）。 */
         const val RETRY_DELAY_MS: Long = 5_000L
+
+        /** 连续失败退避上限（毫秒）。 */
+        const val RETRY_MAX_DELAY_MS: Long = 60_000L
     }
 }

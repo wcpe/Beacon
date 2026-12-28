@@ -10,6 +10,7 @@ import java.io.File
  */
 class ManualAsyncAdapter(private val folder: File = File(".")) : PlatformAdapter {
     val delayed = ArrayDeque<() -> Unit>()
+    val delayedDelays = mutableListOf<Long>()
     val infos = mutableListOf<String>()
     val warns = mutableListOf<String>()
     val errors = mutableListOf<String>()
@@ -40,6 +41,7 @@ class ManualAsyncAdapter(private val folder: File = File(".")) : PlatformAdapter
         delayMs: Long,
         task: () -> Unit,
     ) {
+        delayedDelays.add(delayMs)
         delayed.addLast(task)
     }
 

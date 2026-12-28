@@ -25,10 +25,36 @@ import kotlin.test.assertTrue
  * 跨服消息长轮询协调器 [MessagePollCoordinator] 单测（FR-149 §4.2）。
  *
  * 覆盖：取回消息 → 分发到 on(type) 处理器 → 回执 delivered；无 handler 回执 failed；
- * 连接失败退避（下一轮入延迟队列，不刷屏）。用同步 runAsync 使首帧确定性发生，第二次 poll 置 down 令循环停在延迟队列。
+ * 连接失败指数退避（下一轮入延迟队列，不刷屏）。用同步 runAsync 使首帧确定性发生，第二次 poll 置 down 令循环停在延迟队列。
  */
 class MessagePollCoordinatorTest {
     private val adapter = ManualAsyncAdapter()
+
+    /** 前两轮在响应解析时抛异常，第三轮恢复，第四轮再次抛异常以验证成功后退避复位。 */
+    private class EscapingPollTransport : HttpTransport {
+        val pollCalls = AtomicInteger(0)
+
+        override fun execute(request: HttpRequest): HttpResponse =
+            when {
+                request.url.endsWith("/messages/poll") ->
+                    when (pollCalls.incrementAndGet()) {
+                        1, 2, 4 -> HttpResponse(200, "poll-throws")
+                        3 -> HttpResponse(204, "")
+                        else -> error("测试不应继续轮询")
+                    }
+
+                else -> HttpResponse(200, "ack-ok")
+            }
+    }
+
+    private class ThrowingPollCodec : JsonCodec {
+        override fun encode(value: Any?): String = "enc"
+
+        override fun decode(json: String): Any? {
+            if (json == "poll-throws") error("模拟响应解析异常")
+            return emptyMap<String, Any?>()
+        }
+    }
 
     /** 假控制面：poll 首次返消息、之后 down（停循环）；ack 恒 200 并捕获回执报文。 */
     private class MsgFakeTransport : HttpTransport {
@@ -219,6 +245,47 @@ class MessagePollCoordinatorTest {
 
         assertEquals(0, handled.get(), "stop 后返回的在途响应不得执行 handler")
         assertEquals(0, transport.ackCalls.get(), "stop 后返回的在途响应不得 ack")
+    }
+
+    @Test
+    fun `轮询任务逃逸异常后保留轮询代并指数退避恢复`() {
+        val transport = EscapingPollTransport()
+        val codec = ThrowingPollCodec()
+        val bus = bus(codec)
+        val coord = MessagePollCoordinator(BeaconApiClient(transport, codec, settings()), identity(), adapter, bus)
+        coord.configure(waitSec = 1, maxMessages = 10, retryDelayMs = 100)
+
+        coord.start()
+
+        assertEquals(1, transport.pollCalls.get())
+        assertEquals(listOf(100L), adapter.delayedDelays, "逃逸异常后应按初始退避重试")
+        assertTrue(adapter.errors.any { it.contains("自动恢复") }, "逃逸异常应记录自动恢复告警")
+
+        adapter.drainOne()
+
+        assertEquals(2, transport.pollCalls.get())
+        assertEquals(listOf(100L, 200L), adapter.delayedDelays, "连续逃逸异常应指数退避")
+
+        adapter.drainOne()
+
+        assertEquals(4, transport.pollCalls.get(), "成功恢复后应继续续杯，且下一次异常仍能重新排队")
+        assertEquals(listOf(100L, 200L, 100L), adapter.delayedDelays, "成功完成一轮后应重置退避")
+    }
+
+    @Test
+    fun `停止后已排队的异常恢复任务不得重新启动轮询`() {
+        val transport = EscapingPollTransport()
+        val codec = ThrowingPollCodec()
+        val bus = bus(codec)
+        val coord = MessagePollCoordinator(BeaconApiClient(transport, codec, settings()), identity(), adapter, bus)
+        coord.configure(waitSec = 1, maxMessages = 10, retryDelayMs = 100)
+
+        coord.start()
+        coord.stop()
+        adapter.drainOne()
+
+        assertEquals(1, transport.pollCalls.get(), "停止后不应执行已排队的恢复轮询")
+        assertEquals(listOf(100L), adapter.delayedDelays)
     }
 
     private fun identity(): AgentIdentity =
