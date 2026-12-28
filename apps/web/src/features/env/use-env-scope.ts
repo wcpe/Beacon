@@ -55,8 +55,14 @@ export function useNamespaceOptionsQuery() {
   return useQuery({
     queryKey: ['namespaces', 'options'],
     queryFn: async () => {
-      const response = await fetchNamespaceList({ lifecycleStatus: 'active' })
-      const items = response.items.filter((item) => (item.lifecycle ?? 'active') === 'active' && item.effectiveActive !== false)
+      const first = await fetchNamespaceList({ lifecycleStatus: 'active' })
+      // 兼容把 lifecycleStatus 视为分页查询的实现，避免大目录只显示首页候选。
+      const all = first.items.length === first.total || first.items.length === 0
+        ? first.items
+        : await fetchAllPagedItems(first.items.length, (page, pageSize) =>
+            page === 1 ? Promise.resolve(first) : fetchNamespaceList({ lifecycleStatus: 'active', page, pageSize }),
+          )
+      const items = all.filter((item) => (item.lifecycle ?? 'active') === 'active' && item.effectiveActive !== false)
       return { items, total: items.length }
     },
   })
