@@ -8,6 +8,7 @@ import taboolib.module.configuration.Config
 import taboolib.module.configuration.Configuration
 import top.wcpe.beacon.agent.core.identity.AgentCredentialsStore
 import top.wcpe.beacon.agent.core.identity.ProxyListenerEndpoint
+import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRunner
 import top.wcpe.beacon.agent.proxy.ProxyHost
 import top.wcpe.beacon.agent.proxy.ProxyRuntime
 import top.wcpe.beacon.agent.proxy.ProxySession
@@ -52,8 +53,14 @@ internal object BeaconAgentBungee : Plugin(), ProxyHost<BungeeServerDirectory> {
     override fun registerJoin(
         credentials: AgentCredentialsStore,
         onJoined: () -> Unit,
+        preflight: RegistrationPreflightRunner,
     ) {
-        BeaconJoinCommand.register(credentials, onJoined, BeaconJoinCommand.JoinLogger(info = ::info, warning = ::warning))
+        BeaconJoinCommand.register(
+            credentials,
+            onJoined,
+            BeaconJoinCommand.JoinLogger(info = ::info, warning = ::warning),
+            preflight,
+        )
     }
 
     override fun start(session: ProxySession<BungeeServerDirectory>) {

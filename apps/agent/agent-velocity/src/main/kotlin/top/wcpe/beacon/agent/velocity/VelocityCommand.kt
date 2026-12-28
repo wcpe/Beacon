@@ -8,6 +8,8 @@ import top.wcpe.beacon.agent.core.identity.AgentCredentialsStore
 import top.wcpe.beacon.agent.core.identity.JoinDecision
 import top.wcpe.beacon.agent.core.lifecycle.BcDirectoryCommandText
 import top.wcpe.beacon.agent.core.lifecycle.OpsCommandText
+import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRequest
+import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRunner
 import top.wcpe.beacon.agent.core.lifecycle.forcePollNow
 import top.wcpe.beacon.agent.core.lifecycle.forceSyncFileTreeNow
 import top.wcpe.beacon.agent.proxy.ProxyOperations
@@ -17,6 +19,8 @@ internal class VelocityCommand(
     private val credentials: AgentCredentialsStore,
     private val onJoined: () -> Unit,
 ) : SimpleCommand {
+    internal var preflightRunner: RegistrationPreflightRunner = { _ -> listOf(RegistrationPreflightRequest.USAGE) }
+
     @Volatile
     var operations: ProxyOperations? = null
 
@@ -48,6 +52,7 @@ internal class VelocityCommand(
         val ops = operations
         return when {
             action == "join" -> listOf(join(args.drop(1)))
+            action == "preflight" -> preflight(args.drop(1))
             action == "help" -> BcDirectoryCommandText.HELP_LINES + JoinDecision.USAGE
             action == null -> BcDirectoryCommandText.USAGE_LINES + JoinDecision.USAGE
             ops == null -> listOf("Beacon 尚未接入或正在等待审批", JoinDecision.USAGE)
@@ -90,5 +95,11 @@ internal class VelocityCommand(
                 "已保存接入凭据，正在连接；若需要审批，请联系管理员。"
             }
         }
+    }
+
+    private fun preflight(args: List<String>): List<String> {
+        if (args.isNotEmpty() && args.size != 2) return listOf(RegistrationPreflightRequest.USAGE)
+        val request = if (args.isEmpty()) RegistrationPreflightRequest() else RegistrationPreflightRequest(args[0], args[1])
+        return preflightRunner(request)
     }
 }

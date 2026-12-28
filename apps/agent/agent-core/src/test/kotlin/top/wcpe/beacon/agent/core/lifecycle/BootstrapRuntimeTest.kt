@@ -42,6 +42,49 @@ class BootstrapRuntimeTest {
     }
 
     @Test
+    fun `202 pending 明示等待审批且无需重启`() {
+        val manual = ManualAsyncAdapter()
+        val activeCalls = AtomicInteger()
+        val runtime =
+            runtime(
+                responseProvider = { HttpResponse(202, "pending") },
+                activeCalls = activeCalls,
+                terminated = CountDownLatch(1),
+                snapshot = emptyMap(),
+                adapterOverride = manual,
+            )
+
+        runtime.start()
+
+        assertTrue(manual.infos.any { it.contains(REGISTRATION_PENDING_CODE) })
+        assertTrue(manual.infos.any { it.contains("等待管理员确认") })
+        assertTrue(manual.infos.any { it.contains("无需反复 join 或重启") })
+        assertEquals(0, activeCalls.get())
+    }
+
+    @Test
+    fun `身份冲突提示旧实例和迁移审批下一步`() {
+        val manual = ManualAsyncAdapter()
+        val activeCalls = AtomicInteger()
+        val terminated = CountDownLatch(1)
+        val runtime =
+            runtime(
+                responseProvider = { HttpResponse(409, "conflict") },
+                activeCalls = activeCalls,
+                terminated = terminated,
+                snapshot = emptyMap(),
+                adapterOverride = manual,
+            )
+
+        runtime.start()
+
+        assertTrue(terminated.await(2, TimeUnit.SECONDS))
+        assertTrue(manual.warns.any { it.contains(REGISTRATION_CONFLICT_CODE) })
+        assertTrue(manual.warns.any { it.contains("旧实例") && it.contains("迁移审批") })
+        assertEquals(0, activeCalls.get())
+    }
+
+    @Test
     fun `401 首次限频提示凭据来源并在恢复后提示成功`() {
         val manual = ManualAsyncAdapter()
         val activeCalls = AtomicInteger()

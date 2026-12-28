@@ -47,13 +47,14 @@ class BootstrapRuntime(
                 if (registrationAuthFailureReported.compareAndSet(true, false)) {
                     adapter.info("[$REGISTRATION_RECOVERED_CODE] v2 注册鉴权已恢复，身份等待确认")
                 }
+                adapter.info(registrationPendingMessage(outcome))
                 waitForApproval()
             }
             RegisterOutcome.Disabled,
             RegisterOutcome.Rejected,
             RegisterOutcome.IdentityConflict,
             RegisterOutcome.Unbound,
-            -> terminal("控制面未授予 active 身份")
+            -> terminal(registrationTerminalMessage(outcome))
 
             RegisterOutcome.Unauthorized -> {
                 if (registrationAuthFailureReported.compareAndSet(false, true)) {
@@ -88,7 +89,7 @@ class BootstrapRuntime(
             RegistrationPollResult.Rejected,
             RegistrationPollResult.Conflict,
             RegistrationPollResult.Unbound,
-            -> terminal("控制面否决或解除身份绑定")
+            -> terminal(registrationPollTerminalMessage(result))
 
             is RegistrationPollResult.Failed -> {
                 activateSnapshotIfAvailable()
