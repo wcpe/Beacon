@@ -28,6 +28,8 @@ class CascadingConfigReader(
     private val local: ConfigReader,
     private val onInvalidPushed: (key: String, raw: String, targetType: String) -> Unit = { _, _, _ -> },
 ) : ConfigReader by local {
+    override fun source(path: String): ConfigValueSource = local.source(path)
+
     /** 命中下发缓存的值（原始字符串）。 */
     private fun pushedValue(path: String): String? = pushed[path]?.takeIf { it.isNotBlank() }
 

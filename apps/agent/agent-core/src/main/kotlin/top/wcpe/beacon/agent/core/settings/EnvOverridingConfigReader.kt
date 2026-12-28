@@ -17,6 +17,9 @@ class EnvOverridingConfigReader(
     private val delegate: ConfigReader,
     private val env: (String) -> String?,
 ) : ConfigReader {
+    override fun source(path: String): ConfigValueSource =
+        if (envValue(path) != null) ConfigValueSource.ENVIRONMENT else delegate.source(path)
+
     override fun string(
         path: String,
         default: String,

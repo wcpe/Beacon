@@ -27,6 +27,7 @@ class BootstrapRuntime(
     private val running = AtomicBoolean(false)
     private val activeStarted = AtomicBoolean(false)
     private val terminated = AtomicBoolean(false)
+    private val registrationAuthFailureReported = AtomicBoolean(false)
     private val snapshotCandidate = snapshots.load(identity)
 
     fun start() {
@@ -42,14 +43,25 @@ class BootstrapRuntime(
         if (!running.get()) return
         when (val outcome = apiClient.bootstrapRegister(identity)) {
             is RegisterOutcome.ActiveBindingConfirmed -> confirmBinding(outcome.binding)
-            is RegisterOutcome.PendingApproval -> waitForApproval()
+            is RegisterOutcome.PendingApproval -> {
+                if (registrationAuthFailureReported.compareAndSet(true, false)) {
+                    adapter.info("[$REGISTRATION_RECOVERED_CODE] v2 注册鉴权已恢复，身份等待确认")
+                }
+                waitForApproval()
+            }
             RegisterOutcome.Disabled,
             RegisterOutcome.Rejected,
             RegisterOutcome.IdentityConflict,
             RegisterOutcome.Unbound,
             -> terminal("控制面未授予 active 身份")
 
-            RegisterOutcome.Unauthorized,
+            RegisterOutcome.Unauthorized -> {
+                if (registrationAuthFailureReported.compareAndSet(false, true)) {
+                    adapter.error(registrationUnauthorizedMessage(settings, identity), null)
+                }
+                retryDelayed(::register)
+            }
+
             RegisterOutcome.IdentityRequired,
             RegisterOutcome.DuplicateServerId,
             RegisterOutcome.OfflineRejected,
@@ -57,6 +69,7 @@ class BootstrapRuntime(
             -> retryDelayed(::register)
 
             is RegisterOutcome.Failed -> {
+                adapter.warn("[$REGISTRATION_FAILED_CODE] 注册失败（${outcome.reason}），按本地快照降级运行并退避重试")
                 activateSnapshotIfAvailable()
                 retryDelayed(::register)
             }
@@ -91,6 +104,9 @@ class BootstrapRuntime(
 
     private fun confirmBinding(binding: ActiveBinding) {
         if (!running.get()) return
+        if (registrationAuthFailureReported.compareAndSet(true, false)) {
+            adapter.info("[$REGISTRATION_RECOVERED_CODE] v2 注册鉴权已恢复")
+        }
         if (snapshotCandidate != null && !sameAuthorityBinding(snapshotCandidate, binding)) {
             snapshots.invalidate()
             terminal("绑定快照与控制面权威绑定不一致")
