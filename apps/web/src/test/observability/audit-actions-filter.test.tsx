@@ -10,6 +10,8 @@ import { HttpResponse, http } from 'msw'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import AuditsPage from '../../pages/audits'
+import { auditActionLabel } from '../../features/observability/audit-action-label'
+import { i18next } from '../../i18n'
 import { AUDIT_ACTIONS } from '../../pages/audits/audit-actions.generated'
 import { createTestServer, renderPage, useScenario } from './harness'
 
@@ -51,6 +53,9 @@ describe('/audits 动作筛选与后端枚举同源', () => {
     await user.click(actionInput)
     const options = await screen.findAllByRole('option')
     expect(options).toHaveLength(AUDIT_ACTIONS.length + 1)
+    const labels = options.map((option) => option.textContent.trim())
+    const tZh = i18next.getFixedT('zh-CN')
+    expect(labels).toEqual(['全部', ...AUDIT_ACTIONS.map((action) => auditActionLabel(tZh, action))])
 
     // 抽样断言历史上漏掉的动作已在候选里（issue 原文点名的几个；配置交付相关动作随域下线已移除）
     for (const label of ['拉取实例日志', '浏览实例文件']) {

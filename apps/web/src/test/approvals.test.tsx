@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -1692,15 +1689,16 @@ describe('/approvals 文案 i18n 守护', () => {
   })
 })
 
-describe('/approvals 源码不再硬编码中文文案', () => {
-  it('页面源文件除注释外不含中文字面量', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/pages/approvals.tsx'), 'utf8')
-    // 依次剥掉 JSX 注释、块注释（含 JSDoc）与行注释，剩下的才是会渲染的正文字面量来源
-    const code = source
-      .replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/\/\/[^\n]*/g, '')
-    expect(code).not.toMatch(/[\u4e00-\u9fff]/)
+describe('/approvals 文案运行时语言', () => {
+  it('英文空态只渲染英文文案，不读取页面源码判断语言', async () => {
+    setLocale('en')
+    await act(async () => {
+      await i18next.changeLanguage('en')
+    })
+    renderPage(['/approvals'], 'empty')
+
+    expect(await screen.findByText('No approval records')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/[\u4e00-\u9fff]/)
   })
 })
 

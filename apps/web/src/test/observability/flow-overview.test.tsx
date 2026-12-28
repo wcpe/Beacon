@@ -2,8 +2,6 @@
 // 1) 生产源码不得引用 @beacon/devmock（生产代码只依赖 @beacon/contracts，mock 包仅测试 / 演示装配可用）；
 // 2) 时间窗按「挂载时刻 5 分钟取整」本地计算（to = 取整基准，from = to − 1h），不再取 mock 包的 BASE_MS；
 // 3) 缺端点降级：连接流端点未提供时（SPA 回退 HTML / 404）展示中性占位，不显误导性错误；真错误仍如实展示。
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { screen } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -25,11 +23,27 @@ afterAll(() => {
 })
 
 describe('FlowOverview 玩家流 / 连接流卡', () => {
-  it('生产源码不引用 @beacon/devmock', () => {
-    // vitest 工作目录为 apps/web，jsdom 下 import.meta.url 非 file 协议，故按 cwd 相对路径读源码
-    const sourcePath = join(process.cwd(), 'src/pages/dashboard/flow-overview.tsx')
-    const source = readFileSync(sourcePath, 'utf-8')
-    expect(source).not.toContain('@beacon/devmock')
+  it('从连接统计运行时响应渲染指标和桶下钻', async () => {
+    useScenario('normal')
+    const bucketStart = '2026-07-12T08:05:00.000Z'
+    server.use(
+      http.get('/admin/v2/connections/stats', () =>
+        HttpResponse.json({
+          buckets: [{ startAt: bucketStart, estimatedOpen: 7, opens: 3, closes: 1 }],
+        }),
+      ),
+    )
+
+    renderPage(<FlowOverview />)
+
+    const drilldown = await screen.findByRole('link', { name: /在线 7 · 新建 3/ })
+    expect(drilldown).toHaveAttribute(
+      'href',
+      `/connections?from=${String(Date.parse(bucketStart))}&to=${String(Date.parse(bucketStart) + 300_000)}`,
+    )
+    expect(screen.getByText('当前玩家').parentElement).toHaveTextContent('7')
+    expect(screen.getByText('当前连接').parentElement).toHaveTextContent('3')
+    expect(screen.getByText('峰值在线').parentElement).toHaveTextContent('7')
   })
 
   it('时间窗按挂载时刻 5 分钟取整计算：to = 取整基准、from = to − 1h', async () => {

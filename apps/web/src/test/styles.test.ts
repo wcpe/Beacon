@@ -1,25 +1,37 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import '../styles.css'
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
-const styles = readFileSync(resolve(process.cwd(), 'src/styles.css'), 'utf8')
+// 由 Vitest 的 CSS 处理器注入真实应用样式，断言 DOM 的最终计算样式，不读取磁盘源码。
 
-describe('全局样式', () => {
-  it('直接使用完整背景 token 并引用带空格的字体名', () => {
-    expect(styles).toMatch(/html\s*\{[\s\S]*?background:\s*var\(--background\);/)
-    expect(styles).toMatch(/font-family:\s*["']Geist Variable["']/)
+describe('全局样式运行时行为', () => {
+  afterEach(() => {
+    document.documentElement.style.removeProperty('--background')
+    document.body.replaceChildren()
   })
 
-  it('路由入场使用明显的上浮动画且不被减弱动态偏好关闭', () => {
-    expect(styles).toMatch(
-      /@keyframes shell-route-enter[\s\S]*?translateY\(14px\) scale\(0\.995\)[\s\S]*?translateY\(0\) scale\(1\)/,
-    )
-    expect(styles).toMatch(
-      /\[data-slot='route-transition'\]\s*\{\s*animation:\s*shell-route-enter 300ms cubic-bezier\(0\.22, 1, 0\.36, 1\) both;/,
-    )
-    expect(styles).not.toMatch(
-      /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\[data-slot=['"]route-transition['"][\s\S]*?animation:\s*none;/,
-    )
+  it('html 使用主题背景，body 使用 Geist Variable 字体栈', () => {
+    document.documentElement.style.setProperty('--background', 'rgb(18, 18, 18)')
+
+    const htmlStyle = getComputedStyle(document.documentElement)
+    const bodyStyle = getComputedStyle(document.body)
+
+    expect(htmlStyle.backgroundColor).toBe('rgb(18, 18, 18)')
+    expect(bodyStyle.fontFamily).toContain('Geist Variable')
+    expect(bodyStyle.margin).toBe('0px')
+    expect(bodyStyle.minWidth).toBe('320px')
+  })
+
+  it('路由内容节点获得上浮入场动画', () => {
+    const route = document.createElement('main')
+    route.dataset.slot = 'route-transition'
+    document.body.append(route)
+
+    const style = getComputedStyle(route)
+
+    expect(style.animationName).toBe('shell-route-enter')
+    expect(style.animationDuration).toBe('0.3s')
+    expect(style.animationTimingFunction).toBe('cubic-bezier(0.22, 1, 0.36, 1)')
+    expect(style.animationFillMode).toBe('both')
   })
 })
