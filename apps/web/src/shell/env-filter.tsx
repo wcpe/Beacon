@@ -29,7 +29,7 @@ export default function EnvFilter() {
   // 全部环境显示独立 namespace 目录，避免 env 尚未建立映射时页眉没有可选项。
   // 具体环境仍以该环境的映射为准，目录数据只用来补全展示名与生命周期字段。
   const namespaces = scope.kind === 'all'
-    ? Array.from(new Map([...mappedNamespaces, ...availableNamespaces].map((namespace) => [namespace.id, namespace])).values())
+    ? availableNamespaces
     : mappedNamespaces.map((namespace) => namespaceById.get(namespace.id) ?? namespace)
   const selectedNamespace = namespaces.find((namespace) => namespace.id === scope.namespaceId)
   const invalid = scope.kind === 'invalid'
