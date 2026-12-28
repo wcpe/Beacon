@@ -86,10 +86,6 @@ serverId=onb-game-a dir=/srv/mc/onb-game-a role=backend target=zone:onb-zone1 de
 
 **边界**：拓扑节点（BC 集群 / 大区 / 小区 / 大厅集群）的**创建**仍属人工规划，脚本只做归属分配；控制面凭据一律走文件或环境变量，并由脚本经 0600 的 curl 配置文件转交，不写在命令行。行为级回归测试：`sh scripts/ops/test_onboard_servers.sh`（本地伪控制面，覆盖预检报错定位、两步批准、轮询生效、三条归属端点、dry-run 零写请求、重复执行幂等、**凭据不进 argv / 0600 配置文件**、轮换子命令的落盘与拒绝覆盖）。
 
-### GitOps 期望拓扑
-
-`mc-gitops/environments/prod/topology.yaml` 是拓扑的期望声明，Beacon 控制面数据库仍是已应用状态的权威来源。使用 `scripts/ops/reconcile_gitops_topology.py --manifest <topology.yaml>` 可以生成并执行 `placement-only` 计划。默认模式只读取控制面并输出漂移，`--apply` 才会通过现有审批端点提交归属请求。这个入口不直接写数据库，也不负责启动或停止服务器。Velocity 后端路由继续由 GitOps 的 `velocity.toml` 负责。
-
 ## 2. 升级与发布
 - **升级前先备份数据库（SQLite 文件/持久卷或外置 MySQL）与 Agent 本地状态**（见 §4）。
 - 控制面：拉取已核验的 GA 产品资产，再重启服务；数据库迁移只允许 expand / 可重入回填，回滚不依赖 down migration。

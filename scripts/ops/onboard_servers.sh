@@ -62,9 +62,6 @@ token_out=''
 print_token=false
 # 已废弃的 --rotate-token（把轮换混进接入流程）；只用于给出可读的正确用法提示
 deprecated_rotate=false
-# 只处理已 active 身份的拓扑归属，不匹配 pending、批准身份或读取本机 agent 配置。
-# GitOps 期望拓扑使用此模式，避免把“拓扑漂移检查”误当成服务器接入。
-placement_only=false
 
 # 运行期凭据（绝不打印）
 auth_header=''
@@ -121,8 +118,6 @@ usage() {
   --expect-token-file <文件>   同上，从文件读取（避免 token 进 shell 历史）。
   --reason <文本>          审批请求里记录的原因，默认「批量接入」。
   --apply                  真正执行写操作（默认 dry-run）。
-  --placement-only         只执行/预览已登记服务器的拓扑归属，跳过 agent 配置、pending 和身份批准。
-                           适合 GitOps 拓扑漂移检查；仍遵守归属端点的审批流程。
   --wait <秒>              等待身份出现 pending 的超时，默认 180。
   --poll <秒>              轮询间隔，默认 3。
   --execute-timeout <秒>   等待 approve / 归属审批实际生效的超时，默认 120。
@@ -205,7 +200,6 @@ parse_args() {
             --execute-timeout) [ $# -ge 2 ] || fail_usage "--execute-timeout 缺少参数"; timeout_seconds=$2; shift 2 ;;
             --apply) apply=true; shift ;;
             --dry-run) apply=false; shift ;;
-            --placement-only) placement_only=true; shift ;;
             --rotate-token) deprecated_rotate=true; shift ;;
             --rotate-token-only) rotate_only=true; shift ;;
             --token-out) [ $# -ge 2 ] || fail_usage "--token-out 缺少参数"; token_out=$2; shift 2 ;;
@@ -243,9 +237,6 @@ parse_args() {
         if [ "$print_token" = true ]; then
             fail_usage "--print-token 只能与 --rotate-token-only 同用"
         fi
-    fi
-    if [ "$placement_only" = true ] && [ "$rotate_only" = true ]; then
-        fail_usage "--placement-only 不能与 --rotate-token-only 同用"
     fi
     [ -n "$namespace_code" ] || fail_usage "缺少 --namespace"
 
@@ -1116,41 +1107,13 @@ resolve_target_id() {
 current_placement() {
     server_id=$1
     body=$(http_get "/admin/v2/servers?namespaceId=$namespace_id&keyword=$server_id&pageSize=50") || return 1
-    placement=$(printf '%s' "$body" | jq -r --arg sid "$server_id" '
+    printf '%s' "$body" | jq -r --arg sid "$server_id" '
         (.items // [])[] | select(.serverId == $sid)
         | if .bcClusterId != null then "bc_cluster:\(.bcClusterId)"
           elif .zoneId != null then "zone:\(.zoneId)"
           elif .lobbyClusterId != null then "lobby_cluster:\(.lobbyClusterId)"
           else "none" end
-        | .' | head -n 1)
-    if [ -n "$placement" ] && [ "$placement" != none ]; then
-        printf '%s' "$placement"
-        return 0
-    fi
-
-    # 未归属行不需要查大厅成员表。兼容旧控制面响应中没有 assigned 字段的
-    # 情况，缺省按未登记处理，避免 dry-run 因兼容查询失败而变成写失败。
-    assigned=$(printf '%s' "$body" | jq -r --arg sid "$server_id" '(.items // [])[] | select(.serverId == $sid) | (.assigned // false)' | head -n 1)
-    if [ "$assigned" != true ]; then
-        printf '%s' "${placement:-none}"
-        return 0
-    fi
-
-    # LobbyCluster 成员归属由独立成员表维护，/servers 的富化视图可能只返回
-    # assigned=false。补查大厅详情，避免把已在大厅的 login 误报成迁移漂移。
-    lobby_list=$(http_get "/admin/v2/lobby-clusters?namespaceId=$namespace_id&page=1&pageSize=100") || return 1
-    lobby_ids=$(printf '%s' "$lobby_list" | jq -r '(.items // [])[] | .id // empty')
-    while IFS= read -r lobby_id; do
-        [ -n "$lobby_id" ] || continue
-        lobby_detail=$(http_get "/admin/v2/lobby-clusters/$lobby_id?memberPage=1&memberPageSize=200") || return 1
-        if printf '%s' "$lobby_detail" | jq -e --arg sid "$server_id" '(.members // [])[] | select(.serverId == $sid)' >/dev/null; then
-            printf 'lobby_cluster:%s' "$lobby_id"
-            return 0
-        fi
-    done <<EOF
-$lobby_ids
-EOF
-    printf '%s' "${placement:-none}"
+        | .' | head -n 1
 }
 
 assign_one() {
@@ -1390,9 +1353,6 @@ main() {
     if [ "$apply" != true ]; then
         log "  模式：dry-run（只打印将执行的动作）"
     fi
-    if [ "$placement_only" = true ]; then
-        log '  范围：placement-only（只检查已登记身份的拓扑归属）'
-    fi
 
     # 独立子命令：轮换完就结束，绝不顺带做接入
     if [ "$rotate_only" = true ]; then
@@ -1411,20 +1371,6 @@ main() {
         fail_preflight '控制面可达但读接口不可用'
     fi
     log '  控制面可达、凭据有效、namespace 存在 ✓'
-
-    if [ "$placement_only" = true ]; then
-        log ''
-        log '【拓扑归属】'
-        while IFS='|' read -r server_id dir workdir role target_kind target_name addr default_entry; do
-            [ -n "$server_id" ] || continue
-            assign_one "$server_id" "$target_kind" "$target_name" "$default_entry" || true
-        done < "$targets_file"
-        print_summary
-        if awk -F'\t' '$3 == "fail" {found=1} END {exit !found}' "$results_file"; then
-            exit 3
-        fi
-        exit 0
-    fi
 
     if [ -n "$token_expect" ]; then
         log "  token 比对：使用 --expect-token 提供的明文（前缀 $(token_prefix "$token_expect")）"
