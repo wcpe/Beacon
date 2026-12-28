@@ -13,7 +13,13 @@ import (
 // V2SchedHandler 处理 v2 agent 调度端点（FR-146，见 spec §5.1）：候选快照 / 决策 / 降级补报。
 // handler 只做解码 + 取注入身份 + 调服务；决策与判重全在服务层纯内存，请求 goroutine 不碰 DB。
 type V2SchedHandler struct {
-	svc *service.SchedulingV2Service
+	Warmup *service.DirectoryWarmup
+	svc    *service.SchedulingV2Service
+}
+
+func directoryWarming(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", "2")
+	render.WriteError(w, r, apperr.New(http.StatusServiceUnavailable, "registry_warming", "代理目录正在预热，请保留现有快照"))
 }
 
 // NewV2SchedHandler 构造处理器。
@@ -92,6 +98,10 @@ func (h *V2SchedHandler) Candidates(w http.ResponseWriter, r *http.Request) {
 	identity, ok := agentauth.FromContext(r.Context())
 	if !ok {
 		render.WriteError(w, r, apperr.ErrUnauthorized)
+		return
+	}
+	if h.Warmup.WaitingCandidates(identity.Namespace, identity.NamespaceID) {
+		directoryWarming(w, r)
 		return
 	}
 	result := h.svc.Candidates(identity)

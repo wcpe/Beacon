@@ -405,6 +405,7 @@ data class PolledMessage(
     val payload: Any?,
     val createdAt: String,
     val broadcast: Boolean = false,
+    val expiresAtMs: Long = 0L,
 )
 
 /** 消息上行发送的结果（对应 /messages/send 200 / 403 / 400）。 */

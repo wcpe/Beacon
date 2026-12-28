@@ -40,6 +40,9 @@ class ReverseFetchExecutorTest {
      * 之后返回 204（无待办）——配合执行器的排空循环，避免同一命令被无限重拉。ingest 端点记录命中并返回 200。
      */
     private class FakeTransport(private val pendingCount: Int = 1, private val pendingBody: String = CMD_INGEST) : HttpTransport {
+        var loseFirstReceipt = false
+        val receiptBodies = mutableListOf<String?>()
+
         private val served = AtomicInteger(0)
 
         val ingestCalls = AtomicInteger(0)
@@ -75,7 +78,9 @@ class ReverseFetchExecutorTest {
                 request.url.contains("/agent/commands/result") -> {
                     resultCalls.incrementAndGet()
                     lastResultBody.set(request.body)
-                    HttpResponse(200, "")
+                    receiptBodies.add(request.body)
+                    val status = if (loseFirstReceipt && resultCalls.get() == 1) 503 else 200
+                    HttpResponse(status, "")
                 }
 
                 request.url.contains("/agent/commands") -> {
@@ -637,6 +642,20 @@ class ReverseFetchExecutorTest {
 
         assertEquals(0, transport.resultCalls.get(), "未注入回调不应回传结果")
         assertEquals(0, adapter.readCalls.get(), "不应读盘")
+    }
+
+    @Test
+    fun lostReceiptOnlyRetriesFrozenResult() {
+        val transport = FakeTransport(pendingBody = CMD_BC_DIRECTORY_RESYNC)
+        transport.loseFirstReceipt = true
+        var executed = 0
+        bcDirectoryExecutor(transport, StubAdapter(emptyMap())) {
+            executed++
+            true
+        }.trigger()
+        assertEquals(1, executed)
+        assertEquals(2, transport.resultCalls.get())
+        assertEquals(1, transport.receiptBodies.distinct().size)
     }
 
     @Test

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 	"unicode"
 
 	"gorm.io/gorm"
@@ -197,7 +198,7 @@ func (s *V2ControlPlaneService) ReceiveDirectoryResyncResult(identity agentauth.
 	if err != nil {
 		return err
 	}
-	if cmd == nil || cmd.Type != model.CommandTypeBCDirectoryResync || cmd.Status != model.CommandStatusFetched || cmd.NamespaceCode != identity.Namespace || cmd.ServerID != identity.ServerID {
+	if cmd == nil || cmd.Type != model.CommandTypeBCDirectoryResync || cmd.NamespaceCode != identity.Namespace || cmd.ServerID != identity.ServerID || cmd.ClaimedIdentityID != identity.IdentityID {
 		return apperr.ErrCommandNotFound
 	}
 	status := model.CommandStatusDone
@@ -205,11 +206,24 @@ func (s *V2ControlPlaneService) ReceiveDirectoryResyncResult(identity agentauth.
 	if !ok {
 		status, detail = model.CommandStatusFailed, cleanDirectoryResyncReason(reason)
 	}
+	if cmd.Status == status && cmd.ResultDetail == detail {
+		return nil
+	}
+	if cmd.Status != model.CommandStatusFetched || time.Now().UnixMilli() >= CommandDeadline(cmd) {
+		return apperr.ErrCommandNotFound
+	}
 	hit, err := s.directoryResyncRepo.UpdateStatus(cmd.ID, model.CommandStatusFetched, status, detail)
 	if err != nil {
 		return err
 	}
 	if !hit {
+		current, err := s.directoryResyncRepo.FindByID(commandID)
+		if err != nil {
+			return err
+		}
+		if current != nil && current.Status == status && current.ResultDetail == detail && current.ClaimedIdentityID == identity.IdentityID {
+			return nil
+		}
 		return apperr.ErrCommandNotFound
 	}
 	return nil

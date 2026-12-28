@@ -63,6 +63,20 @@ class HttpMessageTransportTest {
 
     private fun apiClientWith(transport: HttpTransport) = BeaconApiClient(transport, sendResponseCodec(), settings())
 
+    @Test
+    fun idempotentWireIsFrozenAcrossAttempts() {
+        val transport = SendCaptureTransport()
+        val http = startedHttp(transport)
+        val retry = http.prepareIdempotent("m1", "target", "state", "fixed", 1000L, 5000L)
+        assertEquals(200, retry())
+        val first = transport.lastRequest.get()
+        assertTrue(first.url.endsWith("/messages/send-idempotent"))
+        assertEquals(200, retry())
+        assertEquals(first.body, transport.lastRequest.get().body)
+        assertEquals(5000L, wireBody(transport)["expiresAtMs"])
+        assertEquals("m1", wireBody(transport)["messageId"])
+    }
+
     private fun startedHttp(
         transport: HttpTransport,
         warn: (String) -> Unit = {},

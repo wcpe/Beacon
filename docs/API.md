@@ -397,6 +397,15 @@ token 端点按 RFC 6749 §5.2 回写错误码，且与 `mcp.token.denied` 审�
 
 公网入口只有在 `mcp.enabled=true`、`mcp.public-base-url` 为无路径 HTTPS 基址且 `mcp.trusted-proxy-cidrs` 已配置时才挂载；请求必须来自受信代理，并携带与基址一致的 `X-Forwarded-Proto: https`、`X-Forwarded-Host` 和 Host。详见 [built-in-admin-v2-mcp-and-oauth.md](specs/built-in-admin-v2-mcp-and-oauth.md)。
 
+### 下游代理与重启连续性（FR-304 / FR-305）
+
+- `beacon.trust.namespace.grant` 增加单向 `proxy_link` 能力，与消息、调度和运维能力独立。随后用 `beacon.topology.proxy-links.set` 提审。参数为 `change`、`reason`、`idempotencyKey`。其中 `change` 包含 `sourceClusterId`、`targetServerId`（目标代理数据库行 ID，不是展示名）、`endpointKey`、`alias`、`enabled`、`expectedRevision`。首次版本为 0，后续必须带当前版本。关闭时保留原目标和端点键。
+- `GET /admin/v2/bc-clusters/{id}/proxy-links` 与 `beacon.topology.proxy-links.list`（`sourceClusterId`）返回 `items`。各行列出版本、配置和 `synced` 来源入口列表。状态包括 configured、warming、synced、unavailable、revoked。来源代理实际核对后在下一轮上报，未收齐不能判定已同步。
+- `POST /beacon/v2/agent/proxy-links/snapshot` 走现有 Agent 身份校验，来源从绑定推导。请求 `{"version":1,"applied":{"别名":"已实际应用的地址"}}`，响应 `{version,leaseMs,links:[{alias,address}],warming:[别名]}`，租期最长 30 秒。预热条目不延长旧授权，空数组表示撤回。无权限或旧端不支持时不安装。普通发现、调度和大厅不展开该目录。
+- 冷启动时 `GET /beacon/v1/agent/discovery` 与 `GET /beacon/v2/agent/schedule/candidates` 对未就绪空间返回 503 `registry_warming` 和 `Retry-After`。预热上限为心跳 TTL，之后以正常的成功响应（包括空集合）为准。
+- 目录重同步命令领取响应增加可选 `deadlineMs`。原 `POST /beacon/v1/agent/commands/result` 对同领取身份、同命令和相同规范化终态的回执重复返回 200，不重新执行。冲突、错误身份和超时的未完成命令拒绝。网络失败、408、429 和临时 5xx 最多追加 6 次尝试，队列上限 128 项，保留最多 30 秒且不晚于业务截止。
+- `Messaging.sendIdempotent(targetServerId,type,payload,ttlMillis)` 是可选的幂等单向发送，使用 `POST /beacon/v2/agent/messages/send-idempotent`，沿用原始信封并增加 `expiresAtMs`，只接受固定服务器目标、1 至 30000 毫秒有效期。轮询结果携带原截止时刻。接收端与中转端各保留最多 4096 条内存记录，不跨进程保证去重。仅在双方都升级并且业务可幂等时使用；旧控制面拒绝时不降级成普通发送。普通发送、RPC 和广播语义不变。
+
 ### MCP 客户端管理端点
 
 管理面（`/admin/v2` 组内，走登录令牌 / API 密钥鉴权）提供 MCP OAuth 客户端生命周期：

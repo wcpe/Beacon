@@ -50,7 +50,7 @@ func (s *AgentCommandService) ResultCommandType(commandID uint) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if cmd == nil || cmd.Status != model.CommandStatusFetched {
+	if cmd == nil || (cmd.Status != model.CommandStatusFetched && !(cmd.Type == model.CommandTypeBCDirectoryResync && (cmd.Status == model.CommandStatusDone || cmd.Status == model.CommandStatusFailed))) {
 		return "", apperr.ErrCommandNotFound
 	}
 	if err := s.ensureCommandActive(cmd); err != nil {
@@ -62,6 +62,10 @@ func (s *AgentCommandService) ResultCommandType(commandID uint) (string, error) 
 // FetchPending 取某 agent 最早一条 pending 命令并 CAS 迁移 fetched（供 agent 拉取）。
 // 生命周期资格检查、查询和 CAS 领取在同一事务中完成；无 pending 或被并发取走返回 (nil, nil)。
 func (s *AgentCommandService) FetchPending(ns, serverID string) (*model.AgentCommand, error) {
+	return s.FetchForIdentity(ns, serverID, "")
+}
+
+func (s *AgentCommandService) FetchForIdentity(ns, serverID, identityID string) (*model.AgentCommand, error) {
 	var claimed *model.AgentCommand
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := ensureServerActiveForNamespace(tx, ns, serverID); err != nil {
@@ -79,11 +83,20 @@ func (s *AgentCommandService) FetchPending(ns, serverID string) (*model.AgentCom
 		if !ok {
 			return nil
 		}
+		if cmd.Type == model.CommandTypeBCDirectoryResync && identityID != "" {
+			if err := tx.Model(cmd).Update("claimed_identity_id", identityID).Error; err != nil {
+				return err
+			}
+		}
 		cmd.Status = model.CommandStatusFetched
 		claimed = cmd
 		return nil
 	})
 	return claimed, err
+}
+
+func CommandDeadline(cmd *model.AgentCommand) int64 {
+	return cmd.CreatedAt.Add(commandStaleAfter).UnixMilli()
 }
 
 // ExpireStale 把陈旧（pending/fetched 超时）命令标 expired；由后台周期触发。

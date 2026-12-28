@@ -31,6 +31,8 @@ var mcpSpaceCatalog = []mcpToolSpec{
 	{Name: "beacon.topology.server.enable-draining", RiskLevel: MCPRiskHigh, AutomationOnly: true},
 	{Name: "beacon.topology.server.resync-directory", RiskLevel: MCPRiskHigh, AutomationOnly: true},
 	{Name: "beacon.topology.namespace.resync-directory", RiskLevel: MCPRiskHigh, AutomationOnly: true},
+	{Name: "beacon.topology.proxy-links.list", RiskLevel: MCPRiskLow},
+	{Name: "beacon.topology.proxy-links.set", RiskLevel: MCPRiskCritical, AutomationOnly: true, OperationKind: authz.OperationTopologyProxyLink},
 	{Name: "beacon.topology.lobby-clusters.list", RiskLevel: MCPRiskLow},
 	{Name: "beacon.topology.lobby-clusters.get", RiskLevel: MCPRiskLow},
 	{Name: "beacon.topology.shared-pools.list", RiskLevel: MCPRiskLow},
@@ -52,6 +54,7 @@ func (r *MCPToolRegistry) registerSpaceManagement(srv *mcp.Server, p auth.Princi
 	if r.v2 != nil && r.reads.scope != nil {
 		r.registerSpaceNamespace(srv, p)
 		r.registerSpaceTopology(srv, p)
+		r.registerProxyLinks(srv, p)
 		if r.management.Scheduling != nil {
 			r.registerSpaceScheduling(srv, p)
 		}
@@ -91,6 +94,34 @@ type mcpSpaceMapping struct {
 	ID              uint    `json:"id"`
 	NamespaceIDs    []uint  `json:"namespaceIds"`
 	ExpectedVersion *string `json:"expectedVersion,omitempty"`
+}
+
+func (r *MCPToolRegistry) registerProxyLinks(srv *mcp.Server, p auth.Principal) {
+	type query struct {
+		SourceClusterID uint `json:"sourceClusterId"`
+	}
+	mcpAddManagementTool(r, srv, p, "beacon.topology.proxy-links.list", "按来源集群查看下游代理引用及已同步的来源入口", func(_ context.Context, _ auth.Principal, in query) (map[string]any, error) {
+		rows, err := r.v2.ProxyLinkViews(in.SourceClusterID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"items": rows}, nil
+	})
+	if r.approvals == nil || p.Role != "automation" {
+		return
+	}
+	type change struct {
+		Change         service.ProxyLinkChange `json:"change"`
+		Reason         string                  `json:"reason"`
+		IdempotencyKey string                  `json:"idempotencyKey"`
+	}
+	mcpAddApprovalTool(r, srv, p, &mcp.Tool{Name: "beacon.topology.proxy-links.set", Description: "提审下游代理引用。目标为代理行 ID，仅限已授予 proxy_link 的方向；新建 expectedRevision=0，关闭用原地址键和版本。"}, func(_ context.Context, caller auth.Principal, in change) (*mcp.CallToolResult, map[string]any, error) {
+		ticket, err := r.v2.RequestProxyLink(in.Change, in.Reason, in.IdempotencyKey, caller)
+		if err != nil {
+			return mcpRejectedResult()
+		}
+		return &mcp.CallToolResult{}, mcpApprovalTicketView(ticket), nil
+	})
 }
 
 func spacePageCheck(page, size int) error {

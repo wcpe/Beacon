@@ -18,11 +18,11 @@ internal fun AgentLifecycle.scheduleStream(
     gen: Int,
     delayMs: Long,
 ) {
-    if (!running.get()) return
+    if (!running.get() || gen != streamGen.get()) return
     if (delayMs <= 0) {
         adapter.runAsync { streamConnect(gen) }
     } else {
-        adapter.runAsyncDelayed(delayMs) { streamConnect(gen) }
+        adapter.runAsyncDelayed(delayMs) { scheduleStream(gen, 0) }
     }
 }
 

@@ -36,6 +36,10 @@ public interface Messaging {
      */
     void send(String targetServerId, String type, Object payload);
 
+    default void sendIdempotent(String targetServerId, String type, Object payload, long ttlMillis) {
+        throw new UnsupportedOperationException("当前消息通道不支持幂等重试");
+    }
+
     /**
      * 请求-响应（RPC）：发请求并立即返回 Future，目标回信后完成；超时则 Future 异常完成
      * （{@link java.util.concurrent.TimeoutException}）。

@@ -1,5 +1,6 @@
 package top.wcpe.beacon.agent.core.messaging
 
+import top.wcpe.beacon.agent.core.command.ReceiptRetry
 import top.wcpe.beacon.agent.core.id.Uuid7
 import top.wcpe.beacon.agent.core.transport.JsonCodec
 import java.util.concurrent.CompletableFuture
@@ -53,6 +54,7 @@ class MessageBus(
 
     /** 本服专属回信通道名（Redis 通道用；HTTP 中转不投递此，回信按 source 定向）。 */
     internal val replyChannel: String = "$REPLY_PREFIX$selfServerId"
+    private var retries = ReceiptRetry<String>(scheduleTimeout)
 
     @Volatile
     internal var started = false
@@ -61,6 +63,8 @@ class MessageBus(
      * 启动：连 transport、订阅本服收件流与回信通道。失败抛异常由上层降级（isAvailable 仍为 false）。
      */
     fun start() {
+        retries.close()
+        retries = ReceiptRetry(scheduleTimeout)
         transport.start()
         transport.subscribeServerInbox { raw -> this.onInboundRaw(raw) }
         transport.subscribeReplyInbox(replyChannel) { raw -> this.onReplyRaw(raw) }
@@ -70,6 +74,7 @@ class MessageBus(
     /** 关闭：失败所有挂起 Future、关 transport。 */
     fun close() {
         started = false
+        retries.close()
         this.failAllPending(IllegalStateException("消息总线已关闭"))
         transport.close()
     }
@@ -105,6 +110,28 @@ class MessageBus(
      * @throws IllegalStateException 模块不可用
      * @throws IllegalArgumentException payload 超过上限
      */
+    fun sendIdempotent(
+        targetServerId: String,
+        type: String,
+        payload: Any?,
+        ttlMillis: Long,
+    ) {
+        require(ttlMillis in 1L..30000L && targetServerId.isNotBlank() && type.isNotBlank())
+        check(started)
+        val http = transport as? HttpMessageTransport ?: throw UnsupportedOperationException("当前通道不支持幂等重试")
+        checkPayloadSize(payload)
+        val sentAt = System.currentTimeMillis()
+        val id = Uuid7.generate()
+        val deadline = sentAt + ttlMillis
+        val request = http.prepareIdempotent(id, targetServerId, type, payload, sentAt, deadline)
+        val queue = retries
+        submitOutbound {
+            queue.submit(id, deadline, request) { ok ->
+                if (!ok) warn("幂等消息未获确认，结果待核对：id=$id")
+            }
+        }
+    }
+
     fun call(
         targetServerId: String,
         type: String,

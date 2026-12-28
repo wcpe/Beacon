@@ -1,6 +1,7 @@
 package top.wcpe.beacon.agent.core.command
 
 import top.wcpe.beacon.agent.core.client.BeaconApiClient
+import top.wcpe.beacon.agent.core.client.commandReceiptStatus
 import top.wcpe.beacon.agent.core.client.fetchPendingCommand
 import top.wcpe.beacon.agent.core.client.postAssetContent
 import top.wcpe.beacon.agent.core.client.uploadBrowseResult
@@ -75,6 +76,8 @@ class ReverseFetchExecutor(
 
     /** 强制重同步 / BC 目录重同步命令执行器（独立类收敛重同步回传，避免主执行器方法数膨胀）。 */
     private val resyncRunner = ResyncCommandRunner(apiClient, adapter, identity, onResyncConfig, onBcDirectoryResync)
+
+    internal fun close() = resyncRunner.receipts.close()
 
     /**
      * 触发一次「拉取并执行待办命令」流程。**须在 async 线程调用**（内部读盘 + HTTP 均阻塞 IO）。
@@ -472,6 +475,8 @@ private class ResyncCommandRunner(
     private val onResyncConfig: (() -> Boolean)?,
     private val onBcDirectoryResync: (() -> Boolean)?,
 ) {
+    val receipts = ReceiptRetry<Long>(adapter::runAsyncDelayed)
+
     /**
      * 强制重同步（FR-91）：回调内部各 applier 的 md5 幂等守卫兜底（已是最新则无害 no-op）。
      * 回调抛异常 → 回传 failed（带原因摘要）；返回 false（agent 未运行 / 正在停机跳过重拉）→ 回传 failed（不误报 done）。
@@ -523,6 +528,7 @@ private class ResyncCommandRunner(
      * Bukkit 不注入回调时不能静默忽略，否则 fetched 命令会悬挂。
      */
     fun runBcDirectoryResync(command: AgentCommand) {
+        if (System.currentTimeMillis() >= command.deadlineMs) return
         val callback = onBcDirectoryResync
         if (callback == null) {
             reportBcDirectoryResult(command, ok = false, reason = "当前 Agent 角色不支持 BC 目录重同步")
@@ -545,11 +551,16 @@ private class ResyncCommandRunner(
         ok: Boolean,
         reason: String,
     ) {
-        val reported = apiClient.uploadCommandResult(command.id, ok = ok, reason = reason, identity = identity)
-        if (reported) {
-            adapter.info("BC 目录重同步结果已回传：id=${command.id}，ok=$ok")
-        } else {
-            adapter.warn("BC 目录重同步结果回传失败（命令态不符 / 连接失败）：id=${command.id}")
+        receipts.submit(
+            command.id,
+            command.deadlineMs,
+            { apiClient.commandReceiptStatus(command.id, ok, reason, identity) },
+        ) { reported ->
+            if (reported) {
+                adapter.info("BC 目录重同步结果已回传：id=${command.id}，ok=$ok")
+            } else {
+                adapter.warn("BC 目录重同步结果回传失败，状态待核对，不再执行：id=${command.id}")
+            }
         }
     }
 }

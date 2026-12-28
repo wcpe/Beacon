@@ -144,7 +144,14 @@ fun BeaconApiClient.uploadCommandResult(
     ok: Boolean,
     reason: String,
     identity: AgentIdentity? = null,
-): Boolean {
+): Boolean = commandReceiptStatus(commandId, ok, reason, identity) == 200
+
+internal fun BeaconApiClient.commandReceiptStatus(
+    commandId: Long,
+    ok: Boolean,
+    reason: String,
+    identity: AgentIdentity?,
+): Int? {
     val body =
         mapOf(
             "commandId" to commandId,
@@ -160,8 +167,8 @@ fun BeaconApiClient.uploadCommandResult(
                 body = codec.encode(body),
                 readTimeoutMs = settings.requestTimeoutMs,
             ),
-        ) ?: return false
-    return resp.statusCode == 200
+        )
+    return resp?.statusCode
 }
 
 /**

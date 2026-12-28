@@ -104,14 +104,16 @@ func TestFR201DirectoryResyncSingleFlightAndReportBinding(t *testing.T) {
 	if err != nil || cmd == nil {
 		t.Fatalf("读取命令失败: %v", err)
 	}
-	if _, err := repo.UpdateStatus(cmd.ID, model.CommandStatusPending, model.CommandStatusFetched, ""); err != nil {
+	commands := NewAgentCommandService(db, repo, repository.NewAuditLogRepository(db))
+	const owner = "20122222-2222-4222-8222-222222222222"
+	if claimed, err := commands.FetchForIdentity(ns.Code, server.ServerID, owner); err != nil || claimed == nil {
 		t.Fatal(err)
 	}
 	wrong := agentauth.Identity{NamespaceID: ns.ID, Namespace: ns.Code, ServerID: "other", Kind: model.ServerKindProxy}
 	if err := svc.ReceiveDirectoryResyncResult(wrong, cmd.ID, false, "\x00不安全"); err == nil {
 		t.Fatal("错目标回执必须按不存在拒绝")
 	}
-	right := agentauth.Identity{NamespaceID: ns.ID, Namespace: ns.Code, ServerID: "bc-1", Kind: model.ServerKindProxy}
+	right := agentauth.Identity{NamespaceID: ns.ID, Namespace: ns.Code, ServerID: "bc-1", Kind: model.ServerKindProxy, IdentityID: owner}
 	if err := svc.ReceiveDirectoryResyncResult(right, cmd.ID, false, strings.Repeat("\x00失败", 300)); err != nil {
 		t.Fatalf("正确回执失败: %v", err)
 	}
@@ -121,6 +123,26 @@ func TestFR201DirectoryResyncSingleFlightAndReportBinding(t *testing.T) {
 	}
 	if strings.ContainsRune(got.ResultDetail, '\x00') || len([]rune(got.ResultDetail)) > 512 {
 		t.Fatalf("失败原因必须清洗并截断: %q", got.ResultDetail)
+	}
+	if _, err := commands.ResultCommandType(cmd.ID); err != nil {
+		t.Fatal("HTTP 回执预检拒绝重试")
+	}
+	rebound := right
+	rebound.IdentityID = "replacement"
+	if err := svc.ReceiveDirectoryResyncResult(rebound, cmd.ID, false, got.ResultDetail); err == nil {
+		t.Fatal("重新绑定的身份不能继承回执")
+	}
+	if err := svc.ReceiveDirectoryResyncResult(right, cmd.ID, false, strings.Repeat("\x00失败", 300)); err != nil {
+		t.Fatalf("同一失败回执重试必须成功: %v", err)
+	}
+	if err := svc.ReceiveDirectoryResyncResult(right, cmd.ID, true, ""); err == nil {
+		t.Fatal("不应覆盖原有失败结果")
+	}
+	if err := svc.ReceiveDirectoryResyncResult(right, cmd.ID, false, "different"); err == nil {
+		t.Fatal("冲突失败原因不能确认")
+	}
+	if err := svc.ReceiveDirectoryResyncResult(wrong, cmd.ID, false, got.ResultDetail); err == nil {
+		t.Fatal("跨目标重试不应成功")
 	}
 }
 

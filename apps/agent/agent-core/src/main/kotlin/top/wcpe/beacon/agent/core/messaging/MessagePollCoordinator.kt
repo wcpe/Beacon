@@ -33,6 +33,7 @@ class MessagePollCoordinator(
     private val active = AtomicBoolean(false)
     private val pollGen = AtomicReference(0)
     private val lifecycleLock = Any()
+    private val inbox = IdempotentInbox()
 
     /** 长轮询挂起上限（秒，≤25）、单次取回上限（≤50）、连接失败重连退避（毫秒）：默认生产值，[configure] 供测试覆盖。 */
     @Volatile
@@ -157,7 +158,14 @@ class MessagePollCoordinator(
                     messageId = polled.messageId,
                     broadcast = polled.broadcast,
                 )
-            val outcome = bus.deliverInbound(message)
+            val outcome =
+                if (polled.expiresAtMs > 0L && !polled.broadcast) {
+                    inbox.receive(polled.sourceServerId, polled.messageId, polled.expiresAtMs, now()) {
+                        bus.deliverInbound(message)
+                    }
+                } else {
+                    bus.deliverInbound(message)
+                }
             acks.add(MessageAck(polled.messageId, outcome.status, outcome.reason, now(), outcome.handlerCostMs))
         }
         val outcome = if (isCurrent(gen)) apiClient.ackMessages(identity, acks) else null

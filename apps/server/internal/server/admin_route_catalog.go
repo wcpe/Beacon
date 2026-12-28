@@ -172,6 +172,7 @@ var adminRouteCatalog = mergeRouteCatalog(
 	route("mcp.protocol", "", routeDirect, http.MethodGet, "/admin/v2/mcp"),
 	route("auth.login", "", routeDirect, http.MethodPost, "/admin/v1/auth/login"),
 	route("management.read", auth.CapabilityManagementRead, routeDirect, http.MethodGet,
+		"/admin/v2/bc-clusters/{id}/proxy-links",
 		"/admin/v1/namespaces",
 
 		"/admin/v1/instances", "/admin/v1/instances/offline", "/admin/v1/instances/{serverId}",

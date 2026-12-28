@@ -266,6 +266,7 @@ internal fun BeaconApiClient.parsePendingCommand(jsonBody: String): AgentCommand
             null
         }
     return AgentCommand(
+        deadlineMs = JsonTree.longOr(obj, "deadlineMs", Long.MAX_VALUE),
         id = JsonTree.longOr(obj, "id", 0L),
         type = type,
         deliveryPayload = deliveryPayload,

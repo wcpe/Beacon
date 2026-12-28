@@ -24,6 +24,13 @@ class MessagingView(private val bus: MessageBus) : Messaging {
         bus.send(targetServerId, type, payload)
     }
 
+    override fun sendIdempotent(
+        targetServerId: String,
+        type: String,
+        payload: Any?,
+        ttlMillis: Long,
+    ) = bus.sendIdempotent(targetServerId, type, payload, ttlMillis)
+
     override fun call(
         targetServerId: String,
         type: String,

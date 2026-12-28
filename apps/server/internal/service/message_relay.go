@@ -72,6 +72,7 @@ const nodeBeacon = "beacon"
 
 // IncomingMessage 是一条经校验待中转的消息元数据（由消息服务解析 / 鉴权后构造，spec §4.2）。
 type IncomingMessage struct {
+	ExpiresAtMs         int64
 	MessageID           string
 	NamespaceID         uint // 来源 namespace
 	SourceServerID      string
@@ -275,6 +276,7 @@ func (r *MessageRelay) RecordTerminal(m IncomingMessage, status, failReason stri
 
 // DispatchedMessage 是长轮询下发给目标 agent 的一条消息（对齐 spec §5.1 poll 响应，camelCase 在 handler 层）。
 type DispatchedMessage struct {
+	ExpiresAtMs    int64
 	MessageID      string
 	MsgType        string
 	SourceServerID string
@@ -314,12 +316,20 @@ func (r *MessageRelay) drain(key serverKey, limit int) []DispatchedMessage {
 	}
 	nowMs := r.now().UnixMilli()
 	out := make([]DispatchedMessage, 0, limit)
+	var expired []model.MessageRecord
 	r.mu.Lock()
 	q := r.queues[key]
 	if q != nil {
 		n := min(limit, len(q.pending))
 		for i := 0; i < n; i++ {
 			msg := q.pending[i]
+			if msg.meta.ExpiresAtMs != 0 && msg.meta.ExpiresAtMs <= nowMs {
+				delete(r.all, msg.key())
+				if record, ok := r.settleLocked(msg, model.MsgStatusExpired, model.MsgFailTTLExpired, 0); ok {
+					expired = append(expired, record)
+				}
+				continue
+			}
 			msg.status = model.MsgStatusDispatched
 			msg.dispatchedAtMs = nowMs
 			msg.dispatchCount++
@@ -333,7 +343,8 @@ func (r *MessageRelay) drain(key serverKey, limit int) []DispatchedMessage {
 				msg.appendHop(nodeBeacon, hopDispatched, nowMs, "")
 			}
 			out = append(out, DispatchedMessage{
-				MessageID: msg.meta.MessageID, MsgType: msg.meta.MsgType,
+				ExpiresAtMs: msg.meta.ExpiresAtMs,
+				MessageID:   msg.meta.MessageID, MsgType: msg.meta.MsgType,
 				SourceServerID: msg.meta.SourceServerID, CorrelationID: msg.meta.CorrelationID,
 				Payload: msg.meta.Payload, PayloadRaw: msg.meta.PayloadRaw, CreatedAtMs: msg.meta.CreatedAtMs,
 				Broadcast: msg.agg != nil,
@@ -342,6 +353,9 @@ func (r *MessageRelay) drain(key serverKey, limit int) []DispatchedMessage {
 		q.pending = q.pending[n:]
 	}
 	r.mu.Unlock()
+	if len(expired) > 0 {
+		r.persist(expired)
+	}
 	return out
 }
 

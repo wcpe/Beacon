@@ -52,6 +52,8 @@ type trustKey struct {
 
 // V2ControlPlaneService 承载第二版身份、namespace 隔离与区服权威写模型。
 type V2ControlPlaneService struct {
+	DirectoryWarmup         *DirectoryWarmup
+	linkReports             *sync.Map
 	db                      *gorm.DB
 	trustSnapshotOwner      *V2ControlPlaneService
 	runtime                 *runtime.Registry
@@ -87,6 +89,7 @@ func (s *V2ControlPlaneService) SetLegacySchedulingService(scheduling *Schedulin
 // NewV2ControlPlaneService 构造第二版控制面服务。
 func NewV2ControlPlaneService(db *gorm.DB) *V2ControlPlaneService {
 	s := &V2ControlPlaneService{
+		linkReports:       &sync.Map{},
 		db:                db,
 		registerMu:        &sync.Mutex{},
 		directoryResyncMu: &sync.Mutex{},
@@ -1439,6 +1442,12 @@ func (s *V2ControlPlaneService) RevokeNamespaceTrust(id uint, reason, operator s
 		trust.RevokeReason = reason
 		if err := tx.Save(&trust).Error; err != nil {
 			return err
+		}
+		if trust.Capability == model.NamespaceTrustCapabilityProxyLink {
+			if err := tx.Model(&model.ProxyLink{}).Where("trust_id = ? AND enabled = ?", trust.ID, true).
+				Updates(map[string]any{"enabled": false, "revision": gorm.Expr("revision + 1")}).Error; err != nil {
+				return err
+			}
 		}
 		return createAudit(tx, model.AuditLog{
 			Operator: operatorOrSystem(operator), Action: model.ActionNamespaceTrustRevoke,

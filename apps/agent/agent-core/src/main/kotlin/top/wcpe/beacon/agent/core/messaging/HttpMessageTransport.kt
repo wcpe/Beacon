@@ -3,6 +3,7 @@ package top.wcpe.beacon.agent.core.messaging
 import top.wcpe.beacon.agent.core.client.BeaconApiClient
 import top.wcpe.beacon.agent.core.client.MessageSendOutcome
 import top.wcpe.beacon.agent.core.client.OutboundMessage
+import top.wcpe.beacon.agent.core.client.prepareIdempotentSend
 import top.wcpe.beacon.agent.core.client.sendMessage
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
 import top.wcpe.beacon.agent.core.transport.JsonCodec
@@ -44,6 +45,20 @@ class HttpMessageTransport(
             throw IllegalStateException(reason, t)
         }
     }
+
+    internal fun prepareIdempotent(
+        id: String,
+        target: String,
+        type: String,
+        payload: Any?,
+        sentAt: Long,
+        deadline: Long,
+    ): () -> Int? =
+        apiClient.prepareIdempotentSend(
+            identity,
+            OutboundMessage(id, type, Message.TARGET_SERVER, target, null, null, payload, sentAt),
+            deadline,
+        )
 
     override fun start() {
         connected = true

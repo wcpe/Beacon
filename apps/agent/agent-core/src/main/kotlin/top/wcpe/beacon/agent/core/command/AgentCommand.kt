@@ -23,6 +23,7 @@ data class AgentCommand(
     val type: String,
     val payload: IngestCommandPayload,
     val deliveryPayload: DeliveryCommandPayload? = null,
+    val deadlineMs: Long = Long.MAX_VALUE,
 ) {
     companion object {
         /** 反向抓取命令类型：抓取 plugins 文本配置回传 ingest（FR-39，见 ADR-0027）。 */
