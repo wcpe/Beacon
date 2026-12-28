@@ -56,8 +56,23 @@ const server = setupServer(
           envName: '生产',
           createdAt: '2026-01-01T00:00:00Z',
         },
+        {
+          id: 2,
+          code: 'prod-2',
+          name: 'prod-2',
+          displayName: '生产命名空间 2',
+          description: '',
+          serverCount: 0,
+          bcClusterCount: 0,
+          activeTrustCount: 0,
+          lifecycle: 'active',
+          effectiveActive: true,
+          envId: 1,
+          envName: '生产',
+          createdAt: '2026-01-01T00:00:00Z',
+        },
       ],
-      total: 1,
+      total: 2,
     }),
   ),
 )
@@ -227,7 +242,7 @@ describe('页眉观测范围选择器', () => {
     // 默认态「全部命名空间」为选中。
     expect(within(menu).getByRole('menuitemradio', { name: /全部命名空间/ })).toHaveAttribute('aria-checked', 'true')
 
-    await userEvent.click(within(menu).getByRole('menuitemradio', { name: /^prod-2/ }))
+    await userEvent.click(within(menu).getByRole('menuitemradio', { name: /prod-2/ }))
 
     // 选具体命名空间后：范围落到该命名空间。
     expect(getObservationScopeSelection()).toMatchObject({ namespaceId: 2 })
@@ -235,7 +250,7 @@ describe('页眉观测范围选择器', () => {
     await userEvent.click((await screen.findAllByRole('button', { name: /环境|命名空间|全部/ }))[1])
     const reopened = await screen.findByRole('menu')
     // 互斥：具体项选中时，「全部命名空间」必须变为未选中。
-    expect(within(reopened).getByRole('menuitemradio', { name: /^prod-2/ })).toHaveAttribute('aria-checked', 'true')
+    expect(within(reopened).getByRole('menuitemradio', { name: /prod-2/ })).toHaveAttribute('aria-checked', 'true')
     expect(within(reopened).getByRole('menuitemradio', { name: /全部命名空间/ })).toHaveAttribute('aria-checked', 'false')
   })
 
