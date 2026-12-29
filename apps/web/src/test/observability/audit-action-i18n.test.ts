@@ -1,22 +1,18 @@
-// 审计动作 i18n 覆盖守护（真源驱动）：以后端 model.Action* 常量为唯一真源，
-// 断言「后端会写入审计的每个 action」在 zh 与 en 两份 locale 里都有非空映射——
+// 审计动作 i18n 覆盖守护：以审计页运行时生成清单为候选集合，
+// 断言每个可筛选动作在 zh 与 en 两份 locale 里都有非空映射——
 // 防审计页动作列 / 详情面板 / 命令面板 / KPI「最高频动作」露出裸 i18n key 或英文枚举。
 //
-// 此前用人工硬编码清单只覆盖 29 个动作，后端新增动作不会让测试变红（漏测严重）；
-// 现改为读 apps/server/internal/model/enums.go 正则提取，新增常量即纳入守护。
-// 「定位并解析 enums.go」的逻辑抽到 ./enums-source，与动作清单同源守护（audit-actions-source.test.ts）共用。
+// 候选集合直接来自应用生成物，并由审计筛选器运行时逐项渲染测试覆盖，避免测试读取仓库源码。
 import i18next, { type TFunction } from 'i18next'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { observability } from '../../i18n/observability'
 import { observability as enObservability } from '../../i18n/en/observability'
-import { ENUMS_GO_PATH, readBackendActions } from './enums-source'
+import { AUDIT_ACTIONS } from '../../pages/audits/audit-actions.generated'
 
 /** 审计 action i18n key 前缀（与 features/observability/audit-action-label.ts 保持一致） */
 const ACTION_KEY_PREFIX = 'observability.audits.action'
 
-/** 后端全部审计动作字面值（真源：model.Action* = "..."） */
-const BACKEND_ACTIONS = readBackendActions()
 const zhActionMap: Record<string, string> = observability.audits.action
 const enActionMap: Record<string, string> = enObservability.audits.action
 
@@ -39,18 +35,23 @@ beforeAll(async () => {
   tEn = instance.getFixedT('en')
 })
 
-describe('审计动作真源（enums.go）提取', () => {
-  it('真源可读且动作数量在合理量级（防正则失效导致守护空转）', () => {
-    expect(ENUMS_GO_PATH).toContain('enums.go')
-    // 下限 50：远低于当前真实值（配置交付动作随域下线后为 98），但足以在正则 / 路径失配时立刻变红
-    expect(BACKEND_ACTIONS.length).toBeGreaterThan(50)
-    expect(new Set(BACKEND_ACTIONS).size).toBe(BACKEND_ACTIONS.length)
+describe('审计动作运行时清单', () => {
+  it('生成动作清单有足够覆盖且没有重复值', () => {
+    expect(AUDIT_ACTIONS.length).toBeGreaterThan(50)
+    expect(new Set(AUDIT_ACTIONS).size).toBe(AUDIT_ACTIONS.length)
+  })
+
+  it('同一前缀的动作在筛选清单中连续排列', () => {
+    const prefixes = AUDIT_ACTIONS.map((action) => action.split('.')[0])
+    const groups = prefixes.filter((prefix, index) => prefix !== prefixes[index - 1])
+    expect(groups.length).toBeGreaterThan(10)
+    expect(groups).toEqual([...new Set(prefixes)])
   })
 })
 
-describe('审计动作 zh 映射覆盖真源', () => {
-  it('后端每个 Action 都有非空中文映射（缺一条即列出全部差集）', () => {
-    const missing = BACKEND_ACTIONS.filter((action) => !zhActionMap[action])
+describe('审计动作 zh 映射覆盖筛选清单', () => {
+  it('每个可筛选动作都有非空中文映射（缺一条即列出全部差集）', () => {
+    const missing = AUDIT_ACTIONS.filter((action) => !zhActionMap[action])
     expect(
       missing,
       `以下审计动作缺 observability.audits.action 中文映射——审计页动作列 / KPI 最高频动作会显裸 key：\n${missing.join('\n')}`,
@@ -58,9 +59,9 @@ describe('审计动作 zh 映射覆盖真源', () => {
   })
 })
 
-describe('审计动作 en 映射覆盖真源', () => {
-  it('后端每个 Action 都有非空英文映射（缺失会回退中文，造成中英混排）', () => {
-    const missing = BACKEND_ACTIONS.filter((action) => !enActionMap[action])
+describe('审计动作 en 映射覆盖筛选清单', () => {
+  it('每个可筛选动作都有非空英文映射（缺失会回退中文，造成中英混排）', () => {
+    const missing = AUDIT_ACTIONS.filter((action) => !enActionMap[action])
     expect(
       missing,
       `以下审计动作缺 en observability.audits.action 映射（回退 zh-CN 造成中英混排）：\n${missing.join('\n')}`,
@@ -77,9 +78,9 @@ describe('审计动作 en 映射覆盖真源', () => {
 describe('含点号 action 键在 i18next 下解析正确', () => {
   // 点号 key 极易被拆成对象路径（如 instance 下的 register）：必须用真实 t() 取一次值验证，
   // 只读对象只能证明数据在，不能证明运行时取得到。
-  const dottedActions = BACKEND_ACTIONS.filter((action) => action.includes('.'))
+  const dottedActions = AUDIT_ACTIONS.filter((action) => action.includes('.'))
 
-  it('真源中存在含点号动作（否则本组用例空转）', () => {
+  it('筛选清单中存在含点号动作（否则本组用例空转）', () => {
     expect(dottedActions.length).toBeGreaterThan(50)
   })
 

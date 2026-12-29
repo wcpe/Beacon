@@ -11,6 +11,7 @@
 //   node scripts/gen-audit-actions.mjs          # 重写生成物
 //   node scripts/gen-audit-actions.mjs --check  # 只校验：生成物落后于 enums.go 时退出码 1（供 CI / 本地自查）
 
+import { deepStrictEqual } from 'node:assert'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,19 +21,17 @@ const repoRoot = resolve(here, '..')
 const enumsPath = resolve(repoRoot, 'apps/server/internal/model/enums.go')
 const outPath = resolve(repoRoot, 'apps/web/src/pages/audits/audit-actions.generated.ts')
 
-// 与 apps/web/src/test/observability 的守护测试同一正则：行首（允许缩进）的 Action* = "字面值"。
-// 显式类型标注（如 `ActionFoo ActionKind = "x"`）是 Go 合法且常见的写法，故可选地容忍一个类型名；
-// 两边正则必须逐字一致，否则生成与校验口径不同会让漂移静默通过。
+// 同时支持 ActionFoo = "x" 和带显式类型的 ActionFoo ActionKind = "x"。
 const ACTION_PATTERN = /^\s*Action[A-Za-z0-9_]*\s+(?:[A-Za-z0-9_.[\]]+\s+)?=\s*"([^"]+)"/gm
 
-/** 从 enums.go 提取全部审计动作字面值（去重，保持声明顺序） */
+/** 从 enums.go 提取全部审计动作字面值（拒绝重复值，保持声明顺序） */
 function readBackendActions() {
   const source = readFileSync(enumsPath, 'utf8')
   const seen = new Set()
   const actions = []
   for (const match of source.matchAll(ACTION_PATTERN)) {
     const action = match[1]
-    if (seen.has(action)) continue
+    if (seen.has(action)) throw new Error(`审计动作重复声明：${action}`)
     seen.add(action)
     actions.push(action)
   }
@@ -80,10 +79,14 @@ ${body}
 `
 }
 
-const actions = groupByPrefix(readBackendActions())
+const declared = readBackendActions()
+const actions = groupByPrefix(declared)
 const next = render(actions)
 
 if (process.argv.includes('--check')) {
+  // 独立核对已解析的声明顺序，防止生成器错误排序后重新生成仍通过校验。
+  const expected = [...Map.groupBy(declared, prefixOf).values()].flat()
+  deepStrictEqual(actions, expected, '审计动作分组或组内声明顺序有误')
   let current = ''
   try {
     current = readFileSync(outPath, 'utf8')

@@ -1,11 +1,13 @@
 package top.wcpe.beacon.agent.velocity
 
 import com.velocitypowered.api.plugin.Plugin
+import ninja.leaping.configurate.gson.GsonConfigurationLoader
+import ninja.leaping.configurate.yaml.YAMLConfigurationLoader
 import java.io.File
 import java.net.URLClassLoader
+import java.util.Properties
 import java.util.jar.JarFile
 import kotlin.test.Test
-import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -24,19 +26,36 @@ class VelocityPluginJarTest {
         assertEquals("beaconagentproxy", annotation.id)
         assertEquals("BeaconAgentProxy", annotation.name)
         JarFile(jar).use { z ->
-            val desc = z.getInputStream(z.getJarEntry("velocity-plugin.json")).bufferedReader().use { it.readText() }
-            val values = mapOf("id" to annotation.id, "main" to main, "name" to annotation.name, "version" to annotation.version)
-            values.forEach { (key, value) -> assertContains(desc, Regex("\"$key\"\\s*:\\s*\"${Regex.escape(value)}\"")) }
-            val template = z.getInputStream(z.getJarEntry("config.yml")).bufferedReader().use { it.readText() }
-            assertContains(template, "<NAMESPACE_ACCESS_TOKEN>")
-            assertContains(template, "<CONTROL_PLANE_URL>")
+            // 通过 TabooLib 的配置运行时解析成结构化对象，验证成品契约，
+            // 不把 JSON/YAML 当源码做文本或正则扫描。
+            val descriptor =
+                z.getInputStream(requireNotNull(z.getJarEntry("velocity-plugin.json"))).use {
+                    GsonConfigurationLoader.builder().setSource { it.bufferedReader() }.build().load()
+                }
+            assertEquals(annotation.id, descriptor.getNode("id").getString())
+            assertEquals(annotation.name, descriptor.getNode("name").getString())
+            assertEquals(main, descriptor.getNode("main").getString())
+            assertEquals(annotation.version, descriptor.getNode("version").getString())
+
+            val config =
+                z.getInputStream(requireNotNull(z.getJarEntry("config.yml"))).use {
+                    YAMLConfigurationLoader.builder().setSource { it.bufferedReader() }.build().load()
+                }
+            assertEquals(
+                listOf("<CONTROL_PLANE_URL>"),
+                config.getNode("beacon", "endpoints").getChildrenList().map { it.getString() },
+            )
+            assertEquals("<NAMESPACE_ACCESS_TOKEN>", config.getNode("beacon", "bootstrap-token").getString())
+
             val classes = z.entries().asSequence().map { it.name }.toList()
             val shared = listOf("api/BeaconAgentProvider", "api/BeaconAgent", "kit/BeaconAccess", "kit/BeaconSubscription")
             shared.forEach { path -> assertEquals(1, classes.count { it == "top/wcpe/beacon/agent/$path.class" }) }
             val excluded = listOf("com/velocitypowered/", "net/md_5/", "top/wcpe/beacon/agent/bungee/", "kotlin/")
             assertFalse(classes.any { name -> excluded.any(name::startsWith) })
-            val env = z.getInputStream(z.getJarEntry("META-INF/taboolib/env.properties")).bufferedReader().use { it.readText() }
-            assertContains(env, "enable-isolated-classloader=false")
+
+            val env = Properties()
+            z.getInputStream(requireNotNull(z.getJarEntry("META-INF/taboolib/env.properties"))).use(env::load)
+            assertEquals("false", env.getProperty("enable-isolated-classloader"))
         }
     }
 }

@@ -24,6 +24,7 @@ dependencies {
     // 而 paper-api 1.20.4 要求 JVM 17+，会被 Gradle 的兼容性校验直接拒绝。
     // 探针只用到 Bukkit 最基础的 API（事件订阅 / shutdown / chat），1.16.5 的位置与签名在 1.20 上同样成立。
     compileOnly("org.spigotmc:spigot-api:1.16.5-R0.1-SNAPSHOT")
+    testImplementation(kotlin("test"))
 }
 
 taboolib {
@@ -106,6 +107,26 @@ val proxyE2eJar =
         .file("libs/BeaconE2EProxy-$beaconVersion.jar").get().asFile.absolutePath
 val backendTemplate = layout.projectDirectory.dir("src/e2e-templates/backend").asFile.absolutePath
 val proxyTemplate = layout.projectDirectory.dir("src/e2e-templates/proxy").asFile.absolutePath
+
+// 与下方真机任务使用同一组模板和重定位后的插件，普通 test 无需启动服务器。
+tasks.processTestResources {
+    from(backendTemplate) {
+        include("env.properties")
+        into("backend")
+    }
+    from(proxyTemplate) {
+        include("env.properties")
+        into("proxy")
+    }
+}
+
+tasks.test {
+    useJUnitPlatform()
+    dependsOn(":agent-bukkit:taboolibMainTask", ":agent-bungee:taboolibMainTask")
+    inputs.files(backendAgentJar, proxyAgentJar)
+    systemProperty("beacon.bukkit.jar", backendAgentJar)
+    systemProperty("beacon.bungee.jar", proxyAgentJar)
+}
 
 mcTestkit {
     backend("backend") {

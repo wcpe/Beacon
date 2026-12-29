@@ -268,7 +268,9 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     await screen.findByText('beacon.topology.servers.assign')
 
     // 工具名精确匹配（含成功与被拒各一行）
-    await user.type(screen.getByLabelText('工具名'), 'beacon.approvals.approve')
+    // 每次输入都会重查列表。一次粘贴完整筛选值，避免为每个字符发起无关的请求。
+    await user.click(screen.getByLabelText('工具名'))
+    await user.paste('beacon.approvals.approve')
     await waitFor(() => {
       expect(dataRows()).toHaveLength(2)
     })
@@ -278,7 +280,8 @@ describe('/mcp-invocations MCP 工具调用流水页', () => {
     })
 
     // 客户端 ID（第三个 mock 客户端共 5 行）
-    await user.type(screen.getByLabelText('客户端 ID'), 'mcp_4e8b2a17c93d05f6ab73')
+    await user.click(screen.getByLabelText('客户端 ID'))
+    await user.paste('mcp_4e8b2a17c93d05f6ab73')
     await waitFor(() => {
       expect(dataRows()).toHaveLength(5)
     })
