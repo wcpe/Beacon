@@ -70,6 +70,10 @@ export const enCommon = {
     scopeLabel: 'Environment and namespace',
     environmentGroup: 'Environment',
     namespaceGroup: 'Namespace',
+    loading: 'Loading available scopes…',
+    noEnvironments: 'No environments available',
+    noNamespaces: 'No namespaces available',
+    noMatches: 'No matching scopes',
     emptyNote: 'This environment has no mapped namespaces; observation pages will show an empty state.',
     invalidRangeAria: 'Observation scope is invalid; please reselect an environment',
     // 审批页页眉的静态范围标记：审批是全局闸门，不继承观测范围
