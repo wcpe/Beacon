@@ -23,6 +23,7 @@ object BeaconAgentCommand {
     fun register(
         lifecycle: AgentLifecycle,
         adapter: PlatformAdapter,
+        messagingStatus: () -> String,
     ) {
         command("beacon", permission = "beacon.admin") {
             literal("status", description = "查看 agent 接入与有效配置状态") {
@@ -30,6 +31,7 @@ object BeaconAgentCommand {
                     // status 读内存快照，开销极小，可直接回；为统一仍下沉异步。
                     adapter.runAsync {
                         OpsCommandText.statusLines(lifecycle.snapshot()).forEach { sender.sendMessage(it) }
+                        sender.sendMessage(messagingStatus())
                     }
                 }
             }

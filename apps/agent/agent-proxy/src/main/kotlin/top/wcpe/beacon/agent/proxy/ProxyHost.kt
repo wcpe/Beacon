@@ -5,6 +5,7 @@ import top.wcpe.beacon.agent.core.identity.AgentCredentialsStore
 import top.wcpe.beacon.agent.core.identity.ProxyListenerEndpoint
 import top.wcpe.beacon.agent.core.lifecycle.AgentLifecycle
 import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRunner
+import top.wcpe.beacon.agent.core.messaging.PluginMessageLink
 import top.wcpe.beacon.agent.core.platform.PlatformAdapter
 import top.wcpe.beacon.agent.core.proxy.InitialLobbyRouter
 import top.wcpe.beacon.agent.core.proxy.ManagedDirectorySnapshot
@@ -19,6 +20,8 @@ internal interface ProxyHost<D : ProxyServerDirectory> {
     fun listeners(): List<ProxyListenerEndpoint>
 
     fun newDirectory(): D
+
+    fun pluginMessageLink(directory: D): PluginMessageLink? = null
 
     fun onlineCount(): Int
 
@@ -52,4 +55,6 @@ internal class ProxyOperations(
     val lifecycle: AgentLifecycle,
     val adapter: PlatformAdapter,
     val snapshot: () -> ManagedDirectorySnapshot,
+    val reload: ProxyReload,
+    val messagingStatus: () -> String,
 )

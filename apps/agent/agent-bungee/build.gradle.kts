@@ -32,6 +32,9 @@ val shadowed: Configuration by configurations.creating {
 }
 
 dependencies {
+    // 与 Basic 配置模块共用它加载的 YAML 解析器，避免代理 API 的类路径差异。
+    compileOnly("org.yaml:snakeyaml:2.6")
+    testImplementation("org.yaml:snakeyaml:2.6")
     // 本工程模块：核心 + 适配器 + 对外 API + 便捷接入 kit，全部打进 jar（agent 自有代码）。
     // kit 必须随 api 一并打包，否则下游 compileOnly kit 运行期 NoClassDefFound。
     shadowed(project(":agent-core"))
@@ -84,6 +87,7 @@ taboolib {
     // 第三方库本身不打包（@RuntimeDependencies 运行期下载），但仍打包期 relocate：把 agent 自身字节码里
     // 对 okhttp3/okio/kotlinx.serialization 的引用重写到 top.wcpe.beacon.agent.lib.* —— 与运行期下载时的
     // relocate 目标一致，运行期下载的库即落到同一隔离命名空间，彼此及与 agent 互相可见。
+    relocate("org.yaml.snakeyaml", "org.yaml.snakeyaml_2_6")
     relocate("okhttp3", "${project.group}.lib.okhttp3")
     relocate("okio", "${project.group}.lib.okio")
     relocate("kotlinx.serialization", "${project.group}.lib.kotlinx.serialization")

@@ -1,3 +1,6 @@
+import java.security.SecureRandom
+import java.util.Base64
+
 // agent-adapters：唯一碰具体库的模块。实现 core 定义的 HttpTransport / JsonCodec 接口。
 // OkHttpTransport（HTTP）+ KotlinxJsonCodec（JSON 泛型树 ↔ 文本）。
 plugins {
@@ -27,4 +30,8 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // 仅本地回环测试进程持有该临时密钥，避免依赖任何实际环境凭据。
+    doFirst {
+        environment("BEACON_PM_TEST_HTTP_LINK", Base64.getEncoder().encodeToString(ByteArray(32).also(SecureRandom()::nextBytes)))
+    }
 }

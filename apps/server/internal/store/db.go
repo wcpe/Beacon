@@ -101,6 +101,13 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 		&model.LobbyCluster{},
 		&model.SharedPool{},
 		&model.Server{},
+		&model.TopologyRevision{},
+		&model.RouteGroup{},
+		&model.RouteGroupZone{},
+		&model.TopologyPool{},
+		&model.TopologyPoolMember{},
+		&model.TopologyRoute{},
+		&model.TopologyRouteProxy{},
 		&model.AgentIdentity{},
 		&model.ServerTag{},
 		&model.AgentEndpoint{},
@@ -118,6 +125,10 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 		return nil, fmt.Errorf("自动迁移表结构失败: %w", err)
 	}
 	if err := backfillStableBusinessNames(bootDB); err != nil {
+		return nil, err
+	}
+	// 旧库先从 name 补齐 code，才能一次回填稳定身份。
+	if err := backfillStableZoneIDs(bootDB); err != nil {
 		return nil, err
 	}
 	if err := dropLegacyDisplayNameUniqueIndexes(bootDB); err != nil {
@@ -147,6 +158,16 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+func backfillStableZoneIDs(db *gorm.DB) error {
+	result := db.Model(&model.Zone{}).
+		Where("stable_id = '' OR stable_id IS NULL").
+		UpdateColumn("stable_id", gorm.Expr("code"))
+	if result.Error != nil {
+		return fmt.Errorf("回填 zone stable_id 失败: %w", result.Error)
+	}
+	return nil
 }
 
 // backfillStableBusinessNames 为新增稳定标识 / 展示名字段做可重入回填。

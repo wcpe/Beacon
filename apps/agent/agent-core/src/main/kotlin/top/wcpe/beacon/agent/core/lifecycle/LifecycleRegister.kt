@@ -23,21 +23,32 @@ internal fun AgentLifecycle.triggerReregister() {
 }
 
 /**
- * 注册单飞入口：CAS 抢占注册门，抢到且代未过期才执行注册；否则 no-op。
+ * 注册单飞入口：旧代作废。若注册正在收尾，保留最新请求，避免旧循环失效后无人重新接入。
  *
  * 单飞门 [registering] 保证任意时刻只有一条 register→loops 在飞；
  * [registerGen] 保证延迟退避重试携带的旧代在新接入发起后自我作废。
  */
 internal fun AgentLifecycle.beginRegister(gen: Int) {
-    if (!running.get()) return
-    // 抢不到门：已有一条注册在飞，本次直接放弃（单飞）。
-    if (!registering.compareAndSet(false, true)) return
-    // 抢到门后再校验代：本次触发已被更新的代取代（如刚发起过更晚的 reconnect）→ 释放门作废。
-    if (gen != registerGen.get() || !running.get()) {
-        registering.set(false)
-        return
+    synchronized(registering) {
+        if (!running.get() || gen != registerGen.get()) return
+        if (!registering.compareAndSet(false, true)) {
+            queuedRegisterGen = gen
+            return
+        }
+        queuedRegisterGen = null
     }
     doRegister()
+}
+
+/** 返回是否有新接入请求接管。旧代不再另外安排退避重试。 */
+private fun AgentLifecycle.releaseRegistration(): Boolean {
+    val queued =
+        synchronized(registering) {
+            registering.set(false)
+            queuedRegisterGen.also { queuedRegisterGen = null }
+        } ?: return false
+    if (running.get() && queued == registerGen.get()) adapter.runAsync { beginRegister(queued) }
+    return true
 }
 
 internal fun AgentLifecycle.doRegister() {
@@ -120,8 +131,6 @@ internal fun AgentLifecycle.onRegisterSuccess(result: RegisterResult) {
         startFileTreePollLoop()
         startOverridePollLoop()
     }
-    // 循环已启，本次注册收尾，释放单飞门。
-    registering.set(false)
     // 首次注册成功放行就绪等待者（countDown 幂等，后续注册无副作用）。
     firstRegisterLatch.countDown()
     registeredListeners.forEach { listener ->
@@ -131,6 +140,7 @@ internal fun AgentLifecycle.onRegisterSuccess(result: RegisterResult) {
             adapter.warn("注册成功监听器执行失败：${e.message}")
         }
     }
+    releaseRegistration()
 }
 
 /** 进降级态并退避后重试注册（保留快照、不阻断玩家）。 */
@@ -138,8 +148,7 @@ internal fun AgentLifecycle.degradeAndRetryRegister() {
     state.set(AgentState.DEGRADED)
     // 先记下本次注册所属的代，释放单飞门，再安排延迟重试（重试 fire 时按此代校验，过期则作废）。
     val gen = registerGen.get()
-    registering.set(false)
-    if (!running.get()) return
+    if (releaseRegistration() || !running.get()) return
     val delay = registerBackoff.nextDelayMs()
     adapter.runAsyncDelayed(delay) { beginRegister(gen) }
 }
@@ -165,7 +174,6 @@ internal fun AgentLifecycle.enterOfflineAndProbe() {
     }
     // 记下本次注册所属代，释放单飞门，再按大间隔安排一次降频探测（fire 时按此代校验，过期则作废）。
     val gen = registerGen.get()
-    registering.set(false)
-    if (!running.get()) return
+    if (releaseRegistration() || !running.get()) return
     adapter.runAsyncDelayed(settings.offlineProbeIntervalMs) { beginRegister(gen) }
 }

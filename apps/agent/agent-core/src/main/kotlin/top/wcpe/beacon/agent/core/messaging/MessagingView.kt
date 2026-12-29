@@ -59,8 +59,16 @@ class MessagingView(private val bus: MessageBus) : Messaging {
         topic: String,
         handler: TopicHandler,
     ): ListenerHandle {
-        bus.subscribe(topic) { message -> handler.handle(topic, message.payload) }
-        return ListenerHandle { bus.unsubscribe(topic) }
+        val registered: (Message) -> Unit = { message -> handler.handle(topic, message.payload) }
+        bus.subscribe(topic, registered)
+        return ListenerHandle {
+            // 按本次注册的回调注销，避免旧句柄在新订阅生效后撤掉传输层的同名主题。
+            bus.topicHandlers.computeIfPresent(topic) { _, current ->
+                if (current !== registered) return@computeIfPresent current
+                bus.transport.unsubscribeTopic(topic)
+                null
+            }
+        }
     }
 
     override fun sendToPlayer(
@@ -75,9 +83,9 @@ class MessagingView(private val bus: MessageBus) : Messaging {
         type: String,
         handler: MessageHandler,
     ): ListenerHandle {
-        bus.on(type) { context -> handler.handle(ContextIncomingMessage(context)) }
-        // 注销 = 注册一个忽略一切的空处理器（覆盖前者）。core 不暴露移除单 type 的 API，保持简单。
-        return ListenerHandle { bus.on(type) { } }
+        val registered: (MessageContext) -> Unit = { context -> handler.handle(ContextIncomingMessage(context)) }
+        bus.on(type, registered)
+        return ListenerHandle { bus.typeHandlers.remove(type, registered) }
     }
 
     /** 把 MessageContext 适配为 Java API 的 IncomingMessage。 */

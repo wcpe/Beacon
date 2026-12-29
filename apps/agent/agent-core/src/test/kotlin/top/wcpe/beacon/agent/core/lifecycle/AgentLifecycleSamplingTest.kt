@@ -12,7 +12,11 @@ import top.wcpe.beacon.agent.core.settings.OverrideSettings
 import top.wcpe.beacon.agent.core.testutil.CannedJsonCodec
 import top.wcpe.beacon.agent.core.testutil.FakeBeaconBackend
 import top.wcpe.beacon.agent.core.testutil.ThreadPoolPlatformAdapter
+import top.wcpe.beacon.agent.core.transport.HttpRequest
+import top.wcpe.beacon.agent.core.transport.HttpResponse
+import top.wcpe.beacon.agent.core.transport.HttpTransport
 import top.wcpe.beacon.agent.core.transport.JsonCodec
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
@@ -61,8 +65,11 @@ class AgentLifecycleSamplingTest {
     private val fixedMetrics =
         RuntimeMetrics(playerCount = 7, tps = 19.5, memUsed = 256L * 1024 * 1024, memMax = 512L * 1024 * 1024, cpuLoad = 0.4)
 
-    private fun newLifecycle(codec: JsonCodec): AgentLifecycle {
-        val apiClient = BeaconApiClient(backend, codec, settings())
+    private fun newLifecycle(
+        codec: JsonCodec,
+        transport: HttpTransport = backend,
+    ): AgentLifecycle {
+        val apiClient = BeaconApiClient(transport, codec, settings())
         val applier = ConfigApplier(store, null, adapter)
         return AgentLifecycle(
             identity(),
@@ -108,27 +115,20 @@ class AgentLifecycleSamplingTest {
 
     @Test
     fun `断连保留缓冲恢复后一次补报积压多桶`() {
-        val codec = BatchCapturingCodec()
+        val reports = ObservedBatches(backend)
         // 断连：v2 指标端点先返 500。
         backend.metricsReportStatus = 500
-        val lifecycle = newLifecycle(codec)
+        val lifecycle = newLifecycle(BatchSizeCodec(), reports)
         lifecycle.enableMetricsSampling(sampleIntervalMs = 25, batchReportIntervalMs = 50, bucketMs = 100)
         lifecycle.bootstrapWithSnapshotThenConnect()
 
-        // 断连期：多次上报被拒（500），样本在缓冲积压不丢（未 ack）。等约半秒让 ≥4 个 100ms 桶闭合。
-        waitUntil(4000) { backend.metricsReportCalls.get() >= 2 }
-        assertTrue(backend.metricsReportCalls.get() >= 2, "断连期应按固定节奏重试上报")
-        Thread.sleep(500)
+        assertTrue(reports.attempts.await(4, TimeUnit.SECONDS), "断连期应重试上报")
+        assertTrue(reports.rejectedBacklog.await(4, TimeUnit.SECONDS), "至少两个已闭合桶应由同一失败批上报")
 
-        // 只观察恢复后的批：清空捕获再恢复，确保 max 反映的是 202 成功批而非断连期失败批。
-        codec.maxSamplesInBatch.set(0)
-        // 恢复：端点返 202，下一批把积压的多个已闭合桶一次补报。
+        // 编码与接收之间可能跨越恢复时刻。以同一 HTTP 请求及其真实响应配对，不重置编码器上的计数。
         backend.metricsReportStatus = 202
-        waitUntil(4000) { codec.maxSamplesInBatch.get() >= 2 }
-        assertTrue(
-            codec.maxSamplesInBatch.get() >= 2,
-            "恢复后应一次批补报断连期积压的多个已闭合桶（实测最大批含 ${codec.maxSamplesInBatch.get()} 桶）",
-        )
+        assertTrue(reports.accepted.await(4, TimeUnit.SECONDS), "恢复后应收到成功批")
+        assertTrue(reports.firstAcceptedSize.get() >= 2, "首次成功上报必须包含断连期间积压的多个桶")
     }
 
     @Test
@@ -161,25 +161,30 @@ class AgentLifecycleSamplingTest {
     }
 }
 
-/**
- * 测试用 codec：解析复用 [CannedJsonCodec]，encode 捕获 v2 指标批报文（含 samples + agentTimeMs 键）的
- * 最大 samples 桶数——用于断言「断连恢复后一次批补报多桶」。
- */
-private class BatchCapturingCodec : JsonCodec {
-    private val canned = CannedJsonCodec()
-
-    /** 历次批报文中 samples 列表的最大长度（桶数）。 */
-    val maxSamplesInBatch = AtomicInteger(0)
-
+/** 此测试的假后端只需知道每个指标批的桶数。 */
+private class BatchSizeCodec(private val canned: JsonCodec = CannedJsonCodec()) : JsonCodec by canned {
     override fun encode(value: Any?): String {
-        if (value is Map<*, *> && value.containsKey("samples") && value.containsKey("agentTimeMs")) {
-            val samples = value["samples"] as? List<*>
-            if (samples != null) {
-                maxSamplesInBatch.updateAndGet { if (samples.size > it) samples.size else it }
-            }
+        if (value is Map<*, *> && "agentTimeMs" in value) {
+            (value["samples"] as? List<*>)?.let { return it.size.toString() }
         }
         return canned.encode(value)
     }
+}
 
-    override fun decode(json: String): Any? = canned.decode(json)
+private class ObservedBatches(private val backend: HttpTransport) : HttpTransport {
+    val attempts = CountDownLatch(2)
+    val rejectedBacklog = CountDownLatch(1)
+    val accepted = CountDownLatch(1)
+    val firstAcceptedSize = AtomicInteger(-1)
+
+    override fun execute(request: HttpRequest): HttpResponse {
+        val response = backend.execute(request)
+        if (request.url.endsWith("/metrics/report")) {
+            attempts.countDown()
+            val size = requireNotNull(request.body).toInt()
+            if (response.statusCode == 500 && size >= 2) rejectedBacklog.countDown()
+            if (response.statusCode == 202 && firstAcceptedSize.compareAndSet(-1, size)) accepted.countDown()
+        }
+        return response
+    }
 }

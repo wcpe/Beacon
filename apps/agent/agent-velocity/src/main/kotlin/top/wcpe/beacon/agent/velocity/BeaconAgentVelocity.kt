@@ -18,6 +18,7 @@ import taboolib.platform.VelocityPlugin
 import top.wcpe.beacon.agent.core.identity.AgentCredentialsStore
 import top.wcpe.beacon.agent.core.identity.ProxyListenerEndpoint
 import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRunner
+import top.wcpe.beacon.agent.core.messaging.PluginMessageLink
 import top.wcpe.beacon.agent.proxy.ProxyHost
 import top.wcpe.beacon.agent.proxy.ProxyRuntime
 import top.wcpe.beacon.agent.proxy.ProxySession
@@ -54,6 +55,9 @@ internal object BeaconAgentVelocity : Plugin(), ProxyHost<VelocityServerDirector
     override fun listeners() = proxy.boundAddress.let { listOf(ProxyListenerEndpoint(it.hostString, it.port, 0)) }
 
     override fun newDirectory() = VelocityServerDirectory(proxy)
+
+    override fun pluginMessageLink(directory: VelocityServerDirectory): PluginMessageLink =
+        VelocityPluginMessageLink(proxy, VelocityPlugin.getInstance(), directory)
 
     override fun onlineCount() = proxy.playerCount
 

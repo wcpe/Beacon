@@ -141,9 +141,12 @@ func (r Region) MarshalJSON() ([]byte, error) {
 
 // Zone 是小区，隶属于一个大区。
 type Zone struct {
-	ID          uint      `gorm:"primaryKey;autoIncrement" json:"id"`
-	RegionID    uint      `gorm:"column:region_id;not null;uniqueIndex:uk_zone_code,priority:1;index" json:"regionId"`
-	Code        string    `gorm:"column:code;size:64;uniqueIndex:uk_zone_code,priority:2" json:"code"`
+	ID       uint   `gorm:"primaryKey;autoIncrement" json:"id"`
+	RegionID uint   `gorm:"column:region_id;not null;uniqueIndex:uk_zone_code,priority:1;index" json:"regionId"`
+	Code     string `gorm:"column:code;size:64;uniqueIndex:uk_zone_code,priority:2" json:"code"`
+	// StableID 是声明式拓扑中的不可变小区身份。Code 可用于展示和路由引用，StableID
+	// 在合区/拆区时保持不变，避免 CoreLib zoneId 随虚拟大区变化。
+	StableID    string    `gorm:"column:stable_id;size:128;index" json:"stableId"`
 	Name        string    `gorm:"column:name;size:64;not null" json:"name"`
 	DisplayName string    `gorm:"-" json:"displayName"`
 	Description string    `gorm:"column:description;size:255" json:"description"`
@@ -165,6 +168,7 @@ func (z *Zone) BeforeSave(*gorm.DB) error {
 
 func (z Zone) MarshalJSON() ([]byte, error) {
 	type view struct {
+		StableID    string    `json:"stableId,omitempty"`
 		ID          uint      `json:"id"`
 		RegionID    uint      `json:"regionId"`
 		Name        string    `json:"name"`
@@ -174,7 +178,7 @@ func (z Zone) MarshalJSON() ([]byte, error) {
 		CreatedAt   time.Time `json:"createdAt"`
 		UpdatedAt   time.Time `json:"updatedAt"`
 	}
-	return json.Marshal(view{ID: z.ID, RegionID: z.RegionID, Name: z.Code, Code: z.Code, DisplayName: z.Name, Description: z.Description, CreatedAt: z.CreatedAt, UpdatedAt: z.UpdatedAt})
+	return json.Marshal(view{ID: z.ID, StableID: z.StableID, RegionID: z.RegionID, Name: z.Code, Code: z.Code, DisplayName: z.Name, Description: z.Description, CreatedAt: z.CreatedAt, UpdatedAt: z.UpdatedAt})
 }
 
 // LobbyCluster 是 namespace 唯一的全局大厅集群。

@@ -35,6 +35,7 @@ data class StreamRequest(
     val url: String,
     val headers: Map<String, String>,
     val readTimeoutMs: Long,
+    val cancellation: HttpCancellation? = null,
 )
 
 /**

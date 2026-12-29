@@ -49,7 +49,9 @@ class OkHttpTransport(
             else -> throw IllegalArgumentException("不支持的 HTTP 方法：${request.method}")
         }
 
-        perCall.newCall(builder.build()).execute().use { resp ->
+        val call = perCall.newCall(builder.build())
+        request.cancellation?.bind(call::cancel)
+        call.execute().use { resp ->
             val text = resp.body?.string() ?: ""
             return HttpResponse(
                 statusCode = resp.code,

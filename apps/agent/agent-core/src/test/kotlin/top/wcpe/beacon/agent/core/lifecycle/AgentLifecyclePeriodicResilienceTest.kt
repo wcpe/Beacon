@@ -4,17 +4,24 @@ import top.wcpe.beacon.agent.core.client.BeaconApiClient
 import top.wcpe.beacon.agent.core.config.ConfigApplier
 import top.wcpe.beacon.agent.core.config.EffectiveConfigStore
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
+import top.wcpe.beacon.agent.core.platform.PlatformAdapter
 import top.wcpe.beacon.agent.core.settings.AgentSettings
 import top.wcpe.beacon.agent.core.settings.BackoffSettings
 import top.wcpe.beacon.agent.core.settings.FileTreeSettings
 import top.wcpe.beacon.agent.core.settings.OverrideSettings
+import top.wcpe.beacon.agent.core.testsupport.ManualAsyncAdapter
 import top.wcpe.beacon.agent.core.testutil.CannedJsonCodec
 import top.wcpe.beacon.agent.core.testutil.FakeBeaconBackend
 import top.wcpe.beacon.agent.core.testutil.ThreadPoolPlatformAdapter
+import top.wcpe.beacon.agent.core.transport.HttpRequest
+import top.wcpe.beacon.agent.core.transport.HttpResponse
+import top.wcpe.beacon.agent.core.transport.HttpTransport
 import top.wcpe.beacon.agent.core.transport.JsonCodec
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** 验证周期心跳和指标上报遇到单次运行时异常后仍能继续续杯。 */
@@ -49,12 +56,15 @@ class AgentLifecyclePeriodicResilienceTest {
             override = OverrideSettings(commandWhitelist = emptySet(), backupDirName = "override-backup"),
         )
 
-    private fun newLifecycle(): AgentLifecycle {
+    private fun newLifecycle(
+        platform: PlatformAdapter = adapter,
+        transport: HttpTransport = backend,
+    ): AgentLifecycle {
         val codec = FastRegisterCodec()
-        val apiClient = BeaconApiClient(backend, codec, settings())
+        val apiClient = BeaconApiClient(transport, codec, settings())
         val store = EffectiveConfigStore()
-        val applier = ConfigApplier(store, null, adapter)
-        return AgentLifecycle(identity(), settings(), adapter, apiClient, store, applier, null)
+        val applier = ConfigApplier(store, null, platform)
+        return AgentLifecycle(identity(), settings(), platform, apiClient, store, applier, null)
     }
 
     @AfterTest
@@ -90,6 +100,65 @@ class AgentLifecyclePeriodicResilienceTest {
             "首次指标上报异常后仍应按周期重试，实际调用 ${backend.reportCalls.get()} 次",
         )
         lifecycle.shutdown()
+    }
+
+    @Test
+    fun `平台拒绝排队不应被当作心跳异常而二次提交`() {
+        val manual = ManualAsyncAdapter()
+        var submissions = 0
+        val rejecting =
+            object : PlatformAdapter by manual {
+                override fun runAsyncDelayed(
+                    delayMs: Long,
+                    task: () -> Unit,
+                ) {
+                    submissions++
+                    error("scheduler stopped")
+                }
+            }
+        val lifecycle = newLifecycle(rejecting)
+        lifecycle.running.set(true)
+        assertFailsWith<IllegalStateException> { lifecycle.heartbeatTick(lifecycle.heartbeatGen.get()) }
+        assertEquals(1, submissions)
+        assertTrue(manual.warns.isEmpty())
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun `重连换代时旧心跳应答不能继续排队`() {
+        val manual = ManualAsyncAdapter()
+        lateinit var lifecycle: AgentLifecycle
+        val transport =
+            object : HttpTransport {
+                override fun execute(request: HttpRequest): HttpResponse {
+                    lifecycle.heartbeatGen.updateAndGet { it + 1 }
+                    return backend.execute(request)
+                }
+            }
+        lifecycle = newLifecycle(manual, transport)
+        lifecycle.running.set(true)
+        lifecycle.heartbeatTick(lifecycle.heartbeatGen.get())
+        assertEquals(1, backend.heartbeatCalls.get())
+        assertEquals(0, manual.delayedCount())
+        lifecycle.shutdown()
+    }
+
+    @Test
+    fun `心跳在停机后收到未注册响应不能触发重注册`() {
+        val manual = ManualAsyncAdapter()
+        lateinit var lifecycle: AgentLifecycle
+        val transport =
+            object : HttpTransport {
+                override fun execute(request: HttpRequest): HttpResponse {
+                    lifecycle.shutdown()
+                    return HttpResponse(404, "")
+                }
+            }
+        lifecycle = newLifecycle(manual, transport)
+        lifecycle.running.set(true)
+        lifecycle.heartbeatTick(lifecycle.heartbeatGen.get())
+        assertTrue(manual.warns.isEmpty())
+        assertEquals(0, manual.delayedCount())
     }
 
     private fun waitUntil(

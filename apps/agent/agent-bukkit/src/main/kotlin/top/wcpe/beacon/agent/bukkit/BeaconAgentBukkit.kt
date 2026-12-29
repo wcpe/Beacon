@@ -350,6 +350,7 @@ object BeaconAgentBukkit : Plugin() {
                 config = ConfigContext(deps.store, deps.view),
                 hooks =
                     AssemblyHooks(
+                        pluginMessageLink = BukkitPluginMessageLink(BukkitChannelPlatform(deps.adapter)),
                         // 运行指标供给（FR-32 / FR-144）：内存 / CPU 现采，在线 / TPS 取自主线程原子埋点（不在采样线程调 Bukkit API）。
                         metricsProvider = {
                             BukkitMetricsCollector.sample(
@@ -383,7 +384,7 @@ object BeaconAgentBukkit : Plugin() {
         BeaconAgentProvider.register(assembled.beaconAgent)
 
         // 注册本地运维命令 /beacon（status/reload/reconnect/resync）。
-        BeaconAgentCommand.register(assembled.lifecycle, deps.adapter)
+        BeaconAgentCommand.register(assembled.lifecycle, deps.adapter, assembled.messaging.messagingRuntime::statusLine)
 
         // 启用 v2 指标 1s 采样 + 5s 批上报（FR-144）：须在接入前开启，注册成功即启两条循环。
         assembled.lifecycle.enableMetricsSampling()

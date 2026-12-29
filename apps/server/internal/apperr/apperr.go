@@ -27,6 +27,13 @@ func New(status int, code, message string) *Error {
 var (
 	// ErrInvalidParam 参数错误。
 	ErrInvalidParam = New(http.StatusBadRequest, "INVALID_PARAM", "参数错误")
+	// Topology apply 使用 revision + digest 做乐观并发控制。
+	ErrTopologyInvalid           = New(http.StatusBadRequest, "TOPOLOGY_INVALID", "拓扑契约不合法")
+	ErrTopologyDigestMismatch    = New(http.StatusBadRequest, "TOPOLOGY_DIGEST_MISMATCH", "拓扑摘要与请求不一致")
+	ErrTopologyRevisionConflict  = New(http.StatusConflict, "TOPOLOGY_REVISION_CONFLICT", "拓扑版本已变化，请重新预览后重试")
+	ErrTopologyDrift             = New(http.StatusConflict, "TOPOLOGY_DRIFT", "拓扑与已发布版本不一致，请核对当前映射")
+	ErrTopologyPlacement         = New(http.StatusConflict, "TOPOLOGY_PLACEMENT_CONFLICT", "服务器归属或状态不一致，请通过现有审批流程处理")
+	ErrTopologyNamespaceMismatch = New(http.StatusBadRequest, "TOPOLOGY_NAMESPACE_MISMATCH", "拓扑 namespace 与目标 namespace 不一致")
 	// ErrMCPClientNotFound MCP OAuth 客户端不存在或已不可操作。
 	ErrNotFound          = New(http.StatusNotFound, "not_found", "资源不存在")
 	ErrMCPClientNotFound = New(http.StatusNotFound, "MCP_CLIENT_NOT_FOUND", "MCP 客户端不存在")

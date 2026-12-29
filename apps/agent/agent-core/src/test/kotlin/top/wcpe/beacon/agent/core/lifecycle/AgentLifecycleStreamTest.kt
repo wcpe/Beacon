@@ -11,6 +11,7 @@ import top.wcpe.beacon.agent.core.settings.BackoffSettings
 import top.wcpe.beacon.agent.core.settings.FileTreeSettings
 import top.wcpe.beacon.agent.core.settings.OverrideSettings
 import top.wcpe.beacon.agent.core.stream.StreamEventTypes
+import top.wcpe.beacon.agent.core.testsupport.ManualAsyncAdapter
 import top.wcpe.beacon.agent.core.testutil.CannedJsonCodec
 import top.wcpe.beacon.agent.core.testutil.FakeBeaconBackend
 import top.wcpe.beacon.agent.core.testutil.FakeStreamTransport
@@ -65,15 +66,19 @@ class AgentLifecycleStreamTest {
             override = OverrideSettings(commandWhitelist = emptySet(), backupDirName = "override-backup"),
         )
 
-    private fun newLifecycle(onTopologyChanged: (() -> Unit)? = null): AgentLifecycle {
+    private fun newLifecycle(
+        platform: PlatformAdapter = adapter,
+        transport: StreamTransport = stream,
+        onTopologyChanged: (() -> Unit)? = null,
+    ): AgentLifecycle {
         val codec = CannedJsonCodec()
         // 注入 streamTransport → 启用 SSE 流，取代三条长轮询。
-        val apiClient = BeaconApiClient(backend, codec, settings(), stream)
-        val applier = ConfigApplier(store, null, adapter)
+        val apiClient = BeaconApiClient(backend, codec, settings(), transport)
+        val applier = ConfigApplier(store, null, platform)
         return AgentLifecycle(
             identity(),
             settings(),
-            adapter,
+            platform,
             apiClient,
             store,
             applier,
@@ -228,6 +233,53 @@ class AgentLifecycleStreamTest {
             lifecycle.currentState() == AgentState.RUNNING,
             "READY 即连接健康证明，无内容事件也应恢复 RUNNING，实际 ${lifecycle.currentState()}",
         )
+    }
+
+    @Test
+    fun `重连接管和停机都应中止在途推送流且不影响新流`() {
+        val lifecycle = newLifecycle()
+        lifecycle.bootstrapWithSnapshotThenConnect()
+        waitUntil(4000) { stream.openCalls.get() == 1 }
+        assertEquals(1, stream.openCalls.get())
+        lifecycle.reconnectNow()
+        waitUntil(4000) { stream.openCalls.get() == 2 }
+        assertEquals(2, stream.openCalls.get())
+        assertEquals(1, stream.cancellations.get())
+        lifecycle.shutdown()
+        waitUntil(4000) { stream.cancellations.get() == 2 }
+        assertEquals(2, stream.cancellations.get())
+        assertEquals(2, stream.openCalls.get())
+    }
+
+    @Test
+    fun `首流在注册收尾前被重连取消仍须交接最新一代`() {
+        lateinit var lifecycle: AgentLifecycle
+        var opens = 0
+        var cancelled = 0
+        val streamDuringRegistration =
+            object : StreamTransport {
+                override fun open(
+                    request: StreamRequest,
+                    listener: StreamListener,
+                ) {
+                    opens++
+                    requireNotNull(request.cancellation).bind { cancelled++ }
+                    listener.onOpen()
+                    if (opens == 1) {
+                        assertTrue(lifecycle.registering.get())
+                        repeat(3) { lifecycle.reconnectNow() }
+                    }
+                    listener.onClosed(null)
+                }
+            }
+        // 同步执行 runAsync，强制重连恰好落在首轮 SSE 已打开而注册单飞门未释放的窗口。
+        lifecycle = newLifecycle(ManualAsyncAdapter(), streamDuringRegistration)
+        lifecycle.bootstrapWithSnapshotThenConnect()
+        assertEquals(2, opens)
+        assertEquals(1, cancelled)
+        assertEquals(2, backend.registerCalls.get())
+        assertEquals(1, backend.maxConcurrentRegister.get())
+        lifecycle.shutdown()
     }
 
     private fun waitUntil(

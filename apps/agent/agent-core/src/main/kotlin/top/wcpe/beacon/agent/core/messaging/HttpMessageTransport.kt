@@ -7,6 +7,7 @@ import top.wcpe.beacon.agent.core.client.prepareIdempotentSend
 import top.wcpe.beacon.agent.core.client.sendMessage
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
 import top.wcpe.beacon.agent.core.transport.JsonCodec
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 跨服消息 HTTP 中转传输（ADR-0063）：
@@ -32,14 +33,14 @@ class HttpMessageTransport(
     private val codec: JsonCodec,
     private val warn: (String) -> Unit = {},
 ) : MessageTransport {
-    @Volatile
-    private var connected = false
+    // 每次启动分配新标识。旧 HTTP 响应不能重开已关闭的连接，也不能把新连接置为失联。
+    private val connection = AtomicReference<Any?>()
 
-    private val sendMessage: (OutboundMessage, String) -> MessageSendOutcome = { outbound, messageType ->
+    private val sendMessage: (OutboundMessage, String, Any) -> MessageSendOutcome = { outbound, messageType, session ->
         try {
             apiClient.sendMessage(identity, outbound)
         } catch (t: Throwable) {
-            connected = false
+            connection.compareAndSet(session, null)
             val reason = "跨服消息发送失败：${t.message ?: "无错误信息"}，type=$messageType（实时消息不本地缓冲重发）"
             warn(reason)
             throw IllegalStateException(reason, t)
@@ -57,14 +58,14 @@ class HttpMessageTransport(
         )
 
     override fun start() {
-        connected = true
+        connection.set(Any())
     }
 
     override fun close() {
-        connected = false
+        connection.set(null)
     }
 
-    override fun isConnected(): Boolean = connected
+    override fun isConnected(): Boolean = connection.get() != null
 
     /**
      * 上行发送：解信封 → 组 wire → [BeaconApiClient.sendMessage]。解码失败关闭通道并抛错，缺 messageId 丢弃。
@@ -75,12 +76,12 @@ class HttpMessageTransport(
         serverId: String,
         rawJson: String,
     ) {
-        check(connected) { "跨服消息控制面通道不可用" }
+        val session = checkNotNull(connection.get()) { "跨服消息控制面通道不可用" }
         val message =
             try {
                 Message.fromMap(codec.decode(rawJson)) ?: throw IllegalArgumentException("出站信封结构非法")
             } catch (t: Throwable) {
-                connected = false
+                connection.compareAndSet(session, null)
                 val reason = "出站信封解码失败：${t.message ?: "无错误信息"}"
                 warn(reason)
                 throw IllegalStateException(reason, t)
@@ -104,8 +105,9 @@ class HttpMessageTransport(
                 // 广播 zone 级定向：信封 targetId 兼载可选 zone 名（FR-180）。
                 targetZone = if (kind == Message.TARGET_BROADCAST) message.targetId else null,
             )
-        when (val outcome = sendMessage(outbound, message.type)) {
-            is MessageSendOutcome.Ok -> connected = true
+        check(connection.get() === session) { "跨服消息控制面通道已切换" }
+        when (val outcome = sendMessage(outbound, message.type, session)) {
+            is MessageSendOutcome.Ok -> Unit
             is MessageSendOutcome.Forbidden -> {
                 val reason = "跨服消息被拒：跨 namespace 无信任，type=${message.type} target=${message.targetId}"
                 warn(reason)
@@ -119,7 +121,7 @@ class HttpMessageTransport(
             }
 
             is MessageSendOutcome.Failed -> {
-                connected = false
+                connection.compareAndSet(session, null)
                 val reason = "跨服消息发送失败：${outcome.reason}，type=${message.type}（实时消息不本地缓冲重发）"
                 warn(reason)
                 throw IllegalStateException(reason)

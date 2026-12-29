@@ -26,6 +26,9 @@ tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach { source(prox
 val bundled by configurations.creating { isTransitive = false }
 
 dependencies {
+    // 与 Basic 配置模块共用它加载的 YAML 解析器，避免代理 API 的类路径差异。
+    compileOnly("org.yaml:snakeyaml:2.6")
+    testImplementation("org.yaml:snakeyaml:2.6")
     agentModules.forEach {
         bundled(project(it))
         compileOnly(project(it))
@@ -62,6 +65,7 @@ taboolib {
     // 注解占位符默认会取 Gradle 模块名；显式对齐描述符，避免插件依赖和 TabooLib 的身份不一致。
     relocate("@plugin_id@", "beaconagentproxy")
     relocate("@plugin_name@", "BeaconAgentProxy")
+    relocate("org.yaml.snakeyaml", "org.yaml.snakeyaml_2_6")
     relocate("okhttp3", "${project.group}.lib.okhttp3")
     relocate("okio", "${project.group}.lib.okio")
     relocate("kotlinx.serialization", "${project.group}.lib.kotlinx.serialization")

@@ -18,12 +18,14 @@ import top.wcpe.beacon.agent.core.connection.ConnectionEventBuffer
 import top.wcpe.beacon.agent.core.connection.ConnectionReportCoordinator
 import top.wcpe.beacon.agent.core.connection.ProxyConnectionTracker
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
+import top.wcpe.beacon.agent.core.lifecycle.forcePollNow
 import top.wcpe.beacon.agent.core.proxy.DirectorySyncLoopGate
 import top.wcpe.beacon.agent.core.proxy.InitialLobbyRouter
 import top.wcpe.beacon.agent.core.proxy.ProxyLinkCoordinator
 import top.wcpe.beacon.agent.core.proxy.ProxyServerDirectory
 import top.wcpe.beacon.agent.core.proxy.ProxyServerDirectorySyncer
 import top.wcpe.beacon.agent.core.proxy.ReconnectRouter
+import top.wcpe.beacon.agent.core.settings.PushedConfigStore
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.atomic.AtomicReference
@@ -66,6 +68,7 @@ internal class ActiveProxy<D : ProxyServerDirectory>(
             config = ctx.config,
             hooks =
                 AssemblyHooks(
+                    pluginMessageLink = host.pluginMessageLink(directory),
                     metricsProvider = collector::sample,
                     backendsProvider = { directory.backendServerIds().toList() },
                     proxyMetricsProvider = cache::current,
@@ -87,6 +90,20 @@ internal class ActiveProxy<D : ProxyServerDirectory>(
             mapDiscoveryResult(assembled.apiClient.discoverResult(filters, identity = identity))
         }
 
+    private fun reloadCommand(): ProxyReload {
+        val folder = adapter.dataFolder()
+        return ProxyReload(
+            poll = assembled.lifecycle::forcePollNow,
+            local = { LocalMessagingConfig.readEnabled(folder) },
+            pushed = {
+                val store = PushedConfigStore(folder.toPath(), ctx.codec)
+                store.load { error("下发缓存不可用") }.values
+            },
+            apply = assembled.messaging.messagingRuntime::setEnabled,
+            available = { assembled.messaging.messagingHolder.get().isAvailable },
+        )
+    }
+
     fun start() {
         val session =
             ProxySession(
@@ -94,7 +111,14 @@ internal class ActiveProxy<D : ProxyServerDirectory>(
                 initial = InitialLobbyRouter(syncer::snapshot, assembled.lobbySnapshotProvider),
                 reconnect = ReconnectRouter(syncer::snapshot, assembled.lobbySnapshotProvider),
                 tracker = ProxyConnectionTracker(sink = { if (buffer.add(it)) reporter.flushNow() }),
-                commands = ProxyOperations(assembled.lifecycle, adapter, syncer::snapshot),
+                commands =
+                    ProxyOperations(
+                        assembled.lifecycle,
+                        adapter,
+                        syncer::snapshot,
+                        reloadCommand(),
+                        assembled.messaging.messagingRuntime::statusLine,
+                    ),
             )
         host.start(session)
         assembled.lifecycle.onRegistered(::registered)

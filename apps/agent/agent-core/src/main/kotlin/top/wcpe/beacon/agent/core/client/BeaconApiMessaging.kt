@@ -1,6 +1,7 @@
 package top.wcpe.beacon.agent.core.client
 
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
+import top.wcpe.beacon.agent.core.transport.HttpCancellation
 import top.wcpe.beacon.agent.core.transport.HttpRequest
 
 /**
@@ -91,6 +92,7 @@ fun BeaconApiClient.pollMessages(
     identity: AgentIdentity,
     waitSec: Int,
     max: Int,
+    cancellation: HttpCancellation? = null,
 ): MessagePollOutcome {
     val body = mapOf("waitSec" to waitSec, "max" to max)
     val resp =
@@ -101,8 +103,9 @@ fun BeaconApiClient.pollMessages(
                 headers = headers(withBody = true, identity = identity),
                 body = codec.encode(body),
                 readTimeoutMs = waitSec * 1000L + settings.requestTimeoutMs,
+                cancellation = cancellation,
             ),
-        ) ?: return MessagePollOutcome.Failed(connectFailReason())
+        ) ?: return MessagePollOutcome.Failed(connectFailReason(), unavailable = true)
     return when (resp.statusCode) {
         200 -> MessagePollOutcome.Messages(parsePolledMessages(resp.body))
         204 -> MessagePollOutcome.Empty
@@ -130,7 +133,7 @@ fun BeaconApiClient.ackMessages(
                 body = codec.encode(body),
                 readTimeoutMs = settings.requestTimeoutMs,
             ),
-        ) ?: return MessageAckOutcome.Failed(connectFailReason())
+        ) ?: return MessageAckOutcome.Failed(connectFailReason(), unavailable = true)
     return when (resp.statusCode) {
         200 -> parseMessageAckApplied(resp.body)
         else -> MessageAckOutcome.Failed("非预期状态码 ${resp.statusCode}")

@@ -15,51 +15,127 @@ package top.wcpe.beacon.agent.core.messaging
  * @param error    ERROR 日志
  */
 class MessagingRuntime(
-    private val settings: MessagingSettings,
+    settings: MessagingSettings,
     private val holder: MessagingHolder,
     private val bus: MessageBus,
     private val poll: MessagePollCoordinator,
     private val info: (String) -> Unit = {},
     private val error: (String, Throwable?) -> Unit = { _, _ -> },
 ) {
+    // 整个 Agent 身份生命周期内复用总线和门面。HTTP 主题、消息和 RPC 处理器均保存在总线中，
+    // 暂停只关闭传输与挂起请求，恢复时无需业务插件重复注册。
     private val view = MessagingView(bus)
+    private var desiredEnabled = settings.enabled
+    private var registered = false
+    private var stopped = false
 
     init {
         poll.connectionStateListener = ::onConnectionStateChanged
+        try {
+            bus.relay?.prepare()
+        } catch (e: Exception) {
+            bus.relay = null
+            error("注册 Plugin Message 频道失败，保留 HTTP 消息", e)
+        }
+    }
+
+    /** 区分接入和消息状态。已注册的插件不代表有可承载消息的在线玩家。 */
+    fun statusLine(): String =
+        synchronized(poll.lifecycleLock) {
+            val fallback = bus.offlineRelay()
+            val state =
+                when {
+                    stopped || !desiredEnabled -> "停用"
+                    fallback != null && !fallback.discoveryAllowed() -> "Plugin Message 离线授权已过期"
+                    fallback != null && !fallback.available() -> "Plugin Message 无可用玩家连接"
+                    fallback != null -> "Plugin Message 降级运行"
+                    !bus.isAvailable() -> "等待 Beacon 消息通道"
+                    bus.relay != null -> "HTTP 已就绪，Plugin Message 已配置"
+                    else -> "HTTP 已就绪"
+                }
+            "跨服消息通道=$state"
+        }
+
+    /** 注册成功信号。重复注册只重试已停止的轮询，不能覆盖注册前收到的开关。 */
+    fun start() {
+        synchronized(poll.lifecycleLock) {
+            if (stopped) return
+            registered = true
+            if (desiredEnabled) {
+                activate()
+            } else {
+                info("跨服消息模块未启用（messaging.enabled=false），保持降级")
+            }
+        }
     }
 
     /**
-     * 启动下行轮询；首轮零等待探测成功后才启动总线并置活跃门面。
-     * 幂等（poll.start / bus.start 各自可重复调用），未启用则保持降级；失败仅降级不抛。
+     * 热切换消息模块。注册前只记住最新意图，注册后按需启停。
+     * 返回 true 表示已接受（包括幂等请求），是否已通过探测仍以 Messaging.isAvailable() 为准。
+     * 已最终停机或启动调度失败时返回 false。
      */
-    fun start() {
-        if (!settings.enabled) {
-            info("跨服消息模块未启用（messaging.enabled=false），保持降级")
-            return
+    fun setEnabled(enabled: Boolean): Boolean =
+        synchronized(poll.lifecycleLock) {
+            if (stopped) return@synchronized false
+            val changed = desiredEnabled != enabled
+            desiredEnabled = enabled
+            when {
+                !registered -> true
+                enabled -> activate()
+                changed -> {
+                    shutdownChannel("禁用跨服消息模块异常")
+                    true
+                }
+                else -> true
+            }
         }
-        try {
+
+    /** 最终停机不可逆。注销后到达的注册通知、热重载和旧轮询回调均不得重新激活。 */
+    fun stop() {
+        synchronized(poll.lifecycleLock) {
+            if (stopped) return
+            stopped = true
+            shutdownChannel("停止跨服消息模块异常")
+            runCatching { bus.relay?.close() }.onFailure { error("释放 Plugin Message 监听失败", it) }
+        }
+    }
+
+    private fun activate(): Boolean {
+        if (poll.isRunning) return true
+        return try {
             holder.set(view)
             poll.start()
             info("跨服消息模块轮询已启动（HTTP 中转，首轮探测通过后开放门面）")
+            true
         } catch (t: Throwable) {
+            shutdownChannel("跨服消息模块启动回滚异常")
             error("跨服消息模块启动失败，降级（不影响配置同步与玩家游玩）", t)
-            rollbackStart()
+            false
         }
     }
 
-    /** 停止：停长轮询、复位门面、关总线（挂起 RPC 异常完成）。幂等。 */
-    fun stop() {
-        poll.stop()
-        deactivate("停止跨服消息模块异常")
-    }
-
-    private fun onConnectionStateChanged(connected: Boolean) {
+    private fun onConnectionStateChanged(
+        connected: Boolean,
+        unavailable: Boolean,
+    ) {
+        if (stopped || !registered || !desiredEnabled) return
+        val relay = bus.relay
         if (!connected) {
-            deactivate("跨服消息通道失联清理异常")
+            if (unavailable && bus.started && relay?.offline() == true) {
+                bus.invalidatePending()
+                bus.transport.close()
+                info("Beacon 无法连接，跨服消息切换至已授权的 Plugin Message 通道")
+            } else {
+                deactivate("跨服消息通道失联清理异常")
+            }
             return
         }
         try {
-            if (!bus.isAvailable()) bus.start()
+            val recovering = relay?.selected() == true
+            if (recovering) bus.invalidatePending()
+            if (recovering || !bus.isAvailable()) bus.start()
+            relay?.ready()
+            if (recovering) info("Beacon 恢复，跨服消息已切回 HTTP")
             holder.set(view)
         } catch (t: Throwable) {
             deactivate("跨服消息通道恢复回滚异常")
@@ -67,9 +143,9 @@ class MessagingRuntime(
         }
     }
 
-    private fun rollbackStart() {
+    private fun shutdownChannel(errorMessage: String) {
         poll.stop()
-        deactivate("跨服消息模块启动回滚异常")
+        deactivate(errorMessage)
     }
 
     private fun deactivate(errorMessage: String) {

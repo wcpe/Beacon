@@ -7,6 +7,7 @@ import top.wcpe.beacon.agent.core.transport.JsonCodec
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 跨服消息总线（core 引擎）：信封编解码、按 type 路由分发、RPC 关联 ID 配对 + 超时、
@@ -61,6 +62,18 @@ class MessageBus(
     @Volatile
     internal var started = false
 
+    /** 禁用后哪怕立刻重启，旧通道尚未执行的异步发送和 RPC 回信也不能补发。 */
+    internal val outboundGeneration = AtomicLong()
+
+    internal var relay: PluginMessageRelay? = null
+
+    internal fun offlineRelay(): PluginMessageRelay? = relay?.takeIf { it.selected() }
+
+    internal fun invalidatePending() {
+        outboundGeneration.incrementAndGet()
+        failAllPending(IllegalStateException("跨服消息通道已切换"))
+    }
+
     /**
      * 启动：连 transport、订阅本服收件流与回信通道。失败抛异常由上层降级（isAvailable 仍为 false）。
      */
@@ -76,13 +89,15 @@ class MessageBus(
     /** 关闭：失败所有挂起 Future、关 transport。 */
     fun close() {
         started = false
+        relay?.reset()
+        outboundGeneration.incrementAndGet()
         retries.close()
         this.failAllPending(IllegalStateException("消息总线已关闭"))
         transport.close()
     }
 
     /** 模块是否可用（已启动且 transport 已连上）。业务侧据此优雅降级。 */
-    fun isAvailable(): Boolean = started && transport.isConnected()
+    fun isAvailable(): Boolean = started && (offlineRelay()?.available() ?: transport.isConnected())
 
     /**
      * 定向发送（fire-and-forget）：向目标子服投递一条单向消息。
@@ -97,9 +112,10 @@ class MessageBus(
         type: String,
         payload: Any?,
     ) {
-        this.requireAvailable()
+        val generation = this.requireAvailable()
         this.checkPayloadSize(payload)
-        this.submitOutbound { this.dispatchOutbound(Message.TARGET_SERVER, targetServerId, type, payload) }
+        offlineRelay()?.router?.checkRoute(type, targetServerId)
+        this.submitOutbound(generation) { this.dispatchOutbound(Message.TARGET_SERVER, targetServerId, type, payload) }
     }
 
     /**
@@ -119,7 +135,8 @@ class MessageBus(
         ttlMillis: Long,
     ) {
         require(ttlMillis in 1L..30000L && targetServerId.isNotBlank() && type.isNotBlank())
-        check(started)
+        val generation = this.requireAvailable()
+        check(offlineRelay() == null) { "Plugin Message 不支持控制面幂等回执" }
         val http = transport as? HttpMessageTransport ?: throw UnsupportedOperationException("当前通道不支持幂等重试")
         checkPayloadSize(payload)
         val sentAt = System.currentTimeMillis()
@@ -131,7 +148,7 @@ class MessageBus(
                 deadline,
             )
         val queue = retries
-        submitOutbound {
+        submitOutbound(generation) {
             queue.submit(id, deadline, request) { ok ->
                 if (!ok) warn("幂等消息未获确认，结果待核对：id=$id")
             }
@@ -143,12 +160,18 @@ class MessageBus(
         type: String,
         payload: Any?,
     ): CompletableFuture<Any?> {
-        this.requireAvailable()
+        val generation = this.requireAvailable()
         this.checkPayloadSize(payload)
         // correlationId 自引用 messageId：作为 RPC 请求标记与关联键，响应回填此值（spec §4.2 / §3.3）。
         val messageId = Uuid7.generate()
         val future = CompletableFuture<Any?>()
         pending[messageId] = future
+        // close 可能在可用性检查之后、登记 pending 之前完成，补上这一段的失败通知。
+        if (generation != outboundGeneration.get()) {
+            pending.remove(messageId)
+            future.completeExceptionally(IllegalStateException("消息总线已关闭"))
+            return future
+        }
 
         val request =
             Message(
@@ -164,8 +187,9 @@ class MessageBus(
             )
         // 上行发送丢异步线程，绝不阻塞调用者；发送失败异步 completeExceptionally 并清理 pending。
         outboundExecutor {
+            if (generation != outboundGeneration.get() || future.isDone) return@outboundExecutor
             try {
-                transport.sendToServer(targetServerId, this.encode(request))
+                sendEnvelope(targetServerId, request)
             } catch (t: Throwable) {
                 pending.remove(messageId)
                 future.completeExceptionally(t)
@@ -199,7 +223,7 @@ class MessageBus(
         payload: Any?,
         zone: String? = null,
     ) {
-        this.requireAvailable()
+        val generation = this.requireAvailable()
         this.checkPayloadSize(payload)
         val message =
             Message(
@@ -212,8 +236,14 @@ class MessageBus(
                 targetId = zone,
                 broadcast = true,
             )
-        val encoded = this.encode(message)
-        this.submitOutbound { transport.publishTopic(topic, encoded) }
+        val fallback = offlineRelay()
+        if (fallback != null) {
+            fallback.router.checkBroadcast(topic, zone)
+            this.submitOutbound(generation) { fallback.router.send(message) }
+        } else {
+            val encoded = this.encode(message)
+            this.submitOutbound(generation) { transport.publishTopic(topic, encoded) }
+        }
     }
 
     /**
@@ -254,18 +284,16 @@ class MessageBus(
         type: String,
         payload: Any?,
     ): Boolean {
-        this.requireAvailable()
+        val generation = this.requireAvailable()
         this.checkPayloadSize(payload)
         val locator = playerLocator
         // HTTP 中转：不注入本地名册，发按玩家寻址消息，交控制面按连接明细名册快照解析（玩家不在线 → 控制面记 failed）。
-        if (locator == null) {
-            this.submitOutbound { this.dispatchOutbound(Message.TARGET_PLAYER, playerName, type, payload) }
-            return true
-        }
+        if (offlineRelay() != null) return false
+        val targetKind = if (locator == null) Message.TARGET_PLAYER else Message.TARGET_SERVER
         // Redis 通道：本地名册解析所在服（内存操作，不阻塞）后定向。
-        val serverId = locator.resolveServerId(playerName)
+        val serverId = if (locator == null) playerName else locator.resolveServerId(playerName)
         if (serverId != null) {
-            this.submitOutbound { this.dispatchOutbound(Message.TARGET_SERVER, serverId, type, payload) }
+            this.submitOutbound(generation) { this.dispatchOutbound(targetKind, serverId, type, payload) }
         } else {
             warn("按玩家寻址落空：玩家 $playerName 不在名册（可能已换服/离线），丢弃 type=$type")
         }
@@ -351,6 +379,8 @@ class MessageContext internal constructor(
     val message: Message,
     private val bus: MessageBus,
 ) {
+    private val generation = bus.outboundGeneration.get()
+
     /** 本消息是否为 RPC 请求（带 correlationId，期待回信）。 */
     fun isRequest(): Boolean = message.isRequest()
 
@@ -364,6 +394,6 @@ class MessageContext internal constructor(
      */
     fun reply(payload: Any?) {
         if (!message.isRequest()) return
-        bus.reply(message, payload)
+        bus.reply(message, payload, generation)
     }
 }

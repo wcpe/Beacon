@@ -296,6 +296,7 @@ func TestAuditCoveredRoutesMatchRegisteredWriteRoutes(t *testing.T) {
 	h := Handlers{
 		Web:            http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
 		V2:             &handler.V2ControlPlaneHandler{},
+		TopologyApply:  &handler.TopologyApplyHandler{},
 		V2Health:       &handler.V2HealthHandler{},
 		V2MessageAdmin: &handler.V2MessageAdminHandler{},
 		Approval:       &handler.ApprovalHandler{},

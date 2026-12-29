@@ -432,7 +432,7 @@ sealed class MessagePollOutcome {
     object Empty : MessagePollOutcome()
 
     /** 连接级失败 / 其它非预期状态：退避后重试。 */
-    data class Failed(val reason: String) : MessagePollOutcome()
+    data class Failed(val reason: String, val unavailable: Boolean = false) : MessagePollOutcome()
 }
 
 /** 一条消息回执（ack 请求的 results 元素）。 */
@@ -450,7 +450,7 @@ sealed class MessageAckOutcome {
     data class Applied(val applied: Int, val ignored: Int) : MessageAckOutcome()
 
     /** 连接级失败 / 其它非预期状态：best-effort，下一轮取消息后仍会重投则再 ack。 */
-    data class Failed(val reason: String) : MessageAckOutcome()
+    data class Failed(val reason: String, val unavailable: Boolean = false) : MessageAckOutcome()
 }
 
 // ---- P8 文件资产清单上报（FR-163 §5.1，见 ADR asset-manifest-sync-protocol）：wire DTO 与调用结果 ----

@@ -1580,7 +1580,7 @@ func (s *V2ControlPlaneService) CreateZone(p CreateZoneParams) (*model.Zone, err
 	if p.RegionID == 0 {
 		return nil, apperr.ErrInvalidParam
 	}
-	zone := &model.Zone{RegionID: p.RegionID, Code: code, Name: displayName, Description: p.Description}
+	zone := &model.Zone{RegionID: p.RegionID, Code: code, StableID: code, Name: displayName, Description: p.Description}
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		if err := ensureRegionExists(tx, p.RegionID); err != nil {
 			return err

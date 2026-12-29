@@ -300,6 +300,33 @@ class HttpMessageTransportTest {
         assertEquals(1, transport.calls.get(), "解析异常后后续发送必须快速失败")
     }
 
+    @Test
+    fun `关闭前已发出的 HTTP 迟到响应不能改变关闭或重启后的连接状态`() {
+        lateinit var http: HttpMessageTransport
+        var restart = false
+        val transport =
+            object : HttpTransport {
+                override fun execute(request: HttpRequest): HttpResponse {
+                    http.close()
+                    if (restart) {
+                        http.start()
+                        error("旧通道请求失败")
+                    }
+                    return HttpResponse(200, "sent-ok")
+                }
+            }
+        http = startedHttp(transport)
+        val raw = codec.encode(Message(type = "evt", payload = null, messageId = "m1").toMap())
+
+        http.sendToServer("battle-east", raw)
+        assertFalse(http.isConnected(), "旧通道成功响应不得重新打开已关闭的传输")
+
+        restart = true
+        http.start()
+        assertFailsWith<IllegalStateException> { http.sendToServer("battle-east", raw) }
+        assertTrue(http.isConnected(), "旧通道失败响应不得影响新通道")
+    }
+
     private fun identity(): AgentIdentity =
         AgentIdentity(
             namespace = "prod",

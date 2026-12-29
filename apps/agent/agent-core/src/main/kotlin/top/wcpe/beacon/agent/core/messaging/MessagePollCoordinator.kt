@@ -9,6 +9,7 @@ import top.wcpe.beacon.agent.core.client.ackMessages
 import top.wcpe.beacon.agent.core.client.pollMessages
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
 import top.wcpe.beacon.agent.core.platform.PlatformAdapter
+import top.wcpe.beacon.agent.core.transport.HttpCancellation
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -60,8 +61,13 @@ class MessagePollCoordinator(
 ) {
     private val active = AtomicBoolean(false)
     private val pollGen = AtomicReference(0)
-    private val lifecycleLock = Any()
     private val inbox = IdempotentInbox()
+    private var inFlight: HttpCancellation? = null
+
+    // 连接回调在这把锁内执行。运行时切换也须串行化，避免停机后旧回调重新开放门面。
+    internal val lifecycleLock = Any()
+
+    internal val isRunning: Boolean get() = active.get()
 
     /** 长轮询挂起上限（秒，≤25）、单次取回上限（≤50）、连接失败重连初始退避（毫秒）：默认生产值，[configure] 供测试覆盖。 */
     @Volatile
@@ -82,7 +88,8 @@ class MessagePollCoordinator(
 
     /** 由 [MessagingRuntime] 在启动前注入；协调器独立测试可保留空监听器。 */
     @Volatile
-    internal var connectionStateListener: (Boolean) -> Unit = {}
+    internal var connectionStateListener: (connected: Boolean, unavailable: Boolean) -> Unit = { _, _ -> }
+    private var unreachable = false
 
     /** 配置长轮询参数（须在 [start] 前调用，无并发）。仅测试为加速覆盖。 */
     fun configure(
@@ -99,6 +106,9 @@ class MessagePollCoordinator(
         val gen =
             synchronized(lifecycleLock) {
                 if (!active.compareAndSet(false, true)) return
+                // 新一代先做零等待探测，不能沿用上一代健康态直接进入长轮询。
+                healthy = false
+                healthObserved = false
                 (pollGen.get() + 1).also(pollGen::set)
             }
         schedulePoll(gen, 0)
@@ -108,6 +118,9 @@ class MessagePollCoordinator(
         synchronized(lifecycleLock) {
             active.set(false)
             pollGen.set(pollGen.get() + 1)
+            // 在下一代开始前撤销旧长轮询，避免旧连接先取走新消息，等待控制面超时重投。
+            inFlight?.cancel()
+            inFlight = null
         }
     }
 
@@ -156,25 +169,40 @@ class MessagePollCoordinator(
         gen: Int,
         currentWaitSec: Int,
     ): Long? {
-        val outcome = apiClient.pollMessages(identity, currentWaitSec, maxMessages)
-        if (!isCurrent(gen)) return null
-        return when (outcome) {
-            is MessagePollOutcome.Messages ->
-                if (onRecover(gen)) {
-                    dispatchAndAck(outcome.messages, gen)
-                } else {
-                    synchronized(lifecycleLock) { retryBackoff.nextDelay() }
+        val cancellation = HttpCancellation()
+        synchronized(lifecycleLock) {
+            if (!isCurrent(gen)) return null
+            inFlight = cancellation
+        }
+        val outcome =
+            try {
+                apiClient.pollMessages(identity, currentWaitSec, maxMessages, cancellation)
+            } finally {
+                synchronized(lifecycleLock) {
+                    if (inFlight === cancellation) inFlight = null
                 }
+            }
+        return if (!isCurrent(gen)) {
+            null
+        } else {
+            when (outcome) {
+                is MessagePollOutcome.Messages ->
+                    if (onRecover(gen)) {
+                        dispatchAndAck(outcome.messages, gen)
+                    } else {
+                        synchronized(lifecycleLock) { retryBackoff.nextDelay() }
+                    }
 
-            is MessagePollOutcome.Empty ->
-                if (onRecover(gen)) {
-                    0L
-                } else {
+                is MessagePollOutcome.Empty ->
+                    if (onRecover(gen)) {
+                        0L
+                    } else {
+                        synchronized(lifecycleLock) { retryBackoff.nextDelay() }
+                    }
+                is MessagePollOutcome.Failed -> {
+                    onFailure(gen, outcome.reason, outcome.unavailable)
                     synchronized(lifecycleLock) { retryBackoff.nextDelay() }
                 }
-            is MessagePollOutcome.Failed -> {
-                onFailure(gen, outcome.reason)
-                synchronized(lifecycleLock) { retryBackoff.nextDelay() }
             }
         }
     }
@@ -212,7 +240,7 @@ class MessagePollCoordinator(
             null -> null
             is MessageAckOutcome.Applied -> 0L
             is MessageAckOutcome.Failed -> {
-                onFailure(gen, outcome.reason)
+                onFailure(gen, outcome.reason, outcome.unavailable)
                 synchronized(lifecycleLock) { retryBackoff.nextDelay() }
             }
         }
@@ -222,7 +250,7 @@ class MessagePollCoordinator(
         synchronized(lifecycleLock) {
             if (!isCurrent(gen)) return@synchronized false
             try {
-                connectionStateListener(true)
+                connectionStateListener(true, false)
             } catch (t: Throwable) {
                 onFailure(gen, "恢复消息通道失败：${t.message ?: "无错误信息"}")
                 return@synchronized false
@@ -236,13 +264,16 @@ class MessagePollCoordinator(
     private fun onFailure(
         gen: Int,
         reason: String,
+        unavailable: Boolean = false,
     ) {
         synchronized(lifecycleLock) {
-            if (!isCurrent(gen) || healthObserved && !healthy) return@synchronized
+            if (!isCurrent(gen)) return@synchronized
+            if (healthObserved && !healthy && unreachable == unavailable) return@synchronized
+            unreachable = unavailable
             healthy = false
             healthObserved = true
             try {
-                connectionStateListener(false)
+                connectionStateListener(false, unavailable)
             } catch (t: Throwable) {
                 adapter.error("跨服消息失联清理失败", t)
             }

@@ -28,7 +28,12 @@ val shadowed: Configuration by configurations.creating {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-common")
 }
 
+tasks.test { useJUnitPlatform() }
+
 dependencies {
+    testImplementation(kotlin("test"))
+    testImplementation(project(":agent-core"))
+    testImplementation("org.spigotmc:spigot-api:1.16.5-R0.1-SNAPSHOT") { isTransitive = false }
     // 本工程模块：核心 + 适配器 + 对外 API + 便捷接入 kit，全部打进 jar（agent 自有代码）。
     // kit 必须随 api 一并打包，否则下游 compileOnly kit 运行期 NoClassDefFound。
     shadowed(project(":agent-core"))
