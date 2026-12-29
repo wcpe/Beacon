@@ -81,6 +81,9 @@ func TestTopologyApplyPersistsProjectionAndIsIdempotent(t *testing.T) {
 	if !first.Applied || first.Status != model.TopologyRevisionApplied {
 		t.Fatalf("first apply result: %+v", first)
 	}
+	if first.SourcePath != "environments/prod/topology.yaml" {
+		t.Fatalf("source path must be canonical: %+v", first)
+	}
 	var revisions int64
 	if err := db.Model(&model.TopologyRevision{}).Count(&revisions).Error; err != nil || revisions != 1 {
 		t.Fatalf("revision count: %d, %v", revisions, err)
@@ -115,6 +118,22 @@ func TestTopologyApplyPersistsProjectionAndIsIdempotent(t *testing.T) {
 	}
 	if repeat.Applied {
 		t.Fatalf("same revision and digest must be a no-op: %+v", repeat)
+	}
+}
+
+func TestTopologyApplyRejectsNonGitOpsSourcePath(t *testing.T) {
+	db := topologyApplyDB(t)
+	manifest := topologyApplyManifest()
+	digest, err := manifest.CanonicalDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewTopologyApplyService(db).Apply(t.Context(), ApplyTopologyParams{
+		NamespaceID: 1, Revision: 1, SourcePath: "docs/topology.yaml", SourceCommit: strings.Repeat("a", 40),
+		ManifestDigest: digest, Manifest: manifest,
+	})
+	if err == nil {
+		t.Fatal("non-GitOps source path must be rejected")
 	}
 }
 

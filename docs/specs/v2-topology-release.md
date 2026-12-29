@@ -64,10 +64,11 @@
 | `expectedRevision`、`expectedDigest` | 审批冻结的上版序号和摘要，首版必须显式传入 `0` 和 `""` |
 | `revision` | 恰为 `expectedRevision + 1` |
 | `sourceCommit` | 40 或 64 位小写十六进制完整 Git 提交号 |
+| `sourcePath` | 固定为 `environments/<namespace>/topology.yaml`，用于证明清单来自 GitOps 拓扑文件 |
 | `manifest` | `beacon.wcpe.dev/v1alpha1` 的 `BeaconTopology` 对象。规范化后不超过 65535 字节，适配 MySQL TEXT |
 | `manifestDigest` | 由同版本契约的 `Manifest.CanonicalDigest()` 返回，使用 Go 结构规范 JSON 的 SHA-256 小写十六进制 |
 
-成功时返回 200，包含 `namespaceId`、`revision`、`manifestDigest`、`status: "applied"`、`applied` 和数量字段。新发布的 `applied` 为 `true`，相同基线、序号、来源提交、摘要及内容的重试为 `false`，不会重复执行写入或生成成功审计。数据库内串行锁定目标 namespace，提交前按同一核对规则回读，任一步失败则整笔回滚。
+成功时返回 200，包含 `namespaceId`、`revision`、`sourcePath`、`manifestDigest`、`status: "applied"`、`applied` 和数量字段。新发布的 `applied` 为 `true`，相同基线、序号、来源路径、来源提交、摘要及内容的重试为 `false`，不会重复执行写入或生成成功审计。数据库内串行锁定目标 namespace，提交前按同一核对规则回读，任一步失败则整笔回滚。
 
 | 状态 | 处理 |
 |---|---|

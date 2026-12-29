@@ -34,6 +34,7 @@ type ApplyTopologyParams struct {
 	Operator         string
 	ClientIP         string
 	Revision         uint64
+	SourcePath       string
 	SourceCommit     string
 	ManifestDigest   string
 	Manifest         topology.Manifest
@@ -43,6 +44,7 @@ type TopologyApplyResult struct {
 	NamespaceID     uint   `json:"namespaceId"`
 	Revision        uint64 `json:"revision"`
 	ManifestDigest  string `json:"manifestDigest"`
+	SourcePath      string `json:"sourcePath"`
 	Status          string `json:"status"`
 	Applied         bool   `json:"applied"`
 	ClusterCount    int    `json:"clusterCount"`
@@ -53,10 +55,23 @@ type TopologyApplyResult struct {
 
 var topologyCommit = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
+func canonicalTopologySourcePath(namespace string) string {
+	return "environments/" + namespace + "/topology.yaml"
+}
+
 // 只允许精确重放成功的请求。回滚也以新版本发布，不能回退序号。
 func (s *TopologyApplyService) Apply(ctx context.Context, p ApplyTopologyParams) (TopologyApplyResult, error) {
 	if s == nil || s.db == nil || p.NamespaceID == 0 || p.Revision == 0 || !topologyCommit.MatchString(p.SourceCommit) {
 		return TopologyApplyResult{}, apperr.ErrInvalidParam
+	}
+	if p.Manifest.Metadata.Namespace == "" {
+		return TopologyApplyResult{}, apperr.ErrTopologyInvalid
+	}
+	if p.SourcePath == "" {
+		p.SourcePath = canonicalTopologySourcePath(p.Manifest.Metadata.Namespace)
+	}
+	if p.SourcePath != canonicalTopologySourcePath(p.Manifest.Metadata.Namespace) {
+		return TopologyApplyResult{}, apperr.ErrTopologyInvalid
 	}
 	digest, err := p.Manifest.CanonicalDigest()
 	if err != nil {
@@ -72,7 +87,7 @@ func (s *TopologyApplyService) Apply(ctx context.Context, p ApplyTopologyParams)
 	if err != nil || len(manifestJSON) > 65535 { // MySQL TEXT 按字节计，上限与 SQLite 一致。
 		return TopologyApplyResult{}, apperr.ErrTopologyInvalid
 	}
-	result := TopologyApplyResult{NamespaceID: p.NamespaceID, Revision: p.Revision, ManifestDigest: digest, Status: model.TopologyRevisionApplied}
+	result := TopologyApplyResult{NamespaceID: p.NamespaceID, Revision: p.Revision, ManifestDigest: digest, SourcePath: p.SourcePath, Status: model.TopologyRevisionApplied}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 先锁 namespace，即使还没有 revision 行，两个首发请求也按顺序执行。
 		ns, err := lockTopologyNamespace(tx, "id = ?", p.NamespaceID)
@@ -89,7 +104,7 @@ func (s *TopologyApplyService) Apply(ctx context.Context, p ApplyTopologyParams)
 		if !state.Consistent {
 			return apperr.ErrTopologyDrift
 		}
-		if state.Revision == p.Revision && state.ManifestDigest == digest && state.SourceCommit == p.SourceCommit && state.previousDigest == p.ExpectedDigest {
+		if state.Revision == p.Revision && state.ManifestDigest == digest && state.SourcePath == p.SourcePath && state.SourceCommit == p.SourceCommit && state.previousDigest == p.ExpectedDigest {
 			return nil
 		}
 		if state.Revision != p.ExpectedRevision || state.ManifestDigest != p.ExpectedDigest {
@@ -109,7 +124,7 @@ func (s *TopologyApplyService) Apply(ctx context.Context, p ApplyTopologyParams)
 		if err != nil {
 			return err
 		}
-		if !after.Consistent || after.Revision != p.Revision || after.ManifestDigest != digest || after.SourceCommit != p.SourceCommit {
+		if !after.Consistent || after.Revision != p.Revision || after.ManifestDigest != digest || after.SourcePath != p.SourcePath || after.SourceCommit != p.SourceCommit {
 			return apperr.ErrTopologyDrift
 		}
 		result.Applied = true
@@ -120,7 +135,7 @@ func (s *TopologyApplyService) Apply(ctx context.Context, p ApplyTopologyParams)
 		return createAudit(tx, model.AuditLog{
 			NamespaceCode: ns.Code, Operator: p.Operator, ClientIP: p.ClientIP,
 			Action: "topology.apply", TargetType: "topology", TargetRef: fmt.Sprintf("%s/%d", ns.Code, p.Revision),
-			Detail: auditJSON(map[string]any{"revision": p.Revision, "manifestDigest": digest, "sourceCommit": p.SourceCommit,
+			Detail: auditJSON(map[string]any{"revision": p.Revision, "manifestDigest": digest, "sourcePath": p.SourcePath, "sourceCommit": p.SourceCommit,
 				"expectedRevision": p.ExpectedRevision, "expectedDigest": p.ExpectedDigest}),
 		})
 	})
@@ -168,7 +183,7 @@ func storeTopologyRevision(tx *gorm.DB, p ApplyTopologyParams, state TopologyCur
 	}
 	now := time.Now().UTC()
 	if err := tx.Create(&model.TopologyRevision{
-		NamespaceID: p.NamespaceID, Revision: p.Revision, SourceCommit: p.SourceCommit,
+		NamespaceID: p.NamespaceID, Revision: p.Revision, SourcePath: p.SourcePath, SourceCommit: p.SourceCommit,
 		ManifestDigest: p.ManifestDigest, ManifestJSON: string(manifestJSON), Status: model.TopologyRevisionApplied, AppliedAt: &now,
 	}).Error; err != nil {
 		return err

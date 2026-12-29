@@ -26,6 +26,7 @@ type topologyApplyRequest struct {
 	ExpectedRevision *uint64           `json:"expectedRevision"`
 	ExpectedDigest   *string           `json:"expectedDigest"`
 	Revision         uint64            `json:"revision"`
+	SourcePath       string            `json:"sourcePath"`
 	SourceCommit     string            `json:"sourceCommit"`
 	ManifestDigest   string            `json:"manifestDigest"`
 	Manifest         topology.Manifest `json:"manifest"`
@@ -57,7 +58,7 @@ func (h *TopologyApplyHandler) Apply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.svc.Apply(r.Context(), service.ApplyTopologyParams{
-		NamespaceID: req.NamespaceID, Revision: req.Revision, SourceCommit: req.SourceCommit,
+		NamespaceID: req.NamespaceID, Revision: req.Revision, SourcePath: req.SourcePath, SourceCommit: req.SourceCommit,
 		ExpectedRevision: *req.ExpectedRevision, ExpectedDigest: *req.ExpectedDigest,
 		ManifestDigest: req.ManifestDigest, Manifest: req.Manifest,
 		Operator: principal.AuditRef(), ClientIP: clientIP(r),
