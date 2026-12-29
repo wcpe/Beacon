@@ -77,50 +77,63 @@ func resolveTopology(tx *gorm.DB, namespaceID uint, spec topology.Spec, create b
 			}
 		}
 	}
-	for _, s := range spec.Servers {
+	if err := p.resolveServers(tx, namespaceID, spec.Servers, create, newClusters, newZones); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (p *topologyProjection) resolveServers(tx *gorm.DB, namespaceID uint, servers []topology.Server, create bool, newClusters, newZones map[string]bool) error {
+	lock := clause.Locking{Strength: "UPDATE"}
+	for _, s := range servers {
 		var server model.Server
 		err := tx.Clauses(lock).Where("namespace_id = ? AND server_id = ?", namespaceID, s.ServerID).First(&server).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) && create {
-			// 新建声明资产仅限同一次发布中新建的物理目标，不能给已有区添加入口。
-			isProxy := s.Kind == model.ServerKindProxy
-			if s.DesiredState != "active" || (isProxy && !newClusters[s.ClusterRef]) || (!isProxy && !newZones[s.ZoneRef]) {
-				return nil, apperr.ErrTopologyPlacement
-			}
-			var identities []model.AgentIdentity
-			if err := tx.Clauses(lock).Select("id").Where("namespace_id = ? AND server_id = ?", namespaceID, s.ServerID).Limit(1).Find(&identities).Error; err != nil {
-				return nil, err
-			}
-			if len(identities) != 0 {
-				return nil, apperr.ErrTopologyPlacement
-			}
-			server = model.Server{NamespaceID: namespaceID, ServerID: s.ServerID, Kind: s.Kind, Lifecycle: model.ServerLifecycleActive, IsDefaultEntry: s.IsDefaultEntry}
-			if isProxy {
-				id := p.clusters[s.ClusterRef]
-				server.BCClusterID = &id
-			} else {
-				id := p.zones[s.ZoneRef]
-				server.ZoneID = &id
-			}
-			err = tx.Create(&server).Error
+			err = p.createServer(tx, namespaceID, s, newClusters, newZones, &server)
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !p.matchesServer(server, s) {
-			return nil, apperr.ErrTopologyPlacement
+			return apperr.ErrTopologyPlacement
 		}
 		if s.IsDefaultEntry {
 			var others []model.Server
 			if err := tx.Clauses(lock).Select("id").Where("zone_id = ? AND id <> ? AND is_default_entry = ?", *server.ZoneID, server.ID, true).Limit(1).Find(&others).Error; err != nil {
-				return nil, err
+				return err
 			}
 			if len(others) > 0 {
-				return nil, apperr.ErrTopologyPlacement
+				return apperr.ErrTopologyPlacement
 			}
 		}
 		p.servers[s.ServerID] = server.ID
 	}
-	return p, nil
+	return nil
+}
+
+func (p *topologyProjection) createServer(tx *gorm.DB, namespaceID uint, s topology.Server, newClusters, newZones map[string]bool, server *model.Server) error {
+	lock := clause.Locking{Strength: "UPDATE"}
+	// 新建声明资产仅限同一次发布中新建的物理目标，不能给已有区添加入口。
+	isProxy := s.Kind == model.ServerKindProxy
+	if s.DesiredState != "active" || (isProxy && !newClusters[s.ClusterRef]) || (!isProxy && !newZones[s.ZoneRef]) {
+		return apperr.ErrTopologyPlacement
+	}
+	var identities []model.AgentIdentity
+	if err := tx.Clauses(lock).Select("id").Where("namespace_id = ? AND server_id = ?", namespaceID, s.ServerID).Limit(1).Find(&identities).Error; err != nil {
+		return err
+	}
+	if len(identities) != 0 {
+		return apperr.ErrTopologyPlacement
+	}
+	*server = model.Server{NamespaceID: namespaceID, ServerID: s.ServerID, Kind: s.Kind, Lifecycle: model.ServerLifecycleActive, IsDefaultEntry: s.IsDefaultEntry}
+	if isProxy {
+		id := p.clusters[s.ClusterRef]
+		server.BCClusterID = &id
+	} else {
+		id := p.zones[s.ZoneRef]
+		server.ZoneID = &id
+	}
+	return tx.Create(server).Error
 }
 
 func (p *topologyProjection) matchesServer(row model.Server, s topology.Server) bool {

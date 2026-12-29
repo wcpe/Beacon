@@ -52,38 +52,13 @@ func currentTopology(tx *gorm.DB, ns model.Namespace) (TopologyCurrent, error) {
 	}
 	var spec topology.Spec
 	if len(latest) > 0 {
-		row := latest[0]
-		state.Revision, state.ManifestDigest, state.SourceCommit = row.Revision, row.ManifestDigest, row.SourceCommit
-		if row.Status != model.TopologyRevisionApplied || row.Revision == 0 || row.AppliedAt == nil || !topologyCommit.MatchString(row.SourceCommit) {
-			return state, nil
-		}
-		if row.Revision > 1 {
-			if len(latest) != 2 || latest[1].Revision != row.Revision-1 || latest[1].Status != model.TopologyRevisionSuperseded {
+		if err := state.loadRevision(tx, ns, latest); err != nil {
+			if errors.Is(err, apperr.ErrTopologyDrift) {
 				return state, nil
 			}
-			state.previousDigest = latest[1].ManifestDigest
-		}
-		var count int64
-		if err := tx.Model(&model.TopologyRevision{}).Where("namespace_id = ? AND status <> ?", ns.ID, model.TopologyRevisionSuperseded).Count(&count).Error; err != nil {
 			return state, err
 		}
-		if count != 1 {
-			return state, nil
-		}
-		var m topology.Manifest
-		if json.Unmarshal([]byte(row.ManifestJSON), &m) != nil || m.Metadata.Namespace != ns.Code {
-			return state, nil
-		}
-		digest, err := m.CanonicalDigest()
-		if err != nil || digest != row.ManifestDigest {
-			return state, nil
-		}
-		canonical, err := json.Marshal(m)
-		if err != nil || string(canonical) != row.ManifestJSON {
-			return state, nil
-		}
-		state.Manifest = &m
-		spec = m.Spec
+		spec = state.Manifest.Spec
 	}
 	projection, err := resolveTopology(tx, ns.ID, spec, false)
 	if errors.Is(err, apperr.ErrTopologyPlacement) || errors.Is(err, gorm.ErrRecordNotFound) {
@@ -98,6 +73,42 @@ func currentTopology(tx *gorm.DB, ns model.Namespace) (TopologyCurrent, error) {
 	}
 	state.Consistent = err == nil
 	return state, err
+}
+
+// 已存内容损坏或版本不连续属于漂移。读库错误仍返回调用方，避免把读失败解释为首次发布。
+func (state *TopologyCurrent) loadRevision(tx *gorm.DB, ns model.Namespace, latest []model.TopologyRevision) error {
+	row := latest[0]
+	state.Revision, state.ManifestDigest, state.SourceCommit = row.Revision, row.ManifestDigest, row.SourceCommit
+	if row.Status != model.TopologyRevisionApplied || row.Revision == 0 || row.AppliedAt == nil || !topologyCommit.MatchString(row.SourceCommit) {
+		return apperr.ErrTopologyDrift
+	}
+	if row.Revision > 1 {
+		if len(latest) != 2 || latest[1].Revision != row.Revision-1 || latest[1].Status != model.TopologyRevisionSuperseded {
+			return apperr.ErrTopologyDrift
+		}
+		state.previousDigest = latest[1].ManifestDigest
+	}
+	var count int64
+	if err := tx.Model(&model.TopologyRevision{}).Where("namespace_id = ? AND status <> ?", ns.ID, model.TopologyRevisionSuperseded).Count(&count).Error; err != nil {
+		return err
+	}
+	if count != 1 {
+		return apperr.ErrTopologyDrift
+	}
+	var m topology.Manifest
+	if json.Unmarshal([]byte(row.ManifestJSON), &m) != nil || m.Metadata.Namespace != ns.Code {
+		return apperr.ErrTopologyDrift
+	}
+	digest, err := m.CanonicalDigest()
+	if err != nil || digest != row.ManifestDigest {
+		return apperr.ErrTopologyDrift
+	}
+	canonical, err := json.Marshal(m)
+	if err != nil || string(canonical) != row.ManifestJSON {
+		return apperr.ErrTopologyDrift
+	}
+	state.Manifest = &m
+	return nil
 }
 
 // 与物理资产不同，这三类表仅由发布维护。多出一条 active 映射也视为漂移。

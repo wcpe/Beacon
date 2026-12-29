@@ -258,7 +258,7 @@ func TestTopologyApplyRefusesDriftEvenOnRetry(t *testing.T) {
 
 func TestTopologyApplyPreservesUnassignedAndProtectedAssets(t *testing.T) {
 	for name, modify := range map[string]func(*model.Server){
-		"unassigned":     func(s *model.Server) {},
+		"unassigned":     func(*model.Server) {},
 		"archived":       func(s *model.Server) { s.Lifecycle = model.ServerLifecycleArchived },
 		"tombstoned":     func(s *model.Server) { s.Lifecycle = model.ServerLifecycleTombstoned },
 		"pending":        func(s *model.Server) { s.PendingZoneID = new(uint(7)) },

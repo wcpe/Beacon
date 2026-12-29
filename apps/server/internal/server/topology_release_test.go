@@ -86,23 +86,7 @@ func TestTopologyReleaseHTTP(t *testing.T) {
 			t.Fatalf("missing initial state %s: %s", field, initial)
 		}
 	}
-	m := topology.Manifest{
-		APIVersion: topology.APIVersion, Kind: topology.Kind, Metadata: topology.Metadata{Namespace: "test", Environment: "test", Name: "test"},
-		Spec: topology.Spec{
-			Physical: topology.Physical{Clusters: []topology.Cluster{{Code: "test-main", Regions: []topology.Region{{Code: "test-region", Zones: []topology.Zone{{Code: "test-1", StableID: "test-1"}}}}}}},
-			Virtual:  topology.Virtual{RouteGroups: []topology.RouteGroup{{Code: "test-routing", ZoneRefs: []string{"test-1"}}}},
-		},
-	}
-	digest, err := m.CanonicalDigest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	params := map[string]any{"namespaceId": ns.ID, "expectedRevision": 0, "expectedDigest": "", "revision": 1, "manifestDigest": digest, "sourceCommit": strings.Repeat("a", 40), "manifest": m}
-	raw, err := json.Marshal(params)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := string(raw)
+	body, digest := topologyRequestBody(t, ns.ID)
 	request(token, body, 403)
 	request(readonly, body, 403)
 	request(full, strings.Replace(body, `"expectedRevision":0,`, "", 1), 400)
@@ -130,4 +114,26 @@ func TestTopologyReleaseHTTP(t *testing.T) {
 	if result := request(readonly, "", 200); !strings.Contains(result, `"consistent":false`) {
 		t.Fatalf("drift: %s", result)
 	}
+}
+
+func topologyRequestBody(t *testing.T, namespaceID uint) (string, string) {
+	t.Helper()
+	m := topology.Manifest{
+		APIVersion: topology.APIVersion, Kind: topology.Kind, Metadata: topology.Metadata{Namespace: "test", Environment: "test", Name: "test"},
+		Spec: topology.Spec{
+			Physical: topology.Physical{Clusters: []topology.Cluster{{Code: "test-main", Regions: []topology.Region{{Code: "test-region", Zones: []topology.Zone{{Code: "test-1", StableID: "test-1"}}}}}}},
+			Virtual:  topology.Virtual{RouteGroups: []topology.RouteGroup{{Code: "test-routing", ZoneRefs: []string{"test-1"}}}},
+		},
+	}
+	digest, err := m.CanonicalDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]any{"namespaceId": namespaceID, "expectedRevision": 0, "expectedDigest": "", "revision": 1, "manifestDigest": digest, "sourceCommit": strings.Repeat("a", 40), "manifest": m}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	return body, digest
 }

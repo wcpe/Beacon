@@ -99,42 +99,10 @@ func (s *TopologyApplyService) Apply(ctx context.Context, p ApplyTopologyParams)
 		if err != nil {
 			return err
 		}
-		serverPKs, zones := projection.servers, projection.zones
-		poolPKs, err := applyPools(tx, p.NamespaceID, p.Revision, serverPKs, p.Manifest.Spec.Pools)
-		if err != nil {
+		if err := applyTopologyRoutes(tx, p, projection); err != nil {
 			return err
 		}
-		if err := supersedePools(tx, p.NamespaceID, p.Revision, p.Manifest.Spec.Pools); err != nil {
-			return err
-		}
-		if err := applyRoutes(tx, p.NamespaceID, p.Revision, serverPKs, poolPKs, p.Manifest.Spec.Routes); err != nil {
-			return err
-		}
-		if err := supersedeRoutes(tx, p.NamespaceID, p.Revision, p.Manifest.Spec.Routes); err != nil {
-			return err
-		}
-		if err := applyRouteGroups(tx, p.NamespaceID, p.Revision, zones, p.Manifest.Spec.Virtual.RouteGroups); err != nil {
-			return err
-		}
-		if err := supersedeRouteGroups(tx, p.NamespaceID, p.Revision, p.Manifest.Spec.Virtual.RouteGroups); err != nil {
-			return err
-		}
-		if state.Revision != 0 {
-			retired := tx.Model(&model.TopologyRevision{}).
-				Where("namespace_id = ? AND status = ? AND revision = ? AND manifest_digest = ?", ns.ID, model.TopologyRevisionApplied, state.Revision, state.ManifestDigest).
-				Update("status", model.TopologyRevisionSuperseded)
-			if retired.Error != nil {
-				return retired.Error
-			}
-			if retired.RowsAffected != 1 {
-				return apperr.ErrTopologyRevisionConflict
-			}
-		}
-		now := time.Now().UTC()
-		if err := tx.Create(&model.TopologyRevision{
-			NamespaceID: ns.ID, Revision: p.Revision, SourceCommit: p.SourceCommit,
-			ManifestDigest: digest, ManifestJSON: string(manifestJSON), Status: model.TopologyRevisionApplied, AppliedAt: &now,
-		}).Error; err != nil {
+		if err := storeTopologyRevision(tx, p, state, manifestJSON); err != nil {
 			return err
 		}
 		after, err := currentTopology(tx, ns)
@@ -160,6 +128,52 @@ func (s *TopologyApplyService) Apply(ctx context.Context, p ApplyTopologyParams)
 		return TopologyApplyResult{}, err
 	}
 	return result, nil
+}
+
+func applyTopologyRoutes(tx *gorm.DB, p ApplyTopologyParams, projection *topologyProjection) error {
+	serverPKs, zones := projection.servers, projection.zones
+	poolPKs, err := applyPools(tx, p.NamespaceID, p.Revision, serverPKs, p.Manifest.Spec.Pools)
+	if err != nil {
+		return err
+	}
+	if err := supersedePools(tx, p.NamespaceID, p.Revision, p.Manifest.Spec.Pools); err != nil {
+		return err
+	}
+	if err := applyRoutes(tx, p.NamespaceID, p.Revision, serverPKs, poolPKs, p.Manifest.Spec.Routes); err != nil {
+		return err
+	}
+	if err := supersedeRoutes(tx, p.NamespaceID, p.Revision, p.Manifest.Spec.Routes); err != nil {
+		return err
+	}
+	if err := applyRouteGroups(tx, p.NamespaceID, p.Revision, zones, p.Manifest.Spec.Virtual.RouteGroups); err != nil {
+		return err
+	}
+	if err := supersedeRouteGroups(tx, p.NamespaceID, p.Revision, p.Manifest.Spec.Virtual.RouteGroups); err != nil {
+		return err
+	}
+	return nil
+}
+
+func storeTopologyRevision(tx *gorm.DB, p ApplyTopologyParams, state TopologyCurrent, manifestJSON []byte) error {
+	if state.Revision != 0 {
+		retired := tx.Model(&model.TopologyRevision{}).
+			Where("namespace_id = ? AND status = ? AND revision = ? AND manifest_digest = ?", p.NamespaceID, model.TopologyRevisionApplied, state.Revision, state.ManifestDigest).
+			Update("status", model.TopologyRevisionSuperseded)
+		if retired.Error != nil {
+			return retired.Error
+		}
+		if retired.RowsAffected != 1 {
+			return apperr.ErrTopologyRevisionConflict
+		}
+	}
+	now := time.Now().UTC()
+	if err := tx.Create(&model.TopologyRevision{
+		NamespaceID: p.NamespaceID, Revision: p.Revision, SourceCommit: p.SourceCommit,
+		ManifestDigest: p.ManifestDigest, ManifestJSON: string(manifestJSON), Status: model.TopologyRevisionApplied, AppliedAt: &now,
+	}).Error; err != nil {
+		return err
+	}
+	return nil
 }
 
 func lockTopologyNamespace(tx *gorm.DB, query string, value any) (model.Namespace, error) {
