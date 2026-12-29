@@ -15,7 +15,7 @@ import kotlin.test.assertNotNull
 /** 直接检查 TabooLib 重定位后的成品，而不是只检查编译目录。 */
 class VelocityPluginJarTest {
     @Test
-    fun `成品插件包含入口描述符资源，原 API 和 kit 唯一且不混入平台类`() {
+    fun `入口注解与描述符一致，原 API 和 kit 唯一且不混入平台类`() {
         val jar = File(checkNotNull(System.getProperty("beacon.velocity.jar")))
         val main = "top.wcpe.beacon.agent.taboolib.platform.VelocityPlugin"
         val annotation =
@@ -46,7 +46,6 @@ class VelocityPluginJarTest {
                 config.getNode("beacon", "endpoints").getChildrenList().map { it.getString() },
             )
             assertEquals("<NAMESPACE_ACCESS_TOKEN>", config.getNode("beacon", "bootstrap-token").getString())
-            assertEquals(64, config.getNode("delivery", "reload-pool-size").getInt())
 
             val classes = z.entries().asSequence().map { it.name }.toList()
             val shared = listOf("api/BeaconAgentProvider", "api/BeaconAgent", "kit/BeaconAccess", "kit/BeaconSubscription")

@@ -13,8 +13,6 @@ import { AUDIT_ACTIONS } from '../../pages/audits/audit-actions.generated'
 /** 审计 action i18n key 前缀（与 features/observability/audit-action-label.ts 保持一致） */
 const ACTION_KEY_PREFIX = 'observability.audits.action'
 
-/** 审计页运行时可筛选的全部动作 */
-const BACKEND_ACTIONS = [...AUDIT_ACTIONS]
 const zhActionMap: Record<string, string> = observability.audits.action
 const enActionMap: Record<string, string> = enObservability.audits.action
 
@@ -39,14 +37,21 @@ beforeAll(async () => {
 
 describe('审计动作运行时清单', () => {
   it('生成动作清单有足够覆盖且没有重复值', () => {
-    expect(BACKEND_ACTIONS.length).toBeGreaterThan(50)
-    expect(new Set(BACKEND_ACTIONS).size).toBe(BACKEND_ACTIONS.length)
+    expect(AUDIT_ACTIONS.length).toBeGreaterThan(50)
+    expect(new Set(AUDIT_ACTIONS).size).toBe(AUDIT_ACTIONS.length)
+  })
+
+  it('同一前缀的动作在筛选清单中连续排列', () => {
+    const prefixes = AUDIT_ACTIONS.map((action) => action.split('.')[0])
+    const groups = prefixes.filter((prefix, index) => prefix !== prefixes[index - 1])
+    expect(groups.length).toBeGreaterThan(10)
+    expect(groups).toEqual([...new Set(prefixes)])
   })
 })
 
-describe('审计动作 zh 映射覆盖真源', () => {
-  it('后端每个 Action 都有非空中文映射（缺一条即列出全部差集）', () => {
-    const missing = BACKEND_ACTIONS.filter((action) => !zhActionMap[action])
+describe('审计动作 zh 映射覆盖筛选清单', () => {
+  it('每个可筛选动作都有非空中文映射（缺一条即列出全部差集）', () => {
+    const missing = AUDIT_ACTIONS.filter((action) => !zhActionMap[action])
     expect(
       missing,
       `以下审计动作缺 observability.audits.action 中文映射——审计页动作列 / KPI 最高频动作会显裸 key：\n${missing.join('\n')}`,
@@ -54,9 +59,9 @@ describe('审计动作 zh 映射覆盖真源', () => {
   })
 })
 
-describe('审计动作 en 映射覆盖真源', () => {
-  it('后端每个 Action 都有非空英文映射（缺失会回退中文，造成中英混排）', () => {
-    const missing = BACKEND_ACTIONS.filter((action) => !enActionMap[action])
+describe('审计动作 en 映射覆盖筛选清单', () => {
+  it('每个可筛选动作都有非空英文映射（缺失会回退中文，造成中英混排）', () => {
+    const missing = AUDIT_ACTIONS.filter((action) => !enActionMap[action])
     expect(
       missing,
       `以下审计动作缺 en observability.audits.action 映射（回退 zh-CN 造成中英混排）：\n${missing.join('\n')}`,
@@ -73,9 +78,9 @@ describe('审计动作 en 映射覆盖真源', () => {
 describe('含点号 action 键在 i18next 下解析正确', () => {
   // 点号 key 极易被拆成对象路径（如 instance 下的 register）：必须用真实 t() 取一次值验证，
   // 只读对象只能证明数据在，不能证明运行时取得到。
-  const dottedActions = BACKEND_ACTIONS.filter((action) => action.includes('.'))
+  const dottedActions = AUDIT_ACTIONS.filter((action) => action.includes('.'))
 
-  it('真源中存在含点号动作（否则本组用例空转）', () => {
+  it('筛选清单中存在含点号动作（否则本组用例空转）', () => {
     expect(dottedActions.length).toBeGreaterThan(50)
   })
 

@@ -1460,7 +1460,7 @@ describe('/approvals 文案 i18n 守护', () => {
     })
   }
 
-  it('英文界面下筛选控件与无障碍名称全部为英文', async () => {
+  it('英文界面下筛选控件、批量操作与无障碍名称为英文', async () => {
     await switchToEnglish()
     renderPage()
     const user = userEvent.setup()
@@ -1497,6 +1497,12 @@ describe('/approvals 文案 i18n 守护', () => {
     // 降噪后命名空间不在 meta 可见文案里，收进卡片 meta 行的悬浮标题
     expect(document.querySelector('[data-slot="approval-card-meta"][title*="prod"]')).not.toBeNull()
 
+    await user.click(screen.getByRole('checkbox', { name: 'Select all rejectable requests' }))
+    expect(screen.getByRole('button', { name: 'Clear selection' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Reject selected' }))
+    const dialog = await screen.findByRole('alertdialog', { name: /^Reject \d+ requests$/ })
+    expect(within(dialog).getByRole('button', { name: 'Reject selected' })).toBeDisabled()
+
     // 泄露的 i18n key 视为失败
     expect(screen.queryByText(/delivery\.approvals/)).not.toBeInTheDocument()
   })
@@ -1511,11 +1517,25 @@ describe('/approvals 文案 i18n 守护', () => {
     renderPage(['/approvals'], 'empty')
     expect(await screen.findByText('No approval records')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Clear filters' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Approvals' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Docs' })).toBeInTheDocument()
+    const view = within(screen.getByRole('group', { name: 'View mode' }))
+    expect(view.getByRole('button', { name: 'Workbench' })).toBeInTheDocument()
+    expect(view.getByRole('button', { name: 'Table' })).toBeInTheDocument()
+    // 空态没有来自服务端的用户内容，可以检查整页及读屏文案。
+    await userEvent.click(screen.getByRole('button', { name: /Advanced filters/ }))
+    expect(document.body).not.toHaveTextContent(/\p{Script=Han}/u)
+    for (const element of document.querySelectorAll('[aria-label], [placeholder], [title]')) {
+      for (const attribute of ['aria-label', 'placeholder', 'title']) {
+        expect(element.getAttribute(attribute) ?? '').not.toMatch(/\p{Script=Han}/u)
+      }
+    }
 
     cleanup()
     renderPage(['/approvals'], 'error')
     expect(await screen.findByText('Failed to load the approval list')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/\p{Script=Han}/u)
   })
 
   it('英文界面下详情区块、动作与二次确认文案为英文', async () => {
@@ -1686,19 +1706,6 @@ describe('/approvals 文案 i18n 守护', () => {
     await waitFor(() => {
       expect(seen).toContainEqual({ keyword: null, operationKey: 'agent.command.imprint' })
     })
-  })
-})
-
-describe('/approvals 文案运行时语言', () => {
-  it('英文空态只渲染英文文案，不读取页面源码判断语言', async () => {
-    setLocale('en')
-    await act(async () => {
-      await i18next.changeLanguage('en')
-    })
-    renderPage(['/approvals'], 'empty')
-
-    expect(await screen.findByText('No approval records')).toBeInTheDocument()
-    expect(document.body).not.toHaveTextContent(/[\u4e00-\u9fff]/)
   })
 })
 

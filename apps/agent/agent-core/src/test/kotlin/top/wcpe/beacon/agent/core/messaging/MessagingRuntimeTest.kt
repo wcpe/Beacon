@@ -1,6 +1,11 @@
 package top.wcpe.beacon.agent.core.messaging
 
+import top.wcpe.beacon.agent.core.AgentAssembly
+import top.wcpe.beacon.agent.core.ConfigContext
+import top.wcpe.beacon.agent.core.TransportConfig
+import top.wcpe.beacon.agent.core.api.EffectiveConfigView
 import top.wcpe.beacon.agent.core.client.BeaconApiClient
+import top.wcpe.beacon.agent.core.config.EffectiveConfigStore
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
 import top.wcpe.beacon.agent.core.platform.PlatformAdapter
 import top.wcpe.beacon.agent.core.settings.AgentSettings
@@ -17,6 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** HTTP 消息运行时回归测试：控制面健康门控与启动失败回滚。 */
@@ -115,6 +121,10 @@ class MessagingRuntimeTest {
         fun runNext() {
             tasks.removeFirst().invoke()
         }
+
+        fun runLatest() {
+            tasks.removeLast().invoke()
+        }
     }
 
     /** 按顺序返回 poll 与 ack 结果；异常项模拟控制面失联。 */
@@ -154,6 +164,45 @@ class MessagingRuntimeTest {
                 is RuntimeException -> throw outcome
                 else -> error("不支持的测试结果：$outcome")
             }
+    }
+
+    @Test
+    fun `两端配置变更和重注册后仍使用同一 HTTP 消息门面`() {
+        for (role in listOf("bukkit", "bungee")) {
+            val control = ScriptedControlTransport(listOf(HttpResponse(204, "")))
+            val adapter = QueuedAdapter()
+            val store = EffectiveConfigStore()
+            val view = EffectiveConfigView(store)
+            val agent =
+                AgentAssembly.assemble(
+                    identity().copy(role = role),
+                    agentSettings().copy(messaging = messagingSettings()),
+                    adapter,
+                    TransportConfig(control, codec),
+                    ConfigContext(store, view),
+                )
+            try {
+                assertFalse(agent.beaconAgent.messaging().isAvailable())
+                agent.lifecycle.registeredListeners.forEach { it() }
+                adapter.runNext()
+                val active = agent.beaconAgent.messaging()
+                assertTrue(active.isAvailable(), role)
+
+                view.fireChanged(setOf("beacon-messaging-redis"), "changed")
+                assertSame(active, agent.beaconAgent.messaging(), role)
+                agent.lifecycle.registeredListeners.forEach { it() }
+                assertSame(active, agent.beaconAgent.messaging(), role)
+                agent.beaconAgent.messaging().send("game-1", "probe", "hello")
+                // 只执行刚提交的发送任务，下一轮轮询仍在队列中。
+                adapter.runLatest()
+                assertEquals(1, control.pollCalls.get(), role)
+                assertEquals(1, control.sendCalls.get(), role)
+            } finally {
+                agent.messaging.messagingRuntime.stop()
+                agent.lifecycle.shutdown()
+            }
+            assertFalse(agent.beaconAgent.messaging().isAvailable(), role)
+        }
     }
 
     @Test
