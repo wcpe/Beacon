@@ -2,6 +2,7 @@ package top.wcpe.beacon.agent.core.client
 
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
 import top.wcpe.beacon.agent.core.settings.AgentSettings
+import top.wcpe.beacon.agent.core.transport.HttpCancellation
 import top.wcpe.beacon.agent.core.transport.HttpRequest
 import top.wcpe.beacon.agent.core.transport.HttpResponse
 import top.wcpe.beacon.agent.core.transport.HttpTransport
@@ -70,6 +71,7 @@ class BeaconApiClient(
         identity: AgentIdentity,
         reported: ReportedChannelMd5,
         listener: StreamListener,
+        cancellation: HttpCancellation? = null,
     ) {
         val st = streamTransport
         if (st == null) {
@@ -90,7 +92,12 @@ class BeaconApiClient(
         // 读超时给保活留充足余量：取长轮询挂起上限的数倍，避免空闲被误判断流。
         val readTimeout = settings.pollTimeoutMs * 3 + settings.requestTimeoutMs
         st.open(
-            StreamRequest(url = url, headers = headers(withBody = false, identity = identity), readTimeoutMs = readTimeout),
+            StreamRequest(
+                url = url,
+                headers = headers(withBody = false, identity = identity),
+                readTimeoutMs = readTimeout,
+                cancellation = cancellation,
+            ),
             listener,
         )
     }

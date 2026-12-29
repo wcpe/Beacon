@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference
 class FakeStreamTransport : StreamTransport {
     /** 累计 open 次数（断言重连发生）。 */
     val openCalls = AtomicInteger(0)
+    val cancellations = AtomicInteger(0)
 
     /** 最近一次 open 的请求（断言 URL 携带各通道 md5）。 */
     val lastRequest = AtomicReference<StreamRequest?>(null)
@@ -34,11 +35,16 @@ class FakeStreamTransport : StreamTransport {
         request: StreamRequest,
         listener: StreamListener,
     ) {
-        openCalls.incrementAndGet()
         lastRequest.set(request)
         val queue = LinkedBlockingQueue<Command>()
         commands.set(queue)
+        request.cancellation?.bind {
+            cancellations.incrementAndGet()
+            queue.offer(Command.Close(null))
+        }
         listener.onOpen()
+        // openCalls 是测试方的就绪信号，队列与取消句柄必须先完成发布。
+        openCalls.incrementAndGet()
         // 阻塞读取脚本指令（与真实 SSE 读流一致：同步阻塞直到关闭）。
         while (true) {
             when (val cmd = queue.take()) {

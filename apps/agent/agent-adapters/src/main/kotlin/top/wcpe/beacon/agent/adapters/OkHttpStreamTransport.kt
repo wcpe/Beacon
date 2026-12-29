@@ -47,7 +47,9 @@ class OkHttpStreamTransport(
 
         var closeError: Throwable? = null
         try {
-            perCall.newCall(builder.get().build()).execute().use { resp ->
+            val call = perCall.newCall(builder.get().build())
+            request.cancellation?.bind(call::cancel)
+            call.execute().use { resp ->
                 closeError = readSseStream(resp, listener)
             }
         } catch (e: Exception) {

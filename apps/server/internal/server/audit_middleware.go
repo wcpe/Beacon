@@ -98,6 +98,8 @@ var coveredWriteRoutes = map[string]struct{}{
 	"POST /admin/v1/alert-events/{id}/level": {},
 
 	// —— /admin/v2 控制面：各域写端点一律在 service 事务内自记专项审计，登记于此使兜底跳过、避免双记 ——
+	// 拓扑发布成功后随版本原子记录 topology.apply。
+	"POST /admin/v2/topology/apply": {},
 	// 环境创建与已迁移的删除端点（namespace.create；删除不产生审计）
 	"POST /admin/v2/namespaces":        {},
 	"PATCH /admin/v2/namespaces/{id}":  {},

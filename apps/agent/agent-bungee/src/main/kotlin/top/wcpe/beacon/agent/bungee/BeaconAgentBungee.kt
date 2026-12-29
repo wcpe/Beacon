@@ -64,7 +64,7 @@ internal object BeaconAgentBungee : Plugin(), ProxyHost<BungeeServerDirectory> {
     }
 
     override fun start(session: ProxySession<BungeeServerDirectory>) {
-        with(session.commands) { BeaconAgentCommand.register(lifecycle, adapter, snapshot) }
+        with(session.commands) { BeaconAgentCommand.register(lifecycle, adapter, snapshot, reload::run) }
         BungeeInitialLobbyListener.start(session.initial, session.directory)
         BungeeReconnectListener.start(session.reconnect, session.directory)
         BungeeConnectionListener.tracker = session.tracker

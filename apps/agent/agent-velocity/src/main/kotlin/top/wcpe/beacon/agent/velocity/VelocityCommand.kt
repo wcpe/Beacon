@@ -10,7 +10,6 @@ import top.wcpe.beacon.agent.core.lifecycle.BcDirectoryCommandText
 import top.wcpe.beacon.agent.core.lifecycle.OpsCommandText
 import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRequest
 import top.wcpe.beacon.agent.core.lifecycle.RegistrationPreflightRunner
-import top.wcpe.beacon.agent.core.lifecycle.forcePollNow
 import top.wcpe.beacon.agent.core.lifecycle.forceSyncFileTreeNow
 import top.wcpe.beacon.agent.proxy.ProxyOperations
 
@@ -68,11 +67,11 @@ internal class VelocityCommand(
         action: String,
     ): List<String> =
         when (action) {
-            "status" -> OpsCommandText.statusLines(ops.lifecycle.snapshot()) + BcDirectoryCommandText.statusLines(ops.snapshot())
-            "reload" -> {
-                ops.lifecycle.forcePollNow()
-                listOf(OpsCommandText.RELOAD_TRIGGERED)
-            }
+            "status" ->
+                OpsCommandText.statusLines(ops.lifecycle.snapshot()) +
+                    BcDirectoryCommandText.statusLines(ops.snapshot()) +
+                    ops.messagingStatus()
+            "reload" -> ops.reload.run()
             "reconnect" -> {
                 ops.lifecycle.reconnectNow()
                 listOf(OpsCommandText.RECONNECT_TRIGGERED)

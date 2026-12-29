@@ -56,6 +56,48 @@ class MessagingViewTest {
     }
 
     @Test
+    fun `恢复后旧消息句柄不得移除新处理器且最终注销返回无处理器`() {
+        val bus = newBus(FakeNetwork(), "A").also { it.start() }
+        val view = MessagingView(bus)
+        val received = mutableListOf<String>()
+        val old = view.on("greet") { received.add("old") }
+        bus.close()
+        bus.start()
+        val current = view.on("greet") { received.add("current") }
+        old.remove()
+        old.remove()
+
+        val message = Message(type = "greet", payload = null)
+        assertEquals(InboundOutcome.STATUS_DELIVERED, bus.deliverInbound(message).status)
+        assertEquals(listOf("current"), received)
+        current.remove()
+        current.remove()
+        assertEquals(InboundOutcome.failed("no_handler_for_type"), bus.deliverInbound(message))
+    }
+
+    @Test
+    fun `恢复后旧订阅句柄不得撤掉同名主题的新订阅`() {
+        val net = FakeNetwork()
+        val sender = MessagingView(newBus(net, "A").also { it.start() })
+        val bus = newBus(net, "B").also { it.start() }
+        val view = MessagingView(bus)
+        val received = mutableListOf<String>()
+        val old = view.subscribe("news") { _, _ -> received.add("old") }
+        bus.close()
+        bus.start()
+        val current = view.subscribe("news") { _, _ -> received.add("current") }
+        old.remove()
+        old.remove()
+        sender.publish("news", "first")
+        assertEquals(listOf("current"), received)
+
+        current.remove()
+        current.remove()
+        sender.publish("news", "second")
+        assertEquals(listOf("current"), received)
+    }
+
+    @Test
     fun `MessagingView 广播 publish 经 subscribe 跨服收到`() {
         val net = FakeNetwork()
         val a = MessagingView(newBus(net, "A").also { it.start() })

@@ -17,6 +17,7 @@ interface HttpTransport {
  * @param url          完整 URL
  * @param headers      请求头（含 X-Beacon-Token）
  * @param body         请求体文本（GET 时为 null）
+ * @param cancellation 仅在需要主动中止请求时提供，默认保持原有行为
  * @param readTimeoutMs 读超时（毫秒）；长轮询取较大值
  */
 data class HttpRequest(
@@ -25,6 +26,7 @@ data class HttpRequest(
     val headers: Map<String, String>,
     val body: String?,
     val readTimeoutMs: Long,
+    val cancellation: HttpCancellation? = null,
 )
 
 /**

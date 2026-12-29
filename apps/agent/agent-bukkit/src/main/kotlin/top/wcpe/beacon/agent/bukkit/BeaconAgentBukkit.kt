@@ -383,7 +383,7 @@ object BeaconAgentBukkit : Plugin() {
         BeaconAgentProvider.register(assembled.beaconAgent)
 
         // 注册本地运维命令 /beacon（status/reload/reconnect/resync）。
-        BeaconAgentCommand.register(assembled.lifecycle, deps.adapter)
+        BeaconAgentCommand.register(assembled.lifecycle, deps.adapter, assembled.messaging.messagingRuntime::statusLine)
 
         // 启用 v2 指标 1s 采样 + 5s 批上报（FR-144）：须在接入前开启，注册成功即启两条循环。
         assembled.lifecycle.enableMetricsSampling()

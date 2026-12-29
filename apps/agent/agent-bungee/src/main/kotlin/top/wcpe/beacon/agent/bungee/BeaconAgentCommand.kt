@@ -7,7 +7,6 @@ import top.wcpe.beacon.agent.core.client.sendMessage
 import top.wcpe.beacon.agent.core.lifecycle.AgentLifecycle
 import top.wcpe.beacon.agent.core.lifecycle.BcDirectoryCommandText
 import top.wcpe.beacon.agent.core.lifecycle.OpsCommandText
-import top.wcpe.beacon.agent.core.lifecycle.forcePollNow
 import top.wcpe.beacon.agent.core.lifecycle.forceSyncFileTreeNow
 import top.wcpe.beacon.agent.core.platform.PlatformAdapter
 import top.wcpe.beacon.agent.core.proxy.ManagedDirectorySnapshot
@@ -27,12 +26,13 @@ object BeaconAgentCommand {
         lifecycle: AgentLifecycle,
         adapter: PlatformAdapter,
         directorySnapshot: () -> ManagedDirectorySnapshot,
+        reload: () -> List<String>,
     ) {
         command("beacon", permission = "beacon.admin") {
             registerStatus(lifecycle, adapter, directorySnapshot)
             registerServers(adapter, directorySnapshot)
             registerServer(adapter, directorySnapshot)
-            registerReload(lifecycle)
+            registerReload(adapter, reload)
             registerReconnect(lifecycle)
             registerResync(lifecycle)
             registerHelp()
@@ -96,12 +96,13 @@ object BeaconAgentCommand {
         }
     }
 
-    /** reload：强制立刻重拉有效配置并应用。 */
-    private fun CommandBase.registerReload(lifecycle: AgentLifecycle) {
-        literal("reload", description = "强制立刻重拉有效配置并应用") {
+    private fun CommandBase.registerReload(
+        adapter: PlatformAdapter,
+        reload: () -> List<String>,
+    ) {
+        literal("reload", description = "重拉有效配置并重读本地消息开关") {
             execute<ProxyCommandSender> { sender, _, _ ->
-                lifecycle.forcePollNow()
-                sender.sendMessage(OpsCommandText.RELOAD_TRIGGERED)
+                adapter.runAsync { reload().forEach(sender::sendMessage) }
             }
         }
     }

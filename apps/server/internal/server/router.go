@@ -33,6 +33,7 @@ type Handlers struct {
 	Stream            *handler.StreamHandler
 	Instance          *handler.InstanceHandler
 	Topology          *handler.TopologyHandler
+	TopologyApply     *handler.TopologyApplyHandler
 	Zone              *handler.ZoneHandler
 	Scheduling        *handler.SchedulingHandler
 	Audit             *handler.AuditHandler
@@ -271,6 +272,10 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 			r.Delete("/zones/{id}", h.V2.DeleteZone)
 			// 区服结构树只读聚合（FR-155）
 			r.Get("/zone-tree", h.V2.ZoneTree)
+			if h.TopologyApply != nil {
+				r.Get("/topology/current", h.TopologyApply.Current)
+				r.Post("/topology/apply", h.TopologyApply.Apply)
+			}
 			r.Get("/servers", h.V2.ListServers)
 			r.Get("/servers/{id}/lifecycle-impact", h.V2.ServerLifecycleImpact)
 			r.Get("/servers/{id}/permanent-deletion-impact", h.V2.ServerPermanentDeletionImpact)

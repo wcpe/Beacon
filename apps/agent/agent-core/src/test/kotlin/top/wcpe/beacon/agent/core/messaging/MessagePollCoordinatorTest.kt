@@ -89,6 +89,7 @@ class MessagePollCoordinatorTest {
         override fun execute(request: HttpRequest): HttpResponse =
             when {
                 request.url.endsWith("/messages/poll") -> {
+                    request.cancellation?.bind(releasePoll::countDown)
                     pollStarted.countDown()
                     check(releasePoll.await(2, TimeUnit.SECONDS)) { "测试未及时释放 poll" }
                     HttpResponse(200, "poll-msgs")
@@ -240,7 +241,7 @@ class MessagePollCoordinatorTest {
         coord.start()
         assertTrue(transport.pollStarted.await(2, TimeUnit.SECONDS), "首轮 poll 应已进入在途状态")
         coord.stop()
-        transport.releasePoll.countDown()
+        assertEquals(0L, transport.releasePoll.count, "stop 应主动中止旧 HTTP 请求")
         threadedAdapter.awaitTasks()
 
         assertEquals(0, handled.get(), "stop 后返回的在途响应不得执行 handler")

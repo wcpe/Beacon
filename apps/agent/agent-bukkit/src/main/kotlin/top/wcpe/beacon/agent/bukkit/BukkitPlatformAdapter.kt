@@ -1,10 +1,12 @@
 package top.wcpe.beacon.agent.bukkit
 
 import org.bukkit.Bukkit
+import org.bukkit.plugin.IllegalPluginAccessException
 import taboolib.common.platform.function.console
 import taboolib.common.platform.function.getDataFolder
 import taboolib.common.platform.function.submit
 import taboolib.common.platform.function.submitAsync
+import taboolib.platform.BukkitPlugin
 import top.wcpe.beacon.agent.core.api.ConfigReloadReport
 import top.wcpe.beacon.agent.core.api.EffectiveConfigView
 import java.io.File
@@ -21,8 +23,10 @@ import taboolib.common.platform.function.warning as tabooWarning
 class BukkitPlatformAdapter(
     private val effectiveConfigView: EffectiveConfigView,
 ) : BukkitFsAdapter() {
+    private val plugin = BukkitPlugin.getInstance()
+
     override fun runAsync(task: () -> Unit) {
-        submitAsync { task() }
+        submitIfEnabled({ plugin.isEnabled }) { submitAsync { task() } }
     }
 
     override fun runAsyncDelayed(
@@ -31,11 +35,11 @@ class BukkitPlatformAdapter(
     ) {
         // TabooLib 调度延迟单位为 tick（20 tick/秒）；ms→tick 取整，至少 1 tick。
         val ticks = (delayMs / 50).coerceAtLeast(1)
-        submit(async = true, delay = ticks) { task() }
+        submitIfEnabled({ plugin.isEnabled }) { submit(async = true, delay = ticks) { task() } }
     }
 
     override fun runSync(task: () -> Unit) {
-        submit(async = false) { task() }
+        submitIfEnabled({ plugin.isEnabled }) { submit(async = false) { task() } }
     }
 
     override fun dataFolder(): File = getDataFolder()
@@ -54,7 +58,7 @@ class BukkitPlatformAdapter(
     override fun dispatchConsoleCommand(command: String) {
         // Bukkit 命令派发须在主线程；切回主线程经 TabooLib 跨平台控制台执行命令，但不收集 / 不等待结果
         // （ADR-0011 决策 6 选项二：显式接受重载命令可能造成主线程卡顿；core 与本类均无 Runtime.exec/ProcessBuilder）。
-        submit(async = false) {
+        runSync {
             console().performCommand(command)
         }
     }
@@ -65,7 +69,7 @@ class BukkitPlatformAdapter(
         // restart 生效（FR-171，见 ADR-0070）：切主线程广播关服提示 + 全 world save-all + Bukkit.shutdown()，
         // 存档落盘后再停避免丢档；进程重启交宿主自启脚本，本类无 Runtime.exec/ProcessBuilder（ADR-0011 决策 2 铁律）。
         // 直接调 Bukkit 导出 API（compileOnly 引入，运行期由服务端提供），不碰 CraftBukkit 实现类。
-        submit(async = false) {
+        runSync {
             Bukkit.broadcastMessage("§e[Beacon] 服务器即将重启以生效交付变更：$reason")
             // save-all：先存玩家数据，再逐 world 存档。
             Bukkit.savePlayers()
@@ -87,5 +91,18 @@ class BukkitPlatformAdapter(
         } else {
             tabooSevere(msg)
         }
+    }
+}
+
+/** 平台可能在插件的 DISABLE 回调之前就拒绝任务。只忽略已确认由停用导致的提交失败。 */
+internal inline fun submitIfEnabled(
+    enabled: () -> Boolean,
+    enqueue: () -> Unit,
+) {
+    if (!enabled()) return
+    try {
+        enqueue()
+    } catch (e: IllegalPluginAccessException) {
+        if (enabled()) throw e
     }
 }

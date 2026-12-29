@@ -11,3 +11,8 @@ beacon:
 delivery:
   # 并发重载插件数上限，默认 64，范围 1 至 256。
   reload-pool-size: 64
+
+# 安装 LodestoneProxy 的入口可开启跨服消息。修改后由代理控制台执行 beacon reload。
+# 此命令只热更新消息开关，并保留原有的远程配置拉取。身份、端点及超时参数仍按启动配置读取。
+messaging:
+  enabled: false

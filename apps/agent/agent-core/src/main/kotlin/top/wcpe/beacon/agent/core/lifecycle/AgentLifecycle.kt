@@ -15,6 +15,7 @@ import top.wcpe.beacon.agent.core.platform.PlatformAdapter
 import top.wcpe.beacon.agent.core.scheduling.SchedulingRuntime
 import top.wcpe.beacon.agent.core.settings.AgentSettings
 import top.wcpe.beacon.agent.core.snapshot.SnapshotStore
+import top.wcpe.beacon.agent.core.transport.HttpCancellation
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -98,13 +99,14 @@ class AgentLifecycle(
      * 单条流合并三通道变更通知 + 连接即对账（见 ADR-0015）。
      */
     internal val streamGen = AtomicReference(0)
+    internal var activeStream: HttpCancellation? = null
 
     /**
      * 注册单飞门：任意时刻只允许一条 register→loops 在飞。
-     * 多触发点（心跳 404 / 长轮询 404 / 退避重试 / reconnectNow）并发抢占，CAS 失败者直接 no-op，
-     * 杜绝瞬时双注册、双循环。
+     * 并发触发时仅保留最后一代请求。占门、记账和交接在同一临界区内，网络请求在锁外。
      */
     internal val registering = AtomicBoolean(false)
+    internal var queuedRegisterGen: Int? = null
 
     /**
      * 注册「代」标识：reconnectNow 与各重新注册触发点递增；延迟退避重试携带触发时的代，
@@ -235,7 +237,7 @@ class AgentLifecycle(
         pollGen.set(pollGen.get() + 1)
         fileTreeGen.set(fileTreeGen.get() + 1)
         overrideGen.set(overrideGen.get() + 1)
-        streamGen.set(streamGen.get() + 1)
+        invalidateStream()
         adapter.info("收到 reconnect：重置退避并重新接入控制面（保留当前有效配置）")
         adapter.runAsync { beginRegister(gen) }
     }
@@ -263,7 +265,7 @@ class AgentLifecycle(
         pollGen.set(pollGen.get() + 1)
         fileTreeGen.set(fileTreeGen.get() + 1)
         overrideGen.set(overrideGen.get() + 1)
-        streamGen.set(streamGen.get() + 1)
+        invalidateStream()
         metricsSampling.stop()
         schedulingRuntime?.stop()
         reverseFetchExecutor?.close()

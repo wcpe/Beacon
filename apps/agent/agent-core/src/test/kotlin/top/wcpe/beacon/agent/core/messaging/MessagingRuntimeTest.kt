@@ -17,7 +17,10 @@ import top.wcpe.beacon.agent.core.transport.HttpRequest
 import top.wcpe.beacon.agent.core.transport.HttpResponse
 import top.wcpe.beacon.agent.core.transport.HttpTransport
 import top.wcpe.beacon.agent.core.transport.JsonCodec
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -43,6 +46,7 @@ class MessagingRuntimeTest {
     /** 可观察启停的消息传输，用于断言运行时失败回滚关闭总线。 */
     private class TrackingMessageTransport : MessageTransport {
         val closeCalls = AtomicInteger(0)
+        val sendCalls = AtomicInteger(0)
 
         @Volatile
         private var connected = false
@@ -61,7 +65,9 @@ class MessagingRuntimeTest {
         override fun sendToServer(
             serverId: String,
             rawJson: String,
-        ) = Unit
+        ) {
+            sendCalls.incrementAndGet()
+        }
 
         override fun publishTopic(
             topic: String,
@@ -106,6 +112,8 @@ class MessagingRuntimeTest {
         private val delegate: ManualAsyncAdapter = ManualAsyncAdapter(),
     ) : PlatformAdapter by delegate {
         private val tasks = ArrayDeque<() -> Unit>()
+        val delays = mutableListOf<Long>()
+        val queued: Int get() = tasks.size
 
         override fun runAsync(task: () -> Unit) {
             tasks.addLast(task)
@@ -115,6 +123,7 @@ class MessagingRuntimeTest {
             delayMs: Long,
             task: () -> Unit,
         ) {
+            delays += delayMs
             tasks.addLast(task)
         }
 
@@ -243,6 +252,46 @@ class MessagingRuntimeTest {
     }
 
     @Test
+    fun `仅退避探测控制面且恢复不重发游戏请求或运行过期目录复查`() {
+        val control =
+            ScriptedControlTransport(
+                listOf(HttpResponse(204, ""), RuntimeException(), RuntimeException(), HttpResponse(204, "")),
+            )
+        val api = apiClient(control)
+        val checks = ArrayDeque<() -> Unit>()
+        val bus =
+            MessageBus(
+                HttpMessageTransport(api, identity(), codec),
+                codec,
+                "entry",
+                messagingSettings(),
+                scheduleTimeout = { _, action -> checks.addLast(action) },
+            )
+        val holder = MessagingHolder()
+        val adapter = QueuedAdapter()
+        val poll = MessagePollCoordinator(api, identity(), adapter, bus)
+        var refreshes = 0
+        val runtime = MessagingRuntime(messagingSettings(), holder, bus, poll, refreshDirectory = { refreshes++ == 0 })
+        runtime.start()
+        adapter.runNext()
+        val messaging = holder.get()
+        adapter.runNext()
+        assertFalse(messaging.isAvailable)
+        assertTrue(runtime.statusLine().contains("等待 Beacon 重连"))
+        assertFailsWith<IllegalStateException> { messaging.send("target", "switch", "ignored") }
+        adapter.runNext()
+        assertEquals(listOf(1000L, 2000L), adapter.delays)
+        adapter.runNext()
+        assertTrue(messaging.isAvailable)
+        assertEquals(0, control.sendCalls.get())
+        checks.removeFirst().invoke()
+        assertEquals(1, refreshes)
+        runtime.stop()
+        checks.forEach { it() }
+        assertEquals(1, refreshes)
+    }
+
+    @Test
     fun `poll 健康决定门面可用性且失败后可恢复`() {
         val control =
             ScriptedControlTransport(
@@ -331,6 +380,168 @@ class MessagingRuntimeTest {
 
         assertEquals(2, control.pollCalls.get(), "异常轮询代必须停用，使后续 start 能启动新一代")
         assertTrue(holder.get().isAvailable(), "新一代 poll 成功后应恢复可用")
+    }
+
+    @Test
+    fun `注册前仅记录最新开关重复注册和重载只调度一次`() {
+        val control = ScriptedControlTransport(listOf(HttpResponse(204, "")))
+        val bus = bus(TrackingMessageTransport())
+        val adapter = QueuedAdapter()
+        val holder = MessagingHolder()
+        val poll = MessagePollCoordinator(apiClient(control), identity(), adapter, bus)
+        val runtime = MessagingRuntime(messagingSettings().copy(enabled = false), holder, bus, poll)
+
+        assertTrue(runtime.setEnabled(true))
+        assertTrue(runtime.setEnabled(false))
+        assertTrue(runtime.setEnabled(true))
+        assertEquals(0, adapter.queued)
+        runtime.start()
+        runtime.start()
+        assertTrue(runtime.setEnabled(true))
+        assertEquals(1, adapter.queued)
+        assertFalse(holder.get().isAvailable())
+
+        adapter.runNext()
+        assertTrue(holder.get().isAvailable())
+        runtime.stop()
+        runtime.stop()
+        runtime.start()
+        assertFalse(runtime.setEnabled(true))
+        adapter.runNext()
+        assertEquals(1, control.pollCalls.get())
+        assertEquals(0, adapter.queued)
+        assertFalse(holder.get().isAvailable())
+    }
+
+    @Test
+    fun `已注册后首次开启和再次启用保留单份主题及 RPC 处理器`() {
+        val control = ScriptedControlTransport(listOf(HttpResponse(204, ""), HttpResponse(204, "")))
+        val transport = TrackingMessageTransport()
+        val bus = bus(transport)
+        val holder = MessagingHolder()
+        val adapter = QueuedAdapter()
+        val poll = MessagePollCoordinator(apiClient(control), identity(), adapter, bus)
+        val runtime = MessagingRuntime(messagingSettings().copy(enabled = false), holder, bus, poll)
+
+        runtime.start()
+        assertEquals(0, adapter.queued)
+        assertTrue(runtime.setEnabled(true))
+        adapter.runNext()
+        val retained = holder.get()
+        var requests = 0
+        var broadcasts = 0
+        retained.on("rpc") {
+            if (it.isRequest()) requests++
+            it.reply("ok")
+        }
+        retained.subscribe("topic") { _, _ -> broadcasts++ }
+
+        assertTrue(runtime.setEnabled(false))
+        assertTrue(runtime.setEnabled(false))
+        assertFalse(retained.isAvailable())
+        assertFalse(holder.get().isAvailable())
+        assertFailsWith<IllegalStateException> { retained.call("battle-east", "rpc", null) }
+        assertEquals(0, transport.sendCalls.get())
+        assertEquals(1, transport.closeCalls.get())
+        assertTrue(runtime.setEnabled(true))
+        adapter.runNext() // 旧轮询代的待执行任务
+        assertFalse(retained.isAvailable())
+        adapter.runNext()
+        assertTrue(retained.isAvailable())
+        assertSame(retained, holder.get())
+        assertEquals(2, control.pollCalls.get())
+        bus.deliverInbound(Message(type = "topic", payload = null, broadcast = true))
+        bus.deliverInbound(Message(type = "rpc", payload = null, correlationId = "m", messageId = "m", source = "battle-east"))
+        assertEquals(1, broadcasts)
+        assertEquals(1, requests)
+        assertEquals(1, transport.sendCalls.get())
+    }
+
+    @Test
+    fun `停用立即失败挂起 RPC 且重新启用不会补发旧队列`() {
+        val control = ScriptedControlTransport(listOf(HttpResponse(204, ""), HttpResponse(204, "")))
+        val transport = TrackingMessageTransport()
+        val outbound = ArrayDeque<() -> Unit>()
+        val bus =
+            MessageBus(
+                transport = transport,
+                codec = codec,
+                selfServerId = "foyer-east",
+                settings = messagingSettings(),
+                scheduleTimeout = { _, _ -> },
+                outboundExecutor = { outbound.addLast(it) },
+            )
+        val holder = MessagingHolder()
+        val adapter = QueuedAdapter()
+        val runtime = runtime(holder, bus, MessagePollCoordinator(apiClient(control), identity(), adapter, bus))
+
+        runtime.start()
+        adapter.runNext()
+        val retained = holder.get()
+        val pending = retained.call("battle-east", "rpc", null)
+        retained.send("battle-east", "evt", null)
+        assertTrue(runtime.setEnabled(false))
+        assertTrue(pending.isCompletedExceptionally)
+        assertTrue(bus.pending.isEmpty())
+        assertTrue(runtime.setEnabled(true))
+        adapter.runNext()
+        adapter.runNext()
+        while (outbound.isNotEmpty()) outbound.removeFirst().invoke()
+        assertEquals(0, transport.sendCalls.get())
+        retained.send("battle-east", "evt", null)
+        outbound.removeFirst().invoke()
+        assertEquals(1, transport.sendCalls.get())
+    }
+
+    @Test
+    fun `停机后迟到的健康探测和注册回调不能复活消息模块`() {
+        val pollStarted = CountDownLatch(1)
+        val allowReturn = CountDownLatch(1)
+        val control =
+            object : HttpTransport {
+                override fun execute(request: HttpRequest): HttpResponse {
+                    pollStarted.countDown()
+                    check(allowReturn.await(3, TimeUnit.SECONDS))
+                    return HttpResponse(204, "")
+                }
+            }
+        val bus = bus(TrackingMessageTransport())
+        val holder = MessagingHolder()
+        val adapter = QueuedAdapter()
+        val runtime = runtime(holder, bus, MessagePollCoordinator(apiClient(control), identity(), adapter, bus))
+
+        runtime.start()
+        val worker = thread { adapter.runNext() }
+        try {
+            assertTrue(pollStarted.await(2, TimeUnit.SECONDS))
+            runtime.stop()
+            runtime.start()
+            assertFalse(runtime.setEnabled(true))
+        } finally {
+            allowReturn.countDown()
+            worker.join(3000)
+        }
+        assertFalse(worker.isAlive)
+        assertFalse(holder.get().isAvailable())
+        assertFalse(bus.isAvailable())
+        assertEquals(0, adapter.queued)
+    }
+
+    @Test
+    fun `热启动调度失败返回失败并允许重试`() {
+        val bus = bus(TrackingMessageTransport())
+        val holder = MessagingHolder()
+        val adapter = ToggleScheduleAdapter()
+        val control = ScriptedControlTransport(listOf(RuntimeException("模拟控制面失联")))
+        val poll = MessagePollCoordinator(apiClient(control), identity(), adapter, bus)
+        val runtime = MessagingRuntime(messagingSettings().copy(enabled = false), holder, bus, poll)
+
+        runtime.start()
+        assertFalse(runtime.setEnabled(true))
+        assertFalse(holder.get().isAvailable())
+        adapter.failImmediately = false
+        assertTrue(runtime.setEnabled(true))
+        assertEquals(1, control.pollCalls.get())
     }
 
     private fun runtime(

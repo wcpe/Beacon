@@ -139,6 +139,10 @@ agent 面：
 - **父级字段**：统一别名 `parentId` 与各端点原有字段**都接受**（`/bc-clusters` 旧字段 `namespaceId`、`/regions` 旧字段 `bcClusterId`、`/zones` 旧字段 `regionId`）。`parentId` 与 MCP 建树工具（`beacon.topology.bc-clusters.create` / `regions.create` / `zones.create`，入参统一为 `parentId`）同名同义，照 MCP 文档写 HTTP 调用可直接对上；只给其一时取该值，两者都给且不一致 → `400 INVALID_PARAM`（点名冲突的两个字段），两者都缺省 → `400 INVALID_PARAM`（点名应传 `parentId` 及对应旧字段名）。
 - **标识与展示名**：`code` 是稳定业务标识（创建后不可改），`displayName` 是可改展示名；`name` 为兼容旧调用方的历史字段，**取值必须与 `code` 完全相同**，展示名请用 `displayName`。只传 `code`（或只传 `name`）时以该值同时初始化 `code` 与 `displayName`；同时给 `name` 与 `code` 且不一致 → `400 AMBIGUOUS_IDENTIFIER`（错误信息直接说明 `name` 须等于 `code`、展示名改用 `displayName`）。
 
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| GET | `/admin/v2/topology/current?namespace=` | [当前发布版本、已发布清单和数据库映射一致性](specs/v2-topology-release.md) |
+| POST | `/admin/v2/topology/apply` | [管理面 full 密钥按前版序号和摘要发布声明式拓扑](specs/v2-topology-release.md) |
 | GET | `/admin/v2/zone-tree?namespaceId=` | 区服结构树只读聚合（BC 集群 → 大区 → 小区，各节点带计数，附未分配计数） |
 | GET | `/admin/v2/servers` | server 分页列表（富化视图：含归属名 / 默认入口 / 在线摘要；`assigned=false` 即未分配篮；`zoneAssigned=true` 专筛小区成员）；`lifecycleStatus=active\|archived\|all`，默认 `active` |
 | GET | `/admin/v2/servers/{id}/lifecycle-impact?action=archive\|restore` | 读取有界脱敏影响预览；当前状态不满足动作前置条件返回 `409 server_not_active` 或 `server_not_archived`，不产生副作用 |

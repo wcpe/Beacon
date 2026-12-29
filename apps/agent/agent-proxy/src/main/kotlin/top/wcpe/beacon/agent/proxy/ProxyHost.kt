@@ -52,4 +52,6 @@ internal class ProxyOperations(
     val lifecycle: AgentLifecycle,
     val adapter: PlatformAdapter,
     val snapshot: () -> ManagedDirectorySnapshot,
+    val reload: ProxyReload,
+    val messagingStatus: () -> String,
 )

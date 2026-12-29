@@ -11,8 +11,10 @@ fun MessageBus.on(
     typeHandlers[type] = handler
 }
 
-internal fun MessageBus.requireAvailable() {
+internal fun MessageBus.requireAvailable(): Long {
+    val generation = outboundGeneration.get()
     check(isAvailable()) { "跨服消息模块不可用（未启用或控制面消息通道未就绪）" }
+    return generation
 }
 
 /** payload 上限前置校验：超限本地直接失败，不发无谓请求（spec §5.1 / §8-6）。null payload 视作 0 字节直接放行。 */

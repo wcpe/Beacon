@@ -308,7 +308,7 @@ object AgentAssembly {
             )
         val topologyWatchHub = TopologyWatchHub()
         val scheduling = createSchedulingComponents(ctx, refs.schedulingRefresherRef)
-        val messaging = createMessagingComponents(ctx)
+        val messaging = createMessagingComponents(ctx, refs.hooks)
         val lifecycle =
             AgentLifecycle(
                 identity = ctx.identity,
@@ -499,7 +499,10 @@ object AgentAssembly {
     }
 
     /** 装配跨服消息组件（FR-149，HTTP 中转）：holder、bus、runtime。 */
-    private fun createMessagingComponents(ctx: AssemblyContext): MessagingComponents {
+    private fun createMessagingComponents(
+        ctx: AssemblyContext,
+        hooks: AssemblyHooks,
+    ): MessagingComponents {
         val messagingHolder = MessagingHolder()
         val messageBus =
             MessageBus(
@@ -518,6 +521,7 @@ object AgentAssembly {
                 holder = messagingHolder,
                 bus = messageBus,
                 poll = MessagePollCoordinator(ctx.apiClient, ctx.identity, ctx.adapter, messageBus),
+                refreshDirectory = hooks.onBcDirectoryResync,
                 info = ctx.adapter::info,
                 error = ctx.adapter::error,
             )

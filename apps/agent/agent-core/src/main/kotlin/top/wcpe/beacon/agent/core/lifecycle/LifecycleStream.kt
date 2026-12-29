@@ -2,6 +2,7 @@ package top.wcpe.beacon.agent.core.lifecycle
 
 import top.wcpe.beacon.agent.core.client.ReportedChannelMd5
 import top.wcpe.beacon.agent.core.stream.StreamEventTypes
+import top.wcpe.beacon.agent.core.transport.HttpCancellation
 import top.wcpe.beacon.agent.core.transport.StreamEvent
 import top.wcpe.beacon.agent.core.transport.StreamListener
 
@@ -9,9 +10,19 @@ import top.wcpe.beacon.agent.core.transport.StreamListener
 
 /** 启动单条 SSE 推送流循环：合并三通道变更通知 + 连接即对账（见 ADR-0015）。 */
 internal fun AgentLifecycle.startStreamLoop() {
-    val gen = streamGen.get() + 1
-    streamGen.set(gen)
-    scheduleStream(gen, 0)
+    scheduleStream(invalidateStream(), 0)
+}
+
+/** 先让旧流回调失效，再中断阻塞读。服务端持续保活时不能依赖读超时结束调度任务。 */
+internal fun AgentLifecycle.invalidateStream(): Int {
+    val generation: Int
+    val previous =
+        synchronized(streamGen) {
+            generation = streamGen.updateAndGet { it + 1 }
+            activeStream.also { activeStream = null }
+        }
+    previous?.cancel()
+    return generation
 }
 
 internal fun AgentLifecycle.scheduleStream(
@@ -41,7 +52,18 @@ internal fun AgentLifecycle.streamConnect(gen: Int) {
             override = overrideApplier?.currentOverrideMd5() ?: "",
             topology = "",
         )
-    apiClient.openStream(identity, reported, StreamLoopListener(this, gen))
+    val cancellation = HttpCancellation()
+    synchronized(streamGen) {
+        if (!running.get() || gen != streamGen.get() || activeStream != null) return
+        activeStream = cancellation
+    }
+    try {
+        apiClient.openStream(identity, reported, StreamLoopListener(this, gen, cancellation), cancellation)
+    } finally {
+        synchronized(streamGen) {
+            if (activeStream === cancellation) activeStream = null
+        }
+    }
 }
 
 /**
@@ -125,6 +147,7 @@ internal fun AgentLifecycle.markRunningAfterStreamSuccess() {
 private class StreamLoopListener(
     private val lifecycle: AgentLifecycle,
     private val gen: Int,
+    private val cancellation: HttpCancellation,
 ) : StreamListener {
     override fun onOpen() {
         if (!lifecycle.running.get() || gen != lifecycle.streamGen.get()) return
@@ -133,11 +156,16 @@ private class StreamLoopListener(
     }
 
     override fun onEvent(event: StreamEvent) {
+        if (!lifecycle.running.get() || gen != lifecycle.streamGen.get()) return
         // 事件处理放异步线程，不阻塞 transport 的读流线程（取数据-应用本身可能含 IO）。
         lifecycle.adapter.runAsync { lifecycle.dispatchStreamEvent(gen, event) }
     }
 
     override fun onClosed(error: Throwable?) {
+        synchronized(lifecycle.streamGen) {
+            if (lifecycle.activeStream !== cancellation) return
+            lifecycle.activeStream = null
+        }
         lifecycle.onStreamClosed(gen, error)
     }
 }

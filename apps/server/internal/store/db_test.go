@@ -389,8 +389,8 @@ func assertStableNameBackfill(t *testing.T, db *gorm.DB) {
 	if err := db.First(&zone, "name = ?", "历史小区").Error; err != nil {
 		t.Fatalf("读取升级后小区失败: %v", err)
 	}
-	if zone.Code != "历史小区" {
-		t.Fatalf("zone code 应由 name 回填，实际 %+v", zone)
+	if zone.Code != "历史小区" || zone.StableID != zone.Code {
+		t.Fatalf("首次升级应先回填 zone code 再回填 stableId，实际 %+v", zone)
 	}
 	var server model.Server
 	if err := db.First(&server, "server_id = ?", "lobby-1").Error; err != nil {
