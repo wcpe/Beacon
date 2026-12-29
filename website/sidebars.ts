@@ -31,7 +31,7 @@ const sidebars: SidebarsConfig = {
     {
       type: 'category',
       label: '配置参考',
-      items: ['wiki/bukkit-agent-full-config', 'wiki/bc-agent-full-config', 'wiki/plugin-message-fallback'],
+      items: ['wiki/bukkit-agent-full-config', 'wiki/bc-agent-full-config', 'wiki/message-recovery'],
     },
     {
       type: 'category',

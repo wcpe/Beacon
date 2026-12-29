@@ -21,6 +21,7 @@ class MessagingRuntime(
     private val poll: MessagePollCoordinator,
     private val info: (String) -> Unit = {},
     private val error: (String, Throwable?) -> Unit = { _, _ -> },
+    private val refreshDirectory: (() -> Boolean)? = null,
 ) {
     // 整个 Agent 身份生命周期内复用总线和门面。HTTP 主题、消息和 RPC 处理器均保存在总线中，
     // 暂停只关闭传输与挂起请求，恢复时无需业务插件重复注册。
@@ -31,26 +32,18 @@ class MessagingRuntime(
 
     init {
         poll.connectionStateListener = ::onConnectionStateChanged
-        try {
-            bus.relay?.prepare()
-        } catch (e: Exception) {
-            bus.relay = null
-            error("注册 Plugin Message 频道失败，保留 HTTP 消息", e)
-        }
     }
 
-    /** 区分接入和消息状态。已注册的插件不代表有可承载消息的在线玩家。 */
+    private var recovering = false
+
+    /** 消息通道单独报告可用性，注册成功不代表可以处理跨服请求。 */
     fun statusLine(): String =
         synchronized(poll.lifecycleLock) {
-            val fallback = bus.offlineRelay()
             val state =
                 when {
                     stopped || !desiredEnabled -> "停用"
-                    fallback != null && !fallback.discoveryAllowed() -> "Plugin Message 离线授权已过期"
-                    fallback != null && !fallback.available() -> "Plugin Message 无可用玩家连接"
-                    fallback != null -> "Plugin Message 降级运行"
+                    recovering -> "等待 Beacon 重连"
                     !bus.isAvailable() -> "等待 Beacon 消息通道"
-                    bus.relay != null -> "HTTP 已就绪，Plugin Message 已配置"
                     else -> "HTTP 已就绪"
                 }
             "跨服消息通道=$state"
@@ -96,7 +89,6 @@ class MessagingRuntime(
             if (stopped) return
             stopped = true
             shutdownChannel("停止跨服消息模块异常")
-            runCatching { bus.relay?.close() }.onFailure { error("释放 Plugin Message 监听失败", it) }
         }
     }
 
@@ -119,23 +111,17 @@ class MessagingRuntime(
         unavailable: Boolean,
     ) {
         if (stopped || !registered || !desiredEnabled) return
-        val relay = bus.relay
         if (!connected) {
-            if (unavailable && bus.started && relay?.offline() == true) {
-                bus.invalidatePending()
-                bus.transport.close()
-                info("Beacon 无法连接，跨服消息切换至已授权的 Plugin Message 通道")
-            } else {
-                deactivate("跨服消息通道失联清理异常")
-            }
+            recovering = unavailable
+            deactivate("跨服消息通道失联清理异常")
             return
         }
         try {
-            val recovering = relay?.selected() == true
-            if (recovering) bus.invalidatePending()
-            if (recovering || !bus.isAvailable()) bus.start()
-            relay?.ready()
-            if (recovering) info("Beacon 恢复，跨服消息已切回 HTTP")
+            if (!bus.isAvailable()) bus.start()
+            if (recovering) {
+                recovering = false
+                recoverDirectory(bus.outboundGeneration.get())
+            }
             holder.set(view)
         } catch (t: Throwable) {
             deactivate("跨服消息通道恢复回滚异常")
@@ -143,7 +129,20 @@ class MessagingRuntime(
         }
     }
 
+    /** 重连时后端可能尚未注册完。仅重读权威目录，不自动重发任何业务消息。 */
+    private fun recoverDirectory(generation: Long) {
+        val refresh = refreshDirectory ?: return
+        for (delay in DIRECTORY_CHECKS_MS) {
+            runCatching {
+                bus.scheduleTimeout(delay) {
+                    if (generation == bus.outboundGeneration.get() && bus.isAvailable()) refresh()
+                }
+            }.onFailure { error("代理目录等待下一轮同步", it) }
+        }
+    }
+
     private fun shutdownChannel(errorMessage: String) {
+        recovering = false
         poll.stop()
         deactivate(errorMessage)
     }
@@ -155,5 +154,9 @@ class MessagingRuntime(
         } catch (t: Throwable) {
             error(errorMessage, t)
         }
+    }
+
+    private companion object {
+        val DIRECTORY_CHECKS_MS = longArrayOf(100L, 1500L, 5000L)
     }
 }

@@ -350,7 +350,6 @@ object BeaconAgentBukkit : Plugin() {
                 config = ConfigContext(deps.store, deps.view),
                 hooks =
                     AssemblyHooks(
-                        pluginMessageLink = BukkitPluginMessageLink(BukkitChannelPlatform(deps.adapter)),
                         // 运行指标供给（FR-32 / FR-144）：内存 / CPU 现采，在线 / TPS 取自主线程原子埋点（不在采样线程调 Bukkit API）。
                         metricsProvider = {
                             BukkitMetricsCollector.sample(

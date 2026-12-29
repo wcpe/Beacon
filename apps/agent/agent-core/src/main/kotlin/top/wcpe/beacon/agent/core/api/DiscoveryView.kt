@@ -10,7 +10,6 @@ import top.wcpe.beacon.agent.core.client.DiscoveryFetchResult
 import top.wcpe.beacon.agent.core.client.DiscoveryFilters
 import top.wcpe.beacon.agent.core.client.JsonTree
 import top.wcpe.beacon.agent.core.client.discover
-import top.wcpe.beacon.agent.core.client.discoverResult
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
 import top.wcpe.beacon.agent.core.messaging.RosterDirectory
 
@@ -26,27 +25,15 @@ import top.wcpe.beacon.agent.core.messaging.RosterDirectory
  * 注入（控制面 HTTP 适配器）；未就绪时两条查询返空 Map（降级语义：绝不抛）。
  *
  * @param rosterDirectory 玩家位置名册只读端口（装配期注入持有者；未装配实现时其 snapshot 返空）
- * @param discoveryAllowed 仅在原生消息回退有效时允许使用最近的同环境目录。未接线时保持旧行为。
  */
 class DiscoveryView(
     private val apiClient: BeaconApiClient,
     private val topologyWatchHub: TopologyWatchHub,
     private val rosterDirectory: RosterDirectory,
     private val identity: AgentIdentity? = null,
-    discoveryAllowed: (() -> Boolean)? = null,
 ) : Discovery {
-    private val fallback =
-        if (identity != null && discoveryAllowed != null) DiscoveryFallback(identity, discoveryAllowed) else null
-
-    private fun fetch(filters: DiscoveryFilters): List<ServiceInstance> {
-        val rows =
-            fallback?.query(filters) { apiClient.discoverResult(filters, identity) }
-                ?: apiClient.discover(filters, identity)
-        return rows.map(::toInstance)
-    }
-
     override fun query(query: DiscoveryQuery): List<ServiceInstance> {
-        return fetch(
+        return apiClient.discover(
             DiscoveryFilters(
                 namespace = query.namespace().orElse(null),
                 group = query.group().orElse(null),
@@ -54,18 +41,21 @@ class DiscoveryView(
                 role = query.role().orElse(null),
                 tags = query.tags(),
             ),
-        )
+            identity = identity,
+        ).map { toInstance(it) }
     }
 
     override fun instancesInZone(
         group: String,
         zone: String,
     ): List<ServiceInstance> {
-        return fetch(DiscoveryFilters(namespace = null, group = group, zone = zone, role = null))
+        return apiClient.discover(DiscoveryFilters(namespace = null, group = group, zone = zone, role = null), identity = identity)
+            .map { toInstance(it) }
     }
 
     override fun instancesInGroup(group: String): List<ServiceInstance> {
-        return fetch(DiscoveryFilters(namespace = null, group = group, zone = null, role = null))
+        return apiClient.discover(DiscoveryFilters(namespace = null, group = group, zone = null, role = null), identity = identity)
+            .map { toInstance(it) }
     }
 
     override fun watch(listener: TopologyListener): ListenerHandle {

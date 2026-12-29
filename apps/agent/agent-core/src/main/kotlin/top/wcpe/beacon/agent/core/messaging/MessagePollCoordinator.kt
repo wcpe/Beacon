@@ -16,15 +16,16 @@ import java.util.concurrent.atomic.AtomicReference
 /** 轮询失败退避状态，调用方负责保证单线程推进。 */
 private class PollRetryBackoff(initialDelayMs: Long) {
     private var initialDelayMs: Long = initialDelayMs
-    private var currentDelayMs: Long = initialDelayMs
+    private var currentDelayMs: Long? = null
 
     fun configure(initialDelayMs: Long) {
         this.initialDelayMs = initialDelayMs
-        this.currentDelayMs = initialDelayMs
+        reset()
     }
 
-    fun nextDelay(): Long {
-        val delay = currentDelayMs.coerceIn(0L, MessagePollCoordinator.RETRY_MAX_DELAY_MS)
+    fun nextDelay(unreachable: Boolean): Long {
+        val initial = if (unreachable) minOf(initialDelayMs, NETWORK_RETRY_MS) else initialDelayMs
+        val delay = (currentDelayMs ?: initial).coerceIn(0L, MessagePollCoordinator.RETRY_MAX_DELAY_MS)
         currentDelayMs =
             if (delay == 0L) {
                 0L
@@ -37,7 +38,11 @@ private class PollRetryBackoff(initialDelayMs: Long) {
     }
 
     fun reset() {
-        currentDelayMs = initialDelayMs
+        currentDelayMs = null
+    }
+
+    private companion object {
+        const val NETWORK_RETRY_MS = 1_000L
     }
 }
 
@@ -109,6 +114,7 @@ class MessagePollCoordinator(
                 // 新一代先做零等待探测，不能沿用上一代健康态直接进入长轮询。
                 healthy = false
                 healthObserved = false
+                retryBackoff.reset()
                 (pollGen.get() + 1).also(pollGen::set)
             }
         schedulePoll(gen, 0)
@@ -150,7 +156,7 @@ class MessagePollCoordinator(
         } catch (t: Throwable) {
             val reason = "${t.javaClass.simpleName}: ${t.message ?: "无错误信息"}"
             onFailure(gen, reason)
-            val delay = synchronized(lifecycleLock) { retryBackoff.nextDelay() }
+            val delay = synchronized(lifecycleLock) { retryBackoff.nextDelay(unreachable) }
             if (isCurrent(gen)) {
                 adapter.error("跨服消息长轮询任务异常，将在 ${delay}ms 后自动恢复", t)
                 schedulePoll(gen, delay)
@@ -190,18 +196,18 @@ class MessagePollCoordinator(
                     if (onRecover(gen)) {
                         dispatchAndAck(outcome.messages, gen)
                     } else {
-                        synchronized(lifecycleLock) { retryBackoff.nextDelay() }
+                        synchronized(lifecycleLock) { retryBackoff.nextDelay(unreachable) }
                     }
 
                 is MessagePollOutcome.Empty ->
                     if (onRecover(gen)) {
                         0L
                     } else {
-                        synchronized(lifecycleLock) { retryBackoff.nextDelay() }
+                        synchronized(lifecycleLock) { retryBackoff.nextDelay(unreachable) }
                     }
                 is MessagePollOutcome.Failed -> {
                     onFailure(gen, outcome.reason, outcome.unavailable)
-                    synchronized(lifecycleLock) { retryBackoff.nextDelay() }
+                    synchronized(lifecycleLock) { retryBackoff.nextDelay(unreachable) }
                 }
             }
         }
@@ -241,7 +247,7 @@ class MessagePollCoordinator(
             is MessageAckOutcome.Applied -> 0L
             is MessageAckOutcome.Failed -> {
                 onFailure(gen, outcome.reason, outcome.unavailable)
-                synchronized(lifecycleLock) { retryBackoff.nextDelay() }
+                synchronized(lifecycleLock) { retryBackoff.nextDelay(unreachable) }
             }
         }
     }

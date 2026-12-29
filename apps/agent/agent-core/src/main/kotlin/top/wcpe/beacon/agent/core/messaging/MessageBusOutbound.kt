@@ -56,8 +56,7 @@ internal fun MessageBus.sendEnvelope(
     target: String,
     message: Message,
 ) {
-    val fallback = offlineRelay()
-    if (fallback == null) transport.sendToServer(target, encode(message)) else fallback.router.send(message)
+    transport.sendToServer(target, encode(message))
 }
 
 /**

@@ -37,9 +37,6 @@ import top.wcpe.beacon.agent.core.messaging.MessageBus
 import top.wcpe.beacon.agent.core.messaging.MessagePollCoordinator
 import top.wcpe.beacon.agent.core.messaging.MessagingHolder
 import top.wcpe.beacon.agent.core.messaging.MessagingRuntime
-import top.wcpe.beacon.agent.core.messaging.PluginMessageLink
-import top.wcpe.beacon.agent.core.messaging.PluginMessagePolicy
-import top.wcpe.beacon.agent.core.messaging.PluginMessageRelay
 import top.wcpe.beacon.agent.core.messaging.RosterDirectoryHolder
 import top.wcpe.beacon.agent.core.metrics.ProxyMetricsProvider
 import top.wcpe.beacon.agent.core.metrics.RuntimeMetrics
@@ -82,7 +79,6 @@ data class AssemblyHooks(
     val selfPluginDirNames: Set<String> = emptySet(),
     val onBcDirectoryResync: (() -> Boolean)? = null,
     val authorityInvalidated: () -> Unit = {},
-    val pluginMessageLink: PluginMessageLink? = null,
 )
 
 /** 配置上下文：有效配置存储 + 只读视图（壳层在创建 adapter 时注入 view 回调）。 */
@@ -237,7 +233,7 @@ object AgentAssembly {
         // 玩家位置名册只读端口持有者（FR-31）：装配期即建（早于注册），默认空名册降级；
         // 壳层在**注册成功后**注入控制面 HTTP 名册适配器（未注册时名册端点回 401，提前注入无意义），停止时复位。
         val rosterDirectoryHolder = RosterDirectoryHolder(warn = adapter::warn)
-        val discoveryView = ctx.discovery(le, rosterDirectoryHolder)
+        val discoveryView = DiscoveryView(apiClient, le.topologyWatchHub, rosterDirectoryHolder, identity)
         val beaconAgent =
             BeaconAgentImpl(
                 identity,
@@ -507,7 +503,6 @@ object AgentAssembly {
         ctx: AssemblyContext,
         hooks: AssemblyHooks,
     ): MessagingComponents {
-        val link = hooks.pluginMessageLink
         val messagingHolder = MessagingHolder()
         val messageBus =
             MessageBus(
@@ -520,31 +515,13 @@ object AgentAssembly {
                 outboundExecutor = ctx.adapter::runAsync,
                 warn = ctx.adapter::warn,
             )
-        if (link != null) {
-            try {
-                val policy = PluginMessagePolicy.load(ctx.adapter.dataFolder(), ctx.identity)
-                if (policy != null) {
-                    messageBus.relay =
-                        PluginMessageRelay(
-                            policy,
-                            link,
-                            messageBus,
-                            refreshDirectory = hooks.onBcDirectoryResync,
-                            bindingValid = {
-                                ctx.identity.namespace == policy.namespace && ctx.identity.serverId == policy.self
-                            },
-                        )
-                }
-            } catch (_: Exception) {
-                ctx.adapter.warn("Plugin Message 本地配置无效，保持 HTTP 模式。请检查身份、消息类型及对端密钥配置")
-            }
-        }
         val messagingRuntime =
             MessagingRuntime(
                 settings = ctx.settings.messaging,
                 holder = messagingHolder,
                 bus = messageBus,
                 poll = MessagePollCoordinator(ctx.apiClient, ctx.identity, ctx.adapter, messageBus),
+                refreshDirectory = hooks.onBcDirectoryResync,
                 info = ctx.adapter::info,
                 error = ctx.adapter::error,
             )
@@ -563,15 +540,3 @@ object AgentAssembly {
     /** 交付下载临时目录名（FR-165，spec §4.5.3；落 agent 自身 dataFolder 之下，校验齐全才覆盖）。 */
     private const val DELIVERY_TMP_DIR = "delivery-tmp"
 }
-
-private fun AssemblyContext.discovery(
-    runtime: LifecycleAndExecutor,
-    roster: RosterDirectoryHolder,
-): DiscoveryView =
-    DiscoveryView(
-        apiClient,
-        runtime.topologyWatchHub,
-        roster,
-        identity,
-        discoveryAllowed = runtime.messaging.messageBus.relay?.let { it::discoveryAllowed },
-    )

@@ -117,7 +117,7 @@ messaging:
 
 本地热更新只针对 `messaging.enabled`。身份、接入地址、RPC 超时和代理插件 JAR 的变化仍需按原有流程处理。Bukkit 后端的 `beacon reload` 不会操作代理进程。
 
-Velocity 与 Bukkit/Folia 后端可以配置[断连时的 Plugin Message 回退](plugin-message-fallback.md)。该通道依赖在线玩家连接，默认关闭。
+跨服消息始终经过 Beacon。断连时暂停新请求，恢复后请同时核对消息、受管目录和大厅候选。详见[断线重连与恢复检查](message-recovery.md)。
 
 ## 控制面下发运行参数
 

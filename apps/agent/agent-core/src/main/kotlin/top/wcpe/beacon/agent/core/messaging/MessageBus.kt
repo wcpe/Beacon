@@ -65,15 +65,6 @@ class MessageBus(
     /** 禁用后哪怕立刻重启，旧通道尚未执行的异步发送和 RPC 回信也不能补发。 */
     internal val outboundGeneration = AtomicLong()
 
-    internal var relay: PluginMessageRelay? = null
-
-    internal fun offlineRelay(): PluginMessageRelay? = relay?.takeIf { it.selected() }
-
-    internal fun invalidatePending() {
-        outboundGeneration.incrementAndGet()
-        failAllPending(IllegalStateException("跨服消息通道已切换"))
-    }
-
     /**
      * 启动：连 transport、订阅本服收件流与回信通道。失败抛异常由上层降级（isAvailable 仍为 false）。
      */
@@ -89,7 +80,6 @@ class MessageBus(
     /** 关闭：失败所有挂起 Future、关 transport。 */
     fun close() {
         started = false
-        relay?.reset()
         outboundGeneration.incrementAndGet()
         retries.close()
         this.failAllPending(IllegalStateException("消息总线已关闭"))
@@ -97,7 +87,7 @@ class MessageBus(
     }
 
     /** 模块是否可用（已启动且 transport 已连上）。业务侧据此优雅降级。 */
-    fun isAvailable(): Boolean = started && (offlineRelay()?.available() ?: transport.isConnected())
+    fun isAvailable(): Boolean = started && transport.isConnected()
 
     /**
      * 定向发送（fire-and-forget）：向目标子服投递一条单向消息。
@@ -114,7 +104,6 @@ class MessageBus(
     ) {
         val generation = this.requireAvailable()
         this.checkPayloadSize(payload)
-        offlineRelay()?.router?.checkRoute(type, targetServerId)
         this.submitOutbound(generation) { this.dispatchOutbound(Message.TARGET_SERVER, targetServerId, type, payload) }
     }
 
@@ -136,7 +125,6 @@ class MessageBus(
     ) {
         require(ttlMillis in 1L..30000L && targetServerId.isNotBlank() && type.isNotBlank())
         val generation = this.requireAvailable()
-        check(offlineRelay() == null) { "Plugin Message 不支持控制面幂等回执" }
         val http = transport as? HttpMessageTransport ?: throw UnsupportedOperationException("当前通道不支持幂等重试")
         checkPayloadSize(payload)
         val sentAt = System.currentTimeMillis()
@@ -236,14 +224,8 @@ class MessageBus(
                 targetId = zone,
                 broadcast = true,
             )
-        val fallback = offlineRelay()
-        if (fallback != null) {
-            fallback.router.checkBroadcast(topic, zone)
-            this.submitOutbound(generation) { fallback.router.send(message) }
-        } else {
-            val encoded = this.encode(message)
-            this.submitOutbound(generation) { transport.publishTopic(topic, encoded) }
-        }
+        val encoded = this.encode(message)
+        this.submitOutbound(generation) { transport.publishTopic(topic, encoded) }
     }
 
     /**
@@ -288,7 +270,6 @@ class MessageBus(
         this.checkPayloadSize(payload)
         val locator = playerLocator
         // HTTP 中转：不注入本地名册，发按玩家寻址消息，交控制面按连接明细名册快照解析（玩家不在线 → 控制面记 failed）。
-        if (offlineRelay() != null) return false
         val targetKind = if (locator == null) Message.TARGET_PLAYER else Message.TARGET_SERVER
         // Redis 通道：本地名册解析所在服（内存操作，不阻塞）后定向。
         val serverId = if (locator == null) playerName else locator.resolveServerId(playerName)

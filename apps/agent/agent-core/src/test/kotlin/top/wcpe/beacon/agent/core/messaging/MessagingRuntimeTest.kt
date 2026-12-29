@@ -112,6 +112,7 @@ class MessagingRuntimeTest {
         private val delegate: ManualAsyncAdapter = ManualAsyncAdapter(),
     ) : PlatformAdapter by delegate {
         private val tasks = ArrayDeque<() -> Unit>()
+        val delays = mutableListOf<Long>()
         val queued: Int get() = tasks.size
 
         override fun runAsync(task: () -> Unit) {
@@ -122,6 +123,7 @@ class MessagingRuntimeTest {
             delayMs: Long,
             task: () -> Unit,
         ) {
+            delays += delayMs
             tasks.addLast(task)
         }
 
@@ -247,6 +249,46 @@ class MessagingRuntimeTest {
         runtime.start()
 
         assertEquals(1, control.pollCalls.get(), "失败回滚必须停止旧轮询代，使后续 start 能真正重启")
+    }
+
+    @Test
+    fun `仅退避探测控制面且恢复不重发游戏请求或运行过期目录复查`() {
+        val control =
+            ScriptedControlTransport(
+                listOf(HttpResponse(204, ""), RuntimeException(), RuntimeException(), HttpResponse(204, "")),
+            )
+        val api = apiClient(control)
+        val checks = ArrayDeque<() -> Unit>()
+        val bus =
+            MessageBus(
+                HttpMessageTransport(api, identity(), codec),
+                codec,
+                "entry",
+                messagingSettings(),
+                scheduleTimeout = { _, action -> checks.addLast(action) },
+            )
+        val holder = MessagingHolder()
+        val adapter = QueuedAdapter()
+        val poll = MessagePollCoordinator(api, identity(), adapter, bus)
+        var refreshes = 0
+        val runtime = MessagingRuntime(messagingSettings(), holder, bus, poll, refreshDirectory = { refreshes++ == 0 })
+        runtime.start()
+        adapter.runNext()
+        val messaging = holder.get()
+        adapter.runNext()
+        assertFalse(messaging.isAvailable)
+        assertTrue(runtime.statusLine().contains("等待 Beacon 重连"))
+        assertFailsWith<IllegalStateException> { messaging.send("target", "switch", "ignored") }
+        adapter.runNext()
+        assertEquals(listOf(1000L, 2000L), adapter.delays)
+        adapter.runNext()
+        assertTrue(messaging.isAvailable)
+        assertEquals(0, control.sendCalls.get())
+        checks.removeFirst().invoke()
+        assertEquals(1, refreshes)
+        runtime.stop()
+        checks.forEach { it() }
+        assertEquals(1, refreshes)
     }
 
     @Test

@@ -68,7 +68,6 @@ internal class ActiveProxy<D : ProxyServerDirectory>(
             config = ctx.config,
             hooks =
                 AssemblyHooks(
-                    pluginMessageLink = host.pluginMessageLink(directory),
                     metricsProvider = collector::sample,
                     backendsProvider = { directory.backendServerIds().toList() },
                     proxyMetricsProvider = cache::current,
