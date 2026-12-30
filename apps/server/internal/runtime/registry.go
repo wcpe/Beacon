@@ -357,13 +357,14 @@ func (r *Registry) ForEach(fn func(namespaceCode, serverID, status string) bool)
 // Backends 仍是切片，故投影时单独拷一份——它是拓扑连边的唯一依据，
 // 不能让调用方在锁外持有注册表内部切片。
 type TopologyView struct {
-	ServerID      string
-	Role          string
-	ResolvedGroup string
-	ResolvedZone  string
-	Status        string
-	Address       string
-	Backends      []string
+	IdentityStatus string
+	ServerID       string
+	Role           string
+	ResolvedGroup  string
+	ResolvedZone   string
+	Status         string
+	Address        string
+	Backends       []string
 }
 
 // ForEachTopology 持读锁遍历某 namespace（空串=全部）的实例，逐个投影为 TopologyView 交给 fn，
@@ -382,12 +383,13 @@ func (r *Registry) ForEachTopology(namespace string, fn func(TopologyView) bool)
 		}
 		for _, inst := range nsMap {
 			view := TopologyView{
-				ServerID:      inst.ServerID,
-				Role:          inst.Role,
-				ResolvedGroup: inst.ResolvedGroup,
-				ResolvedZone:  inst.ResolvedZone,
-				Status:        inst.Status,
-				Address:       inst.Address,
+				IdentityStatus: inst.IdentityStatus,
+				ServerID:       inst.ServerID,
+				Role:           inst.Role,
+				ResolvedGroup:  inst.ResolvedGroup,
+				ResolvedZone:   inst.ResolvedZone,
+				Status:         inst.Status,
+				Address:        inst.Address,
 			}
 			if len(inst.Backends) > 0 {
 				view.Backends = make([]string, len(inst.Backends))

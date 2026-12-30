@@ -37,3 +37,6 @@ Beacon exposes the observation in both `/admin/v1/instances` and
 observation associated with a runtime registration. `/admin/v2/servers` reports
 `legacy` for an unregistered or old agent, while the persistent namespace/server
 and placement tables remain the authority used for every validation.
+
+The read-only topology snapshot also carries an optional `identityStatus` for
+each online node. It omits the contract payload and identity metadata.
