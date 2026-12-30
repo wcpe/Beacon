@@ -100,6 +100,12 @@ packages/
 
 `agent-api`（纯 Java8 契约，业务插件 compileOnly；对 zone 只读（原配置只读面已随配置能力移除），唯一写面是节点自声明的窄入口——[ADR-0086](adr/0086-agent-self-declaration-narrow-write-surface.md)）/ `agent-core`（平台无关核心，零具体库依赖，transport·codec 只依赖接口）/ `agent-adapters`（OkHttp + kotlinx 适配器，唯一碰具体库）/ `agent-bukkit` / `agent-bungee` / `agent-velocity`（各平台独立打包）。两种代理通过 `agent-proxy` 共享源码装配生命周期、消息、连接上报和指标；平台壳仅接入对应公开 API。Velocity 以 `beaconagentproxy` 加载，沿用 `role=bungee`（v2 `kind=proxy`）而不引入新角色；同一逻辑代理只运行一个平台。下游插件声明对该 ID 的依赖，仅编译期引用 `agent-api` / `agent-kit`，由代理壳提供唯一门面。首次选服只改 `PlayerChooseInitialServerEvent`，已连接后端的掉线回退只处理 `KickedFromServerEvent`，不干预业务转服。agent 自管身份文件，不依赖 CoreLib；阻塞 IO 一律 TabooLib async，绝不上 MC 主线程。
 
+#### Agent 定时任务
+
+心跳和兼容旧版的资产扫描只在定时回调里核对运行状态并投递任务，阻塞式 HTTP、文件遍历和锁等待由后台工作线程承担。工作线程执行前再次核对当前代次，停机或重连前排队的过期任务不发请求。
+
+现行控制面已移除周期资产清单。Agent 默认关闭该扫描，只有对接仍提供清单接口的旧控制面且显式开启 `assets.legacy-manifest` 与 `assets.enabled` 时才启用。旧模板只设置 `assets.enabled` 不会恢复扫描。
+
 ## 3. 领域模型（概览）
 
 权威表结构统一定义在 [v2-zone-authority.md](specs/v2-zone-authority.md) §3（**全仓建表约定 + 权威实体表**），其余规格按表名 / 字段引用、不得复制另定。

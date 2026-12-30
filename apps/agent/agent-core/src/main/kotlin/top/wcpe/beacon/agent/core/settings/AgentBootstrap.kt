@@ -84,8 +84,9 @@ object AgentBootstrap {
                 ),
             assets =
                 AssetIndexSettings(
-                    // 是否启用文件资产索引（FR-163）；默认启用。
-                    enabled = reader.boolean("assets.enabled", true),
+                    // 现行控制面已移除 FR-163，旧模板曾默认开启 assets.enabled。
+                    // 只有明确连接仍接收旧清单的控制面时才允许扫描，避免用全盘扫描探测接口。
+                    enabled = reader.boolean("assets.legacy-manifest", false) && reader.boolean("assets.enabled", false),
                     // 周期扫描间隔（秒），默认 1800（30 分钟）；下限 300（规格 §4.2）。
                     scanIntervalSec = clampLong(reader, "assets.scan-interval-sec", 1800L, scanIntervalRange, onClamped),
                     // 本地清单缓存文件名（落 agent 数据目录）。

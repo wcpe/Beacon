@@ -217,3 +217,14 @@ interface PlatformAdapter :
     PlatformBrowse,
     PlatformControl,
     PlatformLogger
+
+/** Folia 的定时回调可共用一个线程。到时只校验任务是否有效，实际网络和磁盘操作交给工作线程。 */
+internal fun PlatformScheduler.runDelayedOnWorker(
+    delayMs: Long,
+    isCurrent: () -> Boolean,
+    task: () -> Unit,
+) {
+    runAsyncDelayed(delayMs) {
+        if (isCurrent()) runAsync(task)
+    }
+}

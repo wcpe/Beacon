@@ -2,6 +2,7 @@ package top.wcpe.beacon.agent.core.settings
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -77,6 +78,17 @@ class AgentBootstrapConfigReloadTimeoutTest {
             warnings.any { it.contains("delivery.reload-pool-size") && it.contains("9999") && it.contains("256") },
             "并发告警须含键名、原值、生效值，实际：$warnings",
         )
+    }
+
+    @Test
+    fun `当前控制面和旧模板都不自动开启废弃的资产清单上报`() {
+        fun enabled(vararg keys: Pair<String, Boolean>) = AgentBootstrap.readSettings(MapConfigReader(mapOf(*keys))).assets.enabled
+
+        assertFalse(enabled())
+        assertFalse(enabled("assets.enabled" to true))
+        assertFalse(enabled("assets.legacy-manifest" to true))
+        assertFalse(enabled("assets.enabled" to false, "assets.legacy-manifest" to true))
+        assertTrue(enabled("assets.enabled" to true, "assets.legacy-manifest" to true))
     }
 
     @Test

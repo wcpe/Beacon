@@ -12,6 +12,7 @@ import top.wcpe.beacon.agent.core.command.AssetScanResult
 import top.wcpe.beacon.agent.core.filetree.AssetManifestStore
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
 import top.wcpe.beacon.agent.core.platform.PlatformAdapter
+import top.wcpe.beacon.agent.core.platform.runDelayedOnWorker
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -80,7 +81,7 @@ class AssetScanCoordinator(
         scanGen.set(gen)
         // 起始加 0~10% 周期随机抖动（防 1000 台同时上报踩踏，规格 §4.2）。
         val initialDelay = (intervalMs * Random.nextDouble(0.0, JITTER_RATIO)).toLong()
-        adapter.runAsyncDelayed(initialDelay) { scanTick(gen) }
+        adapter.runDelayedOnWorker(initialDelay, { active.get() && gen == scanGen.get() }) { scanTick(gen) }
     }
 
     /** 停止扫描循环（随 shutdown 调用）。 */
@@ -110,13 +111,17 @@ class AssetScanCoordinator(
     private fun scanTick(gen: Int) {
         if (!active.get() || gen != scanGen.get()) return
         try {
-            synchronized(reportLock) { runScanCycle() }
+            synchronized(reportLock) {
+                if (active.get() && gen == scanGen.get()) runScanCycle()
+            }
         } catch (e: Exception) {
             // fail-static：扫描 / 上报任何异常绝不让 async 线程崩、绝不影响 agent 其它职责。
             adapter.warn("文件资产扫描周期异常（已忽略，等下周期）：${e.message}")
         }
         // 续杯下一周期（stop 后 active=false 即不再续，旧代 tick 亦被 gen 守卫挡下）。
-        if (active.get()) adapter.runAsyncDelayed(intervalMs) { scanTick(gen) }
+        if (active.get() && gen == scanGen.get()) {
+            adapter.runDelayedOnWorker(intervalMs, { active.get() && gen == scanGen.get() }) { scanTick(gen) }
+        }
     }
 
     /** 一次周期扫描：算摘要与已确认比对——零变更跳过（每 6 周期空 delta 保活），有变更按 delta / full 上报。 */

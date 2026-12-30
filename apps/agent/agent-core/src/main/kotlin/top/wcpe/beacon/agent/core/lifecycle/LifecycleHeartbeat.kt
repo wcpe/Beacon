@@ -2,6 +2,7 @@ package top.wcpe.beacon.agent.core.lifecycle
 
 import top.wcpe.beacon.agent.core.client.HeartbeatOutcome
 import top.wcpe.beacon.agent.core.client.heartbeat
+import top.wcpe.beacon.agent.core.platform.runDelayedOnWorker
 
 // ---- 心跳循环 ----
 
@@ -16,7 +17,7 @@ internal fun AgentLifecycle.scheduleHeartbeat(
     delayMs: Long,
 ) {
     if (!running.get() || gen != heartbeatGen.get()) return
-    adapter.runAsyncDelayed(delayMs) { heartbeatTick(gen) }
+    adapter.runDelayedOnWorker(delayMs, { running.get() && gen == heartbeatGen.get() }) { heartbeatTick(gen) }
 }
 
 internal fun AgentLifecycle.heartbeatTick(gen: Int) {
