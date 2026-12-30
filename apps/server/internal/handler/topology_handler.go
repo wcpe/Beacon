@@ -21,12 +21,13 @@ func NewTopologyHandler(svc *service.TopologyService) *TopologyHandler {
 
 // topologyNodeView 是拓扑节点对外视图（zone 未分配时为 null）。
 type topologyNodeView struct {
-	ServerID string  `json:"serverId"`
-	Role     string  `json:"role"`
-	Group    string  `json:"group"`
-	Zone     *string `json:"zone"`
-	Status   string  `json:"status"`
-	Address  string  `json:"address"`
+	IdentityStatus string  `json:"identityStatus,omitempty"`
+	ServerID       string  `json:"serverId"`
+	Role           string  `json:"role"`
+	Group          string  `json:"group"`
+	Zone           *string `json:"zone"`
+	Status         string  `json:"status"`
+	Address        string  `json:"address"`
 }
 
 // topologyEdgeView 是 bc→bukkit 连线对外视图。
@@ -65,7 +66,7 @@ func toTopologyView(t service.Topology) topologyView {
 	nodes := make([]topologyNodeView, 0, len(t.Nodes))
 	for _, n := range t.Nodes {
 		nodes = append(nodes, topologyNodeView{
-			ServerID: n.ServerID, Role: n.Role, Group: n.Group, Zone: nilIfEmpty(n.Zone),
+			IdentityStatus: n.IdentityStatus, ServerID: n.ServerID, Role: n.Role, Group: n.Group, Zone: nilIfEmpty(n.Zone),
 			Status: n.Status, Address: n.Address,
 		})
 	}

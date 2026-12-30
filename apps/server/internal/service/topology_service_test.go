@@ -140,3 +140,12 @@ func TestTopologyNamespaceIsolation(t *testing.T) {
 		t.Fatalf("prod 拓扑应仅含 p1，实际 %+v", topo.Nodes)
 	}
 }
+
+func TestTopologyIncludesIdentityObservation(t *testing.T) {
+	r := runtime.NewRegistry()
+	regInstance(t, r, &runtime.Instance{Namespace: "test", ServerID: "entry", Role: "bukkit", IdentityStatus: "verified"})
+	topo := NewTopologyService(r).Build("test")
+	if len(topo.Nodes) != 1 || topo.Nodes[0].IdentityStatus != "verified" {
+		t.Fatalf("missing identity status: %+v", topo.Nodes)
+	}
+}

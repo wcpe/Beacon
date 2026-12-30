@@ -20,12 +20,13 @@ func NewTopologyService(registry *runtime.Registry) *TopologyService {
 
 // TopologyNode 是拓扑图中的一个节点（一个在线实例）。
 type TopologyNode struct {
-	ServerID string
-	Role     string // bukkit / bungee
-	Group    string
-	Zone     string // 未分配为空
-	Status   string // online / degraded
-	Address  string
+	IdentityStatus string
+	ServerID       string
+	Role           string // bukkit / bungee
+	Group          string
+	Zone           string // 未分配为空
+	Status         string // online / degraded
+	Address        string
 }
 
 // TopologyEdge 是一条 bc→bukkit 连线（source/target 均为 serverId）。
@@ -80,7 +81,7 @@ func buildNodes(avail []runtime.TopologyView) []TopologyNode {
 	nodes := make([]TopologyNode, 0, len(avail))
 	for _, inst := range avail {
 		nodes = append(nodes, TopologyNode{
-			ServerID: inst.ServerID, Role: inst.Role, Group: inst.ResolvedGroup,
+			IdentityStatus: inst.IdentityStatus, ServerID: inst.ServerID, Role: inst.Role, Group: inst.ResolvedGroup,
 			Zone: inst.ResolvedZone, Status: inst.Status, Address: inst.Address,
 		})
 	}

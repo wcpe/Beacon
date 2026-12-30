@@ -9,6 +9,7 @@ import (
 
 	"github.com/wcpe/Beacon/apps/server/internal/agentauth"
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
+	"github.com/wcpe/Beacon/apps/server/internal/identitycontract"
 	"github.com/wcpe/Beacon/apps/server/internal/render"
 	"github.com/wcpe/Beacon/apps/server/internal/runtime"
 	"github.com/wcpe/Beacon/apps/server/internal/service"
@@ -50,18 +51,23 @@ type registerRequest struct {
 	// AgentVersion 是 agent 自身构建版本（可选，FR-86，见 ADR-0039）：agent 注册自报、旧 agent 缺键 → 空串，向后兼容。
 	AgentVersion string `json:"agentVersion"`
 	// Backends 是 bc 上报的当前后端子服 serverId 集合（可选，仅 bc 填、旧 agent/bukkit 缺键 → nil，向后兼容，FR-36）。
-	Backends []string `json:"backends,omitempty"`
+	Backends []string                   `json:"backends,omitempty"`
+	Identity *identitycontract.Contract `json:"identityContract,omitempty"`
 }
 
 // registerResponse 是注册响应（未分配时 resolvedZone 为 null）。
 // machineRegistered / identityId / boundAt 仅机器注册通道（FR-222）命中时非空，常规注册保持原状（旧 agent 缺键即可）。
 type registerResponse struct {
-	InstanceKey          string  `json:"instanceKey"`
-	ResolvedGroup        string  `json:"resolvedGroup"`
-	ResolvedZone         *string `json:"resolvedZone"`
-	HeartbeatIntervalSec int     `json:"heartbeatIntervalSec"`
-	TTLSec               int     `json:"ttlSec"`
-	Assigned             bool    `json:"assigned"`
+	InstanceKey             string  `json:"instanceKey"`
+	ResolvedGroup           string  `json:"resolvedGroup"`
+	ResolvedZone            *string `json:"resolvedZone"`
+	HeartbeatIntervalSec    int     `json:"heartbeatIntervalSec"`
+	TTLSec                  int     `json:"ttlSec"`
+	Assigned                bool    `json:"assigned"`
+	IdentityStatus          string  `json:"identityStatus"`
+	IdentityReason          string  `json:"identityReason,omitempty"`
+	IdentityContractVersion int     `json:"identityContractVersion,omitempty"`
+	IdentityEpoch           uint64  `json:"identityEpoch,omitempty"`
 	// MachineRegistered 标记本次注册经机器注册通道直落 active 并完成绑定（FR-222）。
 	MachineRegistered bool `json:"machineRegistered,omitempty"`
 	// IdentityID 是机器注册生成 / 复用的 agent 身份标识（仅 machineRegistered=true 时回带）。
@@ -113,7 +119,7 @@ func (h *AgentHandler) Register(w http.ResponseWriter, r *http.Request) {
 		Namespace: req.Namespace, ServerID: req.ServerID, Role: req.Role, GroupHint: req.GroupHint,
 		Address: req.Address, Version: req.Version, AgentVersion: req.AgentVersion,
 		Capacity: req.Capacity, Weight: req.Weight, Metadata: req.Metadata,
-		Backends: req.Backends, ClientIP: clientIP(r),
+		Backends: req.Backends, Identity: req.Identity, ClientIP: clientIP(r),
 		// 机器注册分支依据（FR-222，spec §3.3）：调用方类型取自 agentTokenMiddleware 注入的 context 标记
 		// （仅命中 X-Beacon-Token 共享 token 的请求带），**不来自请求体**，调用方无法伪造。
 		TrustedInternal: trustedInternal,
@@ -125,6 +131,8 @@ func (h *AgentHandler) Register(w http.ResponseWriter, r *http.Request) {
 	view := registerResponse{
 		InstanceKey: res.InstanceKey, ResolvedGroup: res.ResolvedGroup, ResolvedZone: nilIfEmpty(res.ResolvedZone),
 		HeartbeatIntervalSec: res.HeartbeatIntervalSec, TTLSec: res.TTLSec, Assigned: res.Assigned,
+		IdentityStatus: res.IdentityStatus, IdentityReason: res.IdentityReason,
+		IdentityContractVersion: res.IdentityContractVersion, IdentityEpoch: res.IdentityEpoch,
 	}
 	// 机器注册通道命中（FR-222）：回带权威绑定事实，供内部调用方核对绑定结果。
 	if res.MachineRegister != nil {
@@ -138,8 +146,9 @@ func (h *AgentHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 // heartbeatRequest 是心跳请求体。
 type heartbeatRequest struct {
-	Namespace string `json:"namespace"`
-	ServerID  string `json:"serverId"`
+	Namespace string                     `json:"namespace"`
+	ServerID  string                     `json:"serverId"`
+	Identity  *identitycontract.Contract `json:"identityContract,omitempty"`
 }
 
 // Heartbeat 处理 POST /beacon/v1/agent/heartbeat。
@@ -161,7 +170,7 @@ func (h *AgentHandler) Heartbeat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ttlSec, err := h.svc.Heartbeat(ns, serverID)
+	ttlSec, err := h.svc.HeartbeatWithIdentity(ns, serverID, req.Identity)
 	if err != nil {
 		render.WriteError(w, r, err)
 		return
@@ -189,7 +198,8 @@ type reportRequest struct {
 	Backends *[]string `json:"backends,omitempty"`
 	// Proxy 是 bc 专属负载指标（FR-34）。用指针区分「缺键」与「上报」：
 	// nil=旧 agent/bukkit 不报（不刷新 Proxy 字段）；非 nil=bc 上报（刷新）。
-	Proxy *proxyReport `json:"proxy,omitempty"`
+	Proxy    *proxyReport               `json:"proxy,omitempty"`
+	Identity *identitycontract.Contract `json:"identityContract,omitempty"`
 }
 
 // proxyReport 是 report 请求体中的 BC 专属指标子对象（FR-34，仅 bc 填）。
@@ -257,7 +267,7 @@ func (h *AgentHandler) Report(w http.ResponseWriter, r *http.Request) {
 	if err := h.svc.Report(service.ReportParams{
 		Namespace: ns, ServerID: serverID, AppliedMD5: req.AppliedMD5,
 		PlayerCount: req.PlayerCount, TPS: req.TPS, MemUsed: req.MemUsed, MemMax: req.MemMax,
-		CPULoad: req.cpuLoadOrUnavailable(), Backends: req.Backends, Proxy: req.Proxy.toRuntime(),
+		CPULoad: req.cpuLoadOrUnavailable(), Backends: req.Backends, Proxy: req.Proxy.toRuntime(), Identity: req.Identity,
 	}); err != nil {
 		render.WriteError(w, r, err)
 		return
@@ -272,10 +282,11 @@ func (h *AgentHandler) Report(w http.ResponseWriter, r *http.Request) {
 //
 // Namespace / ServerID 只用于定位**自己**：身份判定沿用 agentTokenMiddleware 与在册判定，不信任请求体自报的归属。
 type declarationRequest struct {
-	Namespace string            `json:"namespace"`
-	ServerID  string            `json:"serverId"`
-	Capacity  *int              `json:"capacity,omitempty"`
-	Labels    map[string]string `json:"labels,omitempty"`
+	Namespace string                     `json:"namespace"`
+	ServerID  string                     `json:"serverId"`
+	Capacity  *int                       `json:"capacity,omitempty"`
+	Labels    map[string]string          `json:"labels,omitempty"`
+	Identity  *identitycontract.Contract `json:"identityContract,omitempty"`
 }
 
 // Declaration 处理 POST /beacon/v1/agent/declaration（FR-243）。
@@ -299,7 +310,7 @@ func (h *AgentHandler) Declaration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.svc.Declare(service.DeclarationParams{
-		Namespace: ns, ServerID: serverID, Capacity: req.Capacity, Labels: req.Labels,
+		Namespace: ns, ServerID: serverID, Capacity: req.Capacity, Labels: req.Labels, Identity: req.Identity,
 	})
 	if err != nil {
 		render.WriteError(w, r, err)

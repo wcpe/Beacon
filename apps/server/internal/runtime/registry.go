@@ -20,6 +20,35 @@ const (
 // ErrDuplicateServerID 表示同 (namespace, serverId) 已有仍新鲜的另一 address 在线实例。
 var ErrDuplicateServerID = errors.New("重复 serverId：已有仍新鲜的不同地址实例在线")
 
+// ErrIdentityChanged 表示等待写锁期间已由更新代次或不同角色接管。
+var ErrIdentityChanged = errors.New("实例身份已变更")
+
+// ErrMissingInstance 表示该运行实例不在注册表中。
+var ErrMissingInstance = errors.New("实例未注册")
+
+// IdentityObservation 是经过持久化归属核对的身份观察值。
+type IdentityObservation struct {
+	Role, Status, Reason string
+	Version              int
+	Epoch                uint64
+}
+
+// 调用方已持有注册表写锁。身份结果与对应的运行事实必须在同一临界区写入。
+func (r *Registry) observedLocked(ns, serverID string, obs *IdentityObservation) (*Instance, error) {
+	inst := r.lookup(ns, serverID)
+	if inst == nil {
+		return nil, ErrMissingInstance
+	}
+	if obs != nil {
+		if obs.Epoch < inst.IdentityEpoch || inst.Role != "" && inst.Role != obs.Role {
+			return nil, ErrIdentityChanged
+		}
+		inst.IdentityStatus, inst.IdentityReason = obs.Status, obs.Reason
+		inst.IdentityContractVersion, inst.IdentityEpoch = obs.Version, obs.Epoch
+	}
+	return inst, nil
+}
+
 // CPULoadUnavailable 是 CPU / 延迟不可用哨兵（与 agent 约定一致：取不到为 -1.0）。
 const CPULoadUnavailable = -1.0
 
@@ -65,8 +94,14 @@ type Instance struct {
 	Proxy ProxyMetrics
 	// Backends 是该实例（仅 bungee 代理）当前代理的后端子服 serverId 集合，由 agent 上报、控制面只存的事实（FR-36）。
 	// 仅 bc 填、bukkit 恒空；供拓扑 bc→bukkit 连线消费（FR-37）。随注册/上报刷新，仅内存、不落 DB。
-	Backends     []string
-	RegisteredAt time.Time
+	Backends []string
+	// Identity* 是跨系统 identity contract 的运行态一致性状态。Beacon 保留旧 agent
+	// 的 legacy 状态并在实例视图中暴露，避免升级期间误拒既有节点。
+	IdentityStatus          string
+	IdentityReason          string
+	IdentityContractVersion int
+	IdentityEpoch           uint64
+	RegisteredAt            time.Time
 	// 仅记录本次失联的首次提醒时间，随心跳或重注册清零，移出注册表即释放。
 	lostReminderAt time.Time
 }
@@ -123,6 +158,9 @@ func (r *Registry) Register(in *Instance, ttl time.Duration, now time.Time) (*In
 		r.items[in.Namespace] = nsMap
 	}
 	existing := nsMap[in.ServerID]
+	if existing != nil && in.IdentityEpoch != 0 && in.IdentityEpoch < existing.IdentityEpoch {
+		return nil, ErrIdentityChanged
+	}
 	if existing != nil && existing.Address != in.Address && now.Sub(existing.LastHeartbeat) <= ttl {
 		return nil, ErrDuplicateServerID
 	}
@@ -158,15 +196,21 @@ func (r *Registry) Heartbeat(ns, serverID string, now time.Time) bool {
 
 // HeartbeatWithPreviousStatus 同一写锁内取得旧状态并续约，避免并发扫描或重复心跳漏报、重复报告恢复。
 func (r *Registry) HeartbeatWithPreviousStatus(ns, serverID string, now time.Time) (string, bool) {
+	prev, err := r.HeartbeatObserved(ns, serverID, now, nil)
+	return prev, err == nil
+}
+
+// HeartbeatObserved 在续约瞬间重验当前身份。
+func (r *Registry) HeartbeatObserved(ns, serverID string, now time.Time, obs *IdentityObservation) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	inst := r.lookup(ns, serverID)
-	if inst == nil {
-		return "", false
+	inst, err := r.observedLocked(ns, serverID, obs)
+	if err != nil {
+		return "", err
 	}
 	prev := inst.Status
 	inst.markOnline(now)
-	return prev, true
+	return prev, nil
 }
 
 // noteLostReminder 只为仍属同次失联的实例记下实际分发时间，不能让等待投递的旧快照污染新一轮。
@@ -179,26 +223,53 @@ func (r *Registry) noteLostReminder(snapshot *Instance, at time.Time) {
 	}
 }
 
+// RecordIdentityMismatch 只更新核对结论，不采纳被拒绝的版本、代次或健康状态。
+func (r *Registry) RecordIdentityMismatch(ns, serverID, reason string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if inst := r.lookup(ns, serverID); inst != nil {
+		inst.IdentityStatus = "mismatch"
+		inst.IdentityReason = reason
+	}
+}
+
+// MetricsObservation 包含一次上报的全部指标及可选代理关系。
+type MetricsObservation struct {
+	AppliedMD5      string
+	PlayerCount     int
+	TPS             float64
+	MemUsed, MemMax int64
+	CPULoad         float64
+	Proxy           *ProxyMetrics
+	Backends        *[]string
+}
+
 // Report 写入 agent 上报的运行指标（人数 / TPS / 内存 / CPU，均仅展示不参与决策）；未注册返回 false。
 // cpuLoad 取值 [0,1]，-1.0 表示不可用（由展示层判定），控制面不做归一化。
 // proxy 为 bc 专属指标（FR-34）：非 nil 时刷新 Proxy 字段（仅 bc 上报）；nil 时不动（bukkit / 旧 agent 缺键，向后兼容）。
 func (r *Registry) Report(ns, serverID, appliedMD5 string, playerCount int, tps float64, memUsed, memMax int64, cpuLoad float64, proxy *ProxyMetrics) bool {
+	return r.ReportObserved(ns, serverID, nil, MetricsObservation{
+		AppliedMD5: appliedMD5, PlayerCount: playerCount, TPS: tps, MemUsed: memUsed, MemMax: memMax, CPULoad: cpuLoad, Proxy: proxy,
+	}) == nil
+}
+
+// ReportObserved 原子更新身份、指标和代理关系。未上报的代理字段保留原值。
+func (r *Registry) ReportObserved(ns, serverID string, obs *IdentityObservation, m MetricsObservation) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	inst := r.lookup(ns, serverID)
-	if inst == nil {
-		return false
+	inst, err := r.observedLocked(ns, serverID, obs)
+	if err != nil {
+		return err
 	}
-	inst.AppliedMD5 = appliedMD5
-	inst.PlayerCount = playerCount
-	inst.TPS = tps
-	inst.MemUsed = memUsed
-	inst.MemMax = memMax
-	inst.CPULoad = cpuLoad
-	if proxy != nil {
-		inst.Proxy = *proxy
+	inst.AppliedMD5, inst.PlayerCount, inst.TPS = m.AppliedMD5, m.PlayerCount, m.TPS
+	inst.MemUsed, inst.MemMax, inst.CPULoad = m.MemUsed, m.MemMax, m.CPULoad
+	if m.Proxy != nil {
+		inst.Proxy = *m.Proxy
 	}
-	return true
+	if m.Backends != nil {
+		inst.Backends = append([]string(nil), (*m.Backends)...)
+	}
+	return nil
 }
 
 // SetBackends 刷新该 bc 实例当前代理的后端子服 serverId 集合（FR-36 事实，仅内存、不涉 DB IO）；未注册返回 false。
@@ -227,11 +298,16 @@ func (r *Registry) SetBackends(ns, serverID string, backends []string) bool {
 // （健康扫描 / 控制面归属解析 / 心跳 / 上报），声明不得越界改写（守「不新增第二真源」，spec §3.5）。
 // 锁纪律与深拷贝同 SetBackends：单锁临界区、无 DB IO，写入前拷贝与调用方入参隔离。
 func (r *Registry) SetDeclaration(ns, serverID string, capacity *int, labels map[string]string) bool {
+	return r.DeclareObserved(ns, serverID, nil, capacity, labels) == nil
+}
+
+// DeclareObserved 在更新标签及容量时再次核对代次。
+func (r *Registry) DeclareObserved(ns, serverID string, obs *IdentityObservation, capacity *int, labels map[string]string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	inst := r.lookup(ns, serverID)
-	if inst == nil {
-		return false
+	inst, err := r.observedLocked(ns, serverID, obs)
+	if err != nil {
+		return err
 	}
 	if capacity != nil {
 		inst.Capacity = *capacity
@@ -248,7 +324,7 @@ func (r *Registry) SetDeclaration(ns, serverID string, capacity *int, labels map
 			inst.Metadata = cp
 		}
 	}
-	return true
+	return nil
 }
 
 // Offline 手动下线：从内存移除条目；不存在返回 false。
@@ -322,13 +398,14 @@ func (r *Registry) ForEach(fn func(namespaceCode, serverID, status string) bool)
 // Backends 仍是切片，故投影时单独拷一份——它是拓扑连边的唯一依据，
 // 不能让调用方在锁外持有注册表内部切片。
 type TopologyView struct {
-	ServerID      string
-	Role          string
-	ResolvedGroup string
-	ResolvedZone  string
-	Status        string
-	Address       string
-	Backends      []string
+	IdentityStatus string
+	ServerID       string
+	Role           string
+	ResolvedGroup  string
+	ResolvedZone   string
+	Status         string
+	Address        string
+	Backends       []string
 }
 
 // ForEachTopology 持读锁遍历某 namespace（空串=全部）的实例，逐个投影为 TopologyView 交给 fn，
@@ -347,12 +424,13 @@ func (r *Registry) ForEachTopology(namespace string, fn func(TopologyView) bool)
 		}
 		for _, inst := range nsMap {
 			view := TopologyView{
-				ServerID:      inst.ServerID,
-				Role:          inst.Role,
-				ResolvedGroup: inst.ResolvedGroup,
-				ResolvedZone:  inst.ResolvedZone,
-				Status:        inst.Status,
-				Address:       inst.Address,
+				IdentityStatus: inst.IdentityStatus,
+				ServerID:       inst.ServerID,
+				Role:           inst.Role,
+				ResolvedGroup:  inst.ResolvedGroup,
+				ResolvedZone:   inst.ResolvedZone,
+				Status:         inst.Status,
+				Address:        inst.Address,
 			}
 			if len(inst.Backends) > 0 {
 				view.Backends = make([]string, len(inst.Backends))

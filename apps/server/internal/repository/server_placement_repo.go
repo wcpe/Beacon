@@ -12,8 +12,10 @@ import (
 // 两者与 config_item / file_object 的 (group_code, scope_target) 书写口径一致，
 // 即 v1 时代 zone_assignment.group_code / zone_code 的同一个业务含义。
 type ServerPlacement struct {
-	GroupCode string
-	ZoneCode  string
+	ServerKind    string
+	BCClusterCode string
+	GroupCode     string
+	ZoneCode      string
 }
 
 // ServerPlacementRepository 从新真源（server 表的 zone_id）解析实例归属。
@@ -45,14 +47,16 @@ func (r *ServerPlacementRepository) FindByServer(ns, serverID string) (*ServerPl
 		return nil, nil
 	}
 	var row struct {
-		GroupCode string `gorm:"column:group_code"`
-		ZoneCode  string `gorm:"column:zone_code"`
+		BCClusterCode string `gorm:"column:bc_cluster_code"`
+		GroupCode     string `gorm:"column:group_code"`
+		ZoneCode      string `gorm:"column:zone_code"`
 	}
 	err := r.db.Table("server").
-		Select("region.code AS group_code, zone.code AS zone_code").
+		Select("bc_cluster.code AS bc_cluster_code, region.code AS group_code, zone.code AS zone_code").
 		Joins("JOIN namespace ON namespace.id = server.namespace_id").
 		Joins("JOIN zone ON zone.id = server.zone_id").
 		Joins("JOIN region ON region.id = zone.region_id").
+		Joins("JOIN bc_cluster ON bc_cluster.id = region.bc_cluster_id").
 		Where("namespace.code = ? AND server.server_id = ?", ns, serverID).
 		Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -61,7 +65,7 @@ func (r *ServerPlacementRepository) FindByServer(ns, serverID string) (*ServerPl
 	if err != nil {
 		return nil, err
 	}
-	return &ServerPlacement{GroupCode: row.GroupCode, ZoneCode: row.ZoneCode}, nil
+	return &ServerPlacement{BCClusterCode: row.BCClusterCode, GroupCode: row.GroupCode, ZoneCode: row.ZoneCode}, nil
 }
 
 // FindByNamespace 一次性解析某 namespace 下全部实例的区服归属，返回 serverId → ServerPlacement 映射。
@@ -77,15 +81,17 @@ func (r *ServerPlacementRepository) FindByNamespace(ns string) (map[string]Serve
 		return map[string]ServerPlacement{}, nil
 	}
 	var rows []struct {
-		ServerID  string `gorm:"column:server_id"`
-		GroupCode string `gorm:"column:group_code"`
-		ZoneCode  string `gorm:"column:zone_code"`
+		ServerID      string `gorm:"column:server_id"`
+		BCClusterCode string `gorm:"column:bc_cluster_code"`
+		GroupCode     string `gorm:"column:group_code"`
+		ZoneCode      string `gorm:"column:zone_code"`
 	}
 	err := r.db.Table("server").
-		Select("server.server_id AS server_id, region.code AS group_code, zone.code AS zone_code").
+		Select("server.server_id AS server_id, bc_cluster.code AS bc_cluster_code, region.code AS group_code, zone.code AS zone_code").
 		Joins("JOIN namespace ON namespace.id = server.namespace_id").
 		Joins("JOIN zone ON zone.id = server.zone_id").
 		Joins("JOIN region ON region.id = zone.region_id").
+		Joins("JOIN bc_cluster ON bc_cluster.id = region.bc_cluster_id").
 		Where("namespace.code = ?", ns).
 		Find(&rows).Error
 	if err != nil {
@@ -93,7 +99,7 @@ func (r *ServerPlacementRepository) FindByNamespace(ns string) (map[string]Serve
 	}
 	out := make(map[string]ServerPlacement, len(rows))
 	for _, row := range rows {
-		out[row.ServerID] = ServerPlacement{GroupCode: row.GroupCode, ZoneCode: row.ZoneCode}
+		out[row.ServerID] = ServerPlacement{BCClusterCode: row.BCClusterCode, GroupCode: row.GroupCode, ZoneCode: row.ZoneCode}
 	}
 	return out, nil
 }
@@ -117,4 +123,35 @@ func (r *ServerPlacementRepository) CountAssignedByNamespace(ns string) (int64, 
 		return 0, err
 	}
 	return n, nil
+}
+
+// FindIdentityPlacement 用于核对显式身份声明。代理直接关联集群，后端经小区解析。
+// 此处不把代理或大厅池成员当作已分配小区的服务器。
+func (r *ServerPlacementRepository) FindIdentityPlacement(ns, serverID string) (*ServerPlacement, error) {
+	var result struct {
+		Kind         string
+		ClusterCode  string
+		RegionCode   string
+		ZoneCode     string
+		BoundCluster *uint
+		BoundZone    *uint
+	}
+	err := r.db.Table("server").
+		Select("server.kind AS kind, server.bc_cluster_id AS bound_cluster, server.zone_id AS bound_zone, bc_cluster.code AS cluster_code, region.code AS region_code, zone.code AS zone_code").
+		Joins("JOIN namespace ON namespace.id = server.namespace_id").
+		Joins("LEFT JOIN zone ON zone.id = server.zone_id").
+		Joins("LEFT JOIN region ON region.id = zone.region_id").
+		Joins("LEFT JOIN bc_cluster ON bc_cluster.id = COALESCE(server.bc_cluster_id,region.bc_cluster_id) AND bc_cluster.namespace_id = server.namespace_id").
+		Where("namespace.code = ? AND server.server_id = ?", ns, serverID).Take(&result).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if result.BoundZone != nil && (result.BoundCluster != nil || result.ZoneCode == "" || result.RegionCode == "") ||
+		(result.BoundZone != nil || result.BoundCluster != nil) && result.ClusterCode == "" {
+		return nil, errors.New("无法核对服务器持久化归属")
+	}
+	return &ServerPlacement{ServerKind: result.Kind, BCClusterCode: result.ClusterCode, GroupCode: result.RegionCode, ZoneCode: result.ZoneCode}, nil
 }
