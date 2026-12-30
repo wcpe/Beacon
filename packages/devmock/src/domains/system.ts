@@ -187,11 +187,9 @@ export const systemHandlers: HttpHandler[] = [
         waitDurationMs: 0,
       },
       longpoll: {
-        config: Math.floor(online / 2),
-        file: Math.floor(online / 4),
         topology: 1,
         command: Math.floor(online / 3),
-        total: Math.floor(online / 2) + Math.floor(online / 4) + 1 + Math.floor(online / 3),
+        total: 1 + Math.floor(online / 3),
       },
       registryByStatus,
       registryTotal: cluster.servers.length,

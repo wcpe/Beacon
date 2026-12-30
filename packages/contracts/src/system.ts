@@ -29,7 +29,7 @@ export interface SystemObservability {
     waitCount: number
     waitDurationMs: number
   }
-  longpoll: { config: number; file: number; topology: number; command: number; total: number }
+  longpoll: { topology: number; command: number; total: number }
   registryByStatus: Record<string, number>
   registryTotal: number
   commandByStatus: Record<string, number>

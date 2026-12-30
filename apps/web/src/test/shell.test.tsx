@@ -256,8 +256,8 @@ describe('单层页眉（FR-187）', () => {
     // 单层页眉内直接包含控制面状态点（同时是指标弹层触发器）
     const controlPlaneStatus = appHeader?.querySelector('[data-slot="control-plane-status"]')
     expect(controlPlaneStatus).not.toBeNull()
-    expect(controlPlaneStatus?.getAttribute('data-state')).toMatch(/^(online|offline|unknown)$/)
-    expect(controlPlaneStatus?.getAttribute('aria-label')).toMatch(/控制面在线|控制面异常|控制面状态未知/)
+    expect(new Set(['online', 'offline', 'unknown']).has(controlPlaneStatus?.getAttribute('data-state') ?? '')).toBe(true)
+    expect(new Set(['控制面在线', '控制面异常', '控制面状态未知']).has(controlPlaneStatus?.getAttribute('aria-label') ?? '')).toBe(true)
     // 指标已收进弹层：未展开时不常驻占用页眉
     expect(screen.queryByText('Agent 在线')).not.toBeInTheDocument()
     // FR-193～196：搜索 / 语言 / 通知 / 刷新均已启用（不再是 comingSoon 占位）
@@ -377,8 +377,8 @@ describe('侧栏图标轨折叠（FR-186）', () => {
     // 内容区直接铺在应用背景上，不再套独立圆角卡面
     expect(contentSurface).not.toHaveClass('bg-card')
     expect(header).not.toBeNull()
-    expect(header?.className ?? '').not.toMatch(/border-b/)
-    expect(header?.className ?? '').not.toMatch(/backdrop-blur/)
+    expect(header).not.toHaveClass('border-b')
+    expect(header).not.toHaveClass('backdrop-blur')
   })
 
   it('观测环境为无底 Dropdown 触发器（FR-192）', () => {
