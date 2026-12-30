@@ -556,6 +556,7 @@ var mcpCoverageToolGroups = []mcpCoverageToolGroup{
 		"beacon.metadata.namespaces.list",
 	}},
 	{Domain: "凭据治理", Mode: "写", Names: []string{
+		"beacon.metadata.namespaces.issue-initial-token",
 		"beacon.credentials.api-key.create",
 		"beacon.credentials.api-key.revoke",
 		"beacon.credentials.api-key.rotate",

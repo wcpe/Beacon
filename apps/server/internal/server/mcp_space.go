@@ -60,7 +60,7 @@ func (r *MCPToolRegistry) registerSpaceManagement(srv *mcp.Server, p auth.Princi
 		}
 	}
 	if r.management.Namespace != nil {
-		mcpAddManagementTool(r, srv, p, "beacon.metadata.namespaces.create", "按兼容接口创建空间并配套大厅与共享池，不签发接入令牌；接入前须在管理台人工轮换并领取", r.spaceNamespaceCreate)
+		mcpAddManagementTool(r, srv, p, "beacon.metadata.namespaces.create", "创建空间并配套大厅与共享池，不签发接入令牌；空空间可另行申请首签或在管理台领取", r.spaceNamespaceCreate)
 	}
 }
 

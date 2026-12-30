@@ -43,6 +43,7 @@ const (
 	OperationServerRestore            = "server.restore"
 	OperationServerPermanentDelete    = "server.permanent_delete"
 	OperationNamespaceArchive         = "namespace.archive"
+	OperationNamespaceEnroll          = "namespace.issue_initial_token"
 	OperationNamespaceRestore         = "namespace.restore"
 	OperationNamespacePermanentDelete = "namespace.permanent_delete"
 
@@ -126,6 +127,7 @@ func capabilityFor(kind string) string {
 		OperationServerRestore,
 		OperationServerPermanentDelete,
 		OperationNamespaceArchive,
+		OperationNamespaceEnroll,
 		OperationNamespaceRestore,
 		OperationNamespacePermanentDelete,
 		OperationSystemUpdateApply,

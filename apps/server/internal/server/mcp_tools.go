@@ -265,6 +265,19 @@ func (r *MCPToolRegistry) registerLifecycleApproval(server *mcp.Server, principa
 	if r.v2 == nil {
 		return
 	}
+	type enrollment struct {
+		NamespaceID      uint   `json:"namespaceId"`
+		ConfirmationCode string `json:"confirmationCode"`
+		Reason           string `json:"reason"`
+		IdempotencyKey   string `json:"idempotencyKey"`
+	}
+	mcpAddApprovalTool(r, server, principal, &mcp.Tool{Name: "beacon.metadata.namespaces.issue-initial-token", Description: "提交空空间首次签发审批申请。只在服务端限权目录交接，不返回令牌或覆盖现有凭据。"}, func(_ context.Context, caller auth.Principal, input enrollment) (*mcp.CallToolResult, map[string]any, error) {
+		ticket, err := r.v2.RequestInitialNamespaceToken(input.NamespaceID, input.ConfirmationCode, input.Reason, input.IdempotencyKey, caller)
+		if err != nil {
+			return mcpRejectedResult()
+		}
+		return &mcp.CallToolResult{}, mcpApprovalTicketView(ticket), nil
+	})
 	r.registerLifecycleTool(server, "beacon.lifecycle.namespace.archive", "提交命名空间归档审批申请", principal, r.v2.RequestArchiveNamespace, func(in mcpLifecycleInput) uint { return in.NamespaceID }, "")
 	r.registerLifecycleTool(server, "beacon.lifecycle.namespace.restore", "提交命名空间恢复审批申请", principal, r.v2.RequestRestoreNamespace, func(in mcpLifecycleInput) uint { return in.NamespaceID }, "")
 	r.registerLifecycleTool(server, "beacon.lifecycle.namespace.permanent-delete", "提交命名空间永久删除审批申请", principal, r.v2.RequestPermanentDeleteNamespace, func(in mcpLifecycleInput) uint { return in.NamespaceID }, "namespace")
