@@ -10,6 +10,8 @@ import top.wcpe.beacon.agent.core.config.EffectiveConfigStore
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
 import top.wcpe.beacon.agent.core.lifecycle.AgentLifecycle
 import top.wcpe.beacon.agent.core.messaging.MessagingHolder
+import top.wcpe.beacon.agent.core.serving.ServingProvider
+import top.wcpe.beacon.agent.core.serving.ServingReporter
 import java.util.Optional
 import top.wcpe.beacon.agent.api.AgentIdentity as ApiIdentity
 
@@ -31,6 +33,10 @@ class BeaconAgentImpl(
     // 并记住最近一次声明、注册成功后自动补报一次）；未注入时用占位实现兜底。
     private val declaration: SelfDeclaration = UnavailableSelfDeclaration,
 ) : BeaconAgent {
+    private val serving = ServingReporter(lifecycle)
+
+    override fun bindServing(provider: ServingProvider): AutoCloseable = serving.bind(provider)
+
     override fun identity(): ApiIdentity {
         // group/zone 以 store 当前值为准（注册/拉取后回填、换区后更新）。
         return ApiIdentity(

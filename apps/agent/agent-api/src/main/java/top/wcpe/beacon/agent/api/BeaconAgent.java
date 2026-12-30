@@ -1,13 +1,15 @@
 package top.wcpe.beacon.agent.api;
 
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * Beacon agent 对业务插件暴露的总门面：读有效配置 + 查服务发现 + 节点自声明。
  *
  * <p>边界（见 ADR-0086 与 architecture-invariants §1）：<b>只读 + 节点自声明的窄写入面</b>——
- * 只读部分不写任何控制面状态；唯一的写入面是业务插件刷新<b>自己节点</b>的容量与标签
- * （{@link #declaration()}），改配置 / 改 zone / 写他人一律不可达。</p>
+ * 只读部分不写控制面状态。节点自声明仅限本节点容量、标签与业务就绪事实。
+ * 业务插件不能修改管理侧排空指令、配置、小区或其它节点。</p>
  */
 public interface BeaconAgent {
 
@@ -44,6 +46,24 @@ public interface BeaconAgent {
      * 未注册期间发起的声明（最近一次）会在注册成功后由 agent 自动补报一次。</p>
      */
     SelfDeclaration declaration();
+
+    /**
+     * 为当前后端绑定一个业务状态提供方。仅在异步线程上串行调用。
+     * 参数为当前排空操作号。尚未收到有效指令时为 null，收到解除指令时为空串。
+     * 关闭句柄后停止上报。业务侧应独立保留人工排空状态，失联时不得自行解除已知排空。
+     *
+     * <p>每次返回 ready 和 admissionsClosed 两个布尔值，以及 players、activeRooms、
+     * reservations 和 pendingWrites 四个整数。-1 表示未知，不能据此安全停服。
+     * ready 表示业务依赖就绪，排空完毕时仍需保持为真。admissionsClosed 仅在所有入口关闭后为真。</p>
+     *
+     * @param provider 本机准入开关与计数采样器
+     * @return 仅解除本次绑定的句柄
+     * @throws UnsupportedOperationException 当前实现没有此能力
+     * @throws IllegalStateException 已绑定、已停机或当前身份不支持上报
+     */
+    default AutoCloseable bindServing(Function<String, Map<String, Object>> provider) {
+        throw new UnsupportedOperationException("此版本未提供业务就绪上报");
+    }
 
     /**
      * agent 当前是否已连上控制面。
