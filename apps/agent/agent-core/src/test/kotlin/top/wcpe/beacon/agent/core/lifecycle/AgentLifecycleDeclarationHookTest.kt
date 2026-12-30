@@ -4,6 +4,10 @@ import top.wcpe.beacon.agent.api.DeclarationApplied
 import top.wcpe.beacon.agent.api.DeclarationOutcome
 import top.wcpe.beacon.agent.api.NodeDeclaration
 import top.wcpe.beacon.agent.api.SelfDeclaration
+import top.wcpe.beacon.agent.core.AgentAssembly
+import top.wcpe.beacon.agent.core.ConfigContext
+import top.wcpe.beacon.agent.core.TransportConfig
+import top.wcpe.beacon.agent.core.api.EffectiveConfigView
 import top.wcpe.beacon.agent.core.api.NodeDeclarationHolder
 import top.wcpe.beacon.agent.core.client.BeaconApiClient
 import top.wcpe.beacon.agent.core.config.ConfigApplier
@@ -16,11 +20,16 @@ import top.wcpe.beacon.agent.core.settings.OverrideSettings
 import top.wcpe.beacon.agent.core.testutil.CannedJsonCodec
 import top.wcpe.beacon.agent.core.testutil.FakeBeaconBackend
 import top.wcpe.beacon.agent.core.testutil.ThreadPoolPlatformAdapter
+import top.wcpe.beacon.agent.core.transport.HttpRequest
+import top.wcpe.beacon.agent.core.transport.HttpResponse
+import top.wcpe.beacon.agent.core.transport.HttpTransport
+import top.wcpe.beacon.agent.core.transport.JsonCodec
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * 节点自声明门面与生命周期的接线单测（FR-243，见规格 §3.3「启动竞态」）：
@@ -125,6 +134,60 @@ class AgentLifecycleDeclarationHookTest {
             "停机后应复位为降级态",
         )
         assertEquals(2, delegate.declarations.size, "停机后不得再触达真实实现")
+    }
+
+    @Test
+    fun `真实装配重连无需业务再次调用即可恢复声明`() {
+        val requests = CopyOnWriteArrayList<String>()
+        val transport =
+            object : HttpTransport {
+                override fun execute(request: HttpRequest): HttpResponse {
+                    if (!request.url.endsWith("/agent/declaration")) return backend.execute(request)
+                    requests.add(requireNotNull(request.body))
+                    return HttpResponse(200, "declared")
+                }
+            }
+        val codec =
+            object : JsonCodec by CannedJsonCodec() {
+                override fun encode(value: Any?): String = value.toString()
+
+                override fun decode(json: String): Any? =
+                    if (json == "declared") mapOf("labels" to mapOf("mode" to "host")) else CannedJsonCodec().decode(json)
+            }
+        val agent =
+            AgentAssembly.assemble(
+                identity(),
+                settings(),
+                adapter,
+                TransportConfig(transport, codec),
+                ConfigContext(store, EffectiveConfigView(store)),
+            )
+        try {
+            agent.lifecycle.bootstrapWithSnapshotThenConnect()
+            waitUntil(5000) { backend.registerCalls.get() == 1 && !agent.lifecycle.registering.get() }
+            val result = agent.beaconAgent.declaration().declare(NodeDeclaration.ofLabels(mapOf("mode" to "host")))
+            assertEquals(DeclarationOutcome.Status.APPLIED, result.status())
+            assertTrue(requests.single().contains("mode=host"))
+            // 控制面重启后，第一跳心跳报告实例不在册，由真实心跳循环触发重注册。
+            backend.heartbeatStatus = 404
+            agent.lifecycle.heartbeatTick(agent.lifecycle.heartbeatGen.get())
+            backend.heartbeatStatus = 200
+            waitUntil(5000) { requests.size == 2 }
+            assertEquals(2, backend.registerCalls.get())
+            assertEquals(2, requests.size)
+            assertEquals(requests.first(), requests.last())
+
+            // 普通心跳不得重复发送。主动重连与控制面重启共用同一条补报路径。
+            agent.lifecycle.heartbeatTick(agent.lifecycle.heartbeatGen.get())
+            assertEquals(2, requests.size)
+            agent.lifecycle.reconnectNow()
+            waitUntil(5000) { requests.size == 3 }
+            assertEquals(3, backend.registerCalls.get())
+            assertEquals(3, requests.size)
+            assertEquals(requests.first(), requests.last())
+        } finally {
+            agent.lifecycle.shutdown()
+        }
     }
 
     private fun waitUntil(

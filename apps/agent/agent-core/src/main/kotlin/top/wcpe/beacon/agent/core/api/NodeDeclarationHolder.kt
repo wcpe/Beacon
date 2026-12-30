@@ -3,91 +3,172 @@ package top.wcpe.beacon.agent.core.api
 import top.wcpe.beacon.agent.api.DeclarationOutcome
 import top.wcpe.beacon.agent.api.NodeDeclaration
 import top.wcpe.beacon.agent.api.SelfDeclaration
+import top.wcpe.beacon.agent.core.identity.AgentIdentity
 
 /**
- * 可选自声明实现的可变持有者（FR-243），本身即一个降级版 [SelfDeclaration]。
- *
- * [BeaconAgentImpl] 在装配期即持有本对象，而真实的控制面实现要等注册成功才可用（声明端点按在册身份判定，
- * 未注册时必被 401 / 404 拒绝），故装配期是降级态、注册成功后由生命周期钩子 [set] 实际实现、停机时 [reset] 复位。
- *
- * **启动竞态**：降级态下调用 [declare] 一律如实回 [DeclarationOutcome.Status.UNAVAILABLE]（可重试、绝不外抛），
- * 并记住**最近一次**声明；注册成功后 [set] 自动补报这一次（幂等刷新，重复补报无副作用），
- * 避免业务插件在插件启动早期发起的声明静默丢失。
- *
- * @param warn WARN 日志回调（补报失败 / 实现异常时各记一行，默认无操作）
+ * 声明只在当前节点的这次运行内保留。控制面重启后注册表为空，每次同身份注册成功都要补报。
+ * 容量和标签分别刷新，缺省字段沿用，显式的 0 和空标签集也必须重放。
  */
 class NodeDeclarationHolder(
     private val warn: (String) -> Unit = {},
 ) : SelfDeclaration {
-    /** 当前真实实现；null 表示未就绪（装配期 / 尚未注册成功 / 已停机）的降级态。 */
-    @Volatile
-    private var current: SelfDeclaration? = null
-
-    /**
-     * 缓冲与交接的互斥锁：只覆盖「读 [current] / 记 / 取 [pending]」这一小段，
-     * **绝不覆盖声明调用本身**（网络 IO 不得持锁，否则会拖住注册成功钩子与停机）。
-     */
+    // 只保护注册、停机和启动期交接。注册监听器和停机都不等网络请求。
     private val gate = Any()
+    private var startup = DeclarationMemory()
 
-    /** 未就绪期记住的最近一次声明（注册成功后自动补报一次）。仅在 [gate] 内读写。 */
-    private var pending: NodeDeclaration? = null
+    @Volatile
+    private var current: Registration? = null
 
-    /**
-     * 切换为真实实现（注册成功后由生命周期钩子注入），并自动补报未就绪期记住的最近一次声明。
-     */
-    fun set(declaration: SelfDeclaration) {
-        val buffered =
-            synchronized(gate) {
-                current = declaration
-                // 取走待补报项：与 declare 的交接在同一把锁内完成，保证「记录 → 补报」之间不丢一次声明。
-                pending.also { pending = null }
-            }
-        if (buffered != null) replay(declaration, buffered)
+    private data class Owner(val namespace: String, val serverId: String, val identityId: String, val bootId: String)
+
+    private class Registration(val delegate: SelfDeclaration, val owner: Owner?, val memory: DeclarationMemory) {
+        val generation = Any()
     }
 
-    /** 复位为降级态（停机时调用）；随停机丢弃待补报项（下次启动的注册成功不该补报上一次运行的声明）。 */
+    /** 切换到本轮注册。只在同一身份内复用声明，旧轮排队的补报自动失效。 */
+    @JvmOverloads
+    fun set(
+        declaration: SelfDeclaration,
+        identity: AgentIdentity? = null,
+        dispatch: (() -> Unit) -> Unit = { it() },
+        onReplayed: () -> Unit = {},
+    ) {
+        val registration =
+            synchronized(gate) {
+                val previous = current
+                val owner = identity?.let { Owner(it.namespace, it.serverId, it.identityId, it.bootId) }
+                val memory =
+                    when {
+                        previous == null -> startup
+                        previous.owner == owner -> previous.memory
+                        else -> DeclarationMemory()
+                    }
+                startup = DeclarationMemory()
+                Registration(declaration, owner, memory).also { current = it }
+            }
+        if (registration.memory.hasContent) dispatch { replay(registration, onReplayed) }
+    }
+
+    /** 解除所有引用。进行中的旧请求只能更新它自己的旧缓存。 */
     fun reset() {
         synchronized(gate) {
             current = null
-            pending = null
+            startup = DeclarationMemory()
         }
     }
 
-    /**
-     * 声明（刷新）本节点容量与 / 或标签；未就绪时回 [DeclarationOutcome.Status.UNAVAILABLE] 并记住本次声明。
-     */
     override fun declare(declaration: NodeDeclaration?): DeclarationOutcome {
-        val delegate =
+        val memory =
             synchronized(gate) {
                 val active = current
-                // 未就绪：记住最近一次声明备补报；null 不记，避免无效调用抹掉有效声明。
-                if (active == null && declaration != null) pending = declaration
-                active
+                val state = active?.memory ?: startup
+                // 先登记发送意图，确保连第一条在途声明也不会被并发的重注册漏掉。
+                if (declaration != null) state.hasContent = true
+                if (active == null) {
+                    if (declaration != null) state.remember(declaration, DeclarationOutcome.Status.UNAVAILABLE, null)
+                    return DeclarationOutcome.unavailable()
+                }
+                state
             }
-        return delegate?.let { forward(it, declaration) } ?: DeclarationOutcome.unavailable()
+        // 同身份的声明串行发送，排队期间若发生重注册则用新通道。换绑或停机时拒绝旧请求。
+        return synchronized(memory) {
+            val active = current
+            if (active != null && active.memory === memory) {
+                send(active, declaration, replay = false)
+            } else {
+                DeclarationOutcome.unavailable()
+            }
+        }
     }
 
-    /** 透传给真实实现；实现异常一律降级为 UNAVAILABLE（门面契约「绝不外抛」）。 */
-    private fun forward(
-        delegate: SelfDeclaration,
-        declaration: NodeDeclaration?,
-    ): DeclarationOutcome =
-        try {
-            delegate.declare(declaration)
-        } catch (t: Throwable) {
-            warn("节点声明调用异常，降级为 UNAVAILABLE：${t.message}")
-            DeclarationOutcome.unavailable()
-        }
-
-    /** 注册成功后补报一次；失败不改注册结果（僵尸声明由接入方下次重报覆盖）。 */
     private fun replay(
-        delegate: SelfDeclaration,
-        buffered: NodeDeclaration,
+        registration: Registration,
+        onReplayed: () -> Unit,
     ) {
-        try {
-            delegate.declare(buffered)
-        } catch (t: Throwable) {
-            warn("注册成功后补报节点声明异常（已忽略）：${t.message}")
+        val result =
+            synchronized(registration.memory) {
+                if (registration !== current) return
+                val patch = registration.memory.missing(registration.generation) ?: return
+                send(registration, patch, replay = true)
+            }
+        if (registration === current && result.status() == DeclarationOutcome.Status.APPLIED) onReplayed()
+    }
+
+    private fun send(
+        registration: Registration,
+        declaration: NodeDeclaration?,
+        replay: Boolean,
+    ): DeclarationOutcome {
+        val result =
+            try {
+                registration.delegate.declare(declaration)
+            } catch (t: Throwable) {
+                warn("节点声明调用异常（${t.javaClass.simpleName}）")
+                DeclarationOutcome.unavailable()
+            }
+        if (declaration != null) {
+            registration.memory.remember(declaration, result.status(), registration.generation, replay)
+        }
+        if (replay && result.status() != DeclarationOutcome.Status.APPLIED) {
+            warn("注册后补报节点声明未生效（${result.status()}），不影响本次注册")
+        }
+        return result
+    }
+}
+
+/** 已确认的值与通道中断时的待提交值分开保留。标签按整组替换，绝不逐键合并。 */
+private class DeclarationMemory {
+    // 包含正在发送的声明，同身份重注册时也须等它完成后再取值。
+    @Volatile
+    var hasContent = false
+
+    private val capacity = Field<Int>()
+    private val labels = Field<Map<String, String>>()
+
+    fun remember(
+        patch: NodeDeclaration,
+        status: DeclarationOutcome.Status,
+        generation: Any?,
+        replay: Boolean = false,
+    ) {
+        patch.capacity().ifPresent { capacity.record(it, status, generation, replay) }
+        if (patch.hasLabels()) labels.record(patch.labels(), status, generation, replay)
+    }
+
+    /** 异步任务执行前业务方可能已经刷新了部分字段，只补当前注册还没收到的部分。 */
+    fun missing(generation: Any): NodeDeclaration? {
+        val size = capacity.missing(generation)
+        val tags = labels.missing(generation)
+        return when {
+            size != null && tags != null -> NodeDeclaration.of(size, tags)
+            size != null -> NodeDeclaration.ofCapacity(size)
+            tags != null -> NodeDeclaration.ofLabels(tags)
+            else -> null
+        }
+    }
+
+    private class Field<T : Any> {
+        private var applied: T? = null
+        private var pending: T? = null
+        private var delivered: Any? = null
+
+        fun missing(generation: Any): T? = pending ?: applied.takeUnless { delivered === generation }
+
+        fun record(
+            value: T,
+            status: DeclarationOutcome.Status,
+            generation: Any?,
+            replay: Boolean,
+        ) {
+            when (status) {
+                DeclarationOutcome.Status.APPLIED -> {
+                    applied = value
+                    delivered = generation
+                    pending = null
+                }
+                DeclarationOutcome.Status.UNAVAILABLE -> pending = value
+                DeclarationOutcome.Status.REJECTED -> if (replay || value == pending) pending = null
+            }
         }
     }
 }

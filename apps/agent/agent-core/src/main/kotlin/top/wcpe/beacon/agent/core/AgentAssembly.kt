@@ -256,24 +256,19 @@ object AgentAssembly {
         )
     }
 
-    /**
-     * 装配节点自声明门面（FR-243，见 ADR-0086）：装配期先给降级持有者——未注册成功前一律回 UNAVAILABLE
-     * 并记住最近一次声明；注册成功（含重连重注册）后换为控制面真实实现并自动补报一次，停机复位。
-     *
-     * 声明端点按在册身份判定（未注册时必被 401 / 404 拒绝），故必须等注册成功后再激活。
-     */
+    /** 每轮注册固定本轮身份，异步补报该身份的声明。补报网络请求不占用注册和心跳流程。 */
     private fun createDeclarationHolder(
         lifecycle: AgentLifecycle,
         ctx: AssemblyContext,
     ): NodeDeclarationHolder {
         val holder = NodeDeclarationHolder(warn = ctx.adapter::warn)
-        val real =
-            SelfDeclarationView(
-                apiClient = ctx.apiClient,
-                identity = ctx.identity,
-                warn = ctx.adapter::warn,
-            )
-        lifecycle.onRegistered { holder.set(real) }
+        lifecycle.onRegistered {
+            val identity = ctx.identity.copy()
+            val real = SelfDeclarationView(ctx.apiClient, identity, ctx.adapter::warn)
+            holder.set(real, identity, ctx.adapter::runAsync) {
+                ctx.adapter.info("注册后节点声明补报成功")
+            }
+        }
         lifecycle.shutdownListeners.add { holder.reset() }
         return holder
     }
