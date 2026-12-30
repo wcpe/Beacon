@@ -92,13 +92,15 @@ type Pool struct {
 }
 
 type Server struct {
-	ServerID       string            `yaml:"serverId" json:"serverId"`
-	InstanceRef    string            `yaml:"instanceRef" json:"instanceRef"`
-	Kind           string            `yaml:"kind" json:"kind"`
-	ServiceRole    string            `yaml:"serviceRole" json:"serviceRole"`
-	AgentRole      string            `yaml:"agentRole" json:"agentRole"`
-	ClusterRef     string            `yaml:"clusterRef" json:"clusterRef"`
-	ZoneRef        string            `yaml:"zoneRef" json:"zoneRef"`
+	ServerID    string `yaml:"serverId" json:"serverId"`
+	InstanceRef string `yaml:"instanceRef" json:"instanceRef"`
+	Kind        string `yaml:"kind" json:"kind"`
+	ServiceRole string `yaml:"serviceRole" json:"serviceRole"`
+	AgentRole   string `yaml:"agentRole" json:"agentRole"`
+	ClusterRef  string `yaml:"clusterRef" json:"clusterRef"`
+	ZoneRef     string `yaml:"zoneRef" json:"zoneRef"`
+	// 大厅池是现有归属的只读引用。未声明时保持旧版本的规范 JSON 完全一致。
+	LobbyClusterID uint              `yaml:"lobbyClusterId,omitempty" json:"lobbyClusterId,omitempty"`
 	PoolRefs       []string          `yaml:"poolRefs" json:"poolRefs"`
 	RouteGroupRefs []string          `yaml:"routeGroupRefs" json:"routeGroupRefs"`
 	IsDefaultEntry bool              `yaml:"isDefaultEntry" json:"isDefaultEntry"`
@@ -391,6 +393,9 @@ func (v *manifestValidator) placement(prefix string, server Server) {
 		if server.ClusterRef == "" {
 			v.addf("%s proxy requires clusterRef", prefix)
 		}
+		if server.LobbyClusterID != 0 {
+			v.addf("%s proxy cannot set lobbyClusterId", prefix)
+		}
 		if server.ZoneRef != "" {
 			v.addf("%s proxy cannot set zoneRef", prefix)
 		}
@@ -398,7 +403,11 @@ func (v *manifestValidator) placement(prefix string, server Server) {
 		if server.AgentRole != "bukkit" {
 			v.addf("%s backend must use agentRole bukkit", prefix)
 		}
-		if server.ZoneRef == "" {
+		if server.LobbyClusterID != 0 {
+			if server.ZoneRef != "" || server.ClusterRef != "" || server.IsDefaultEntry || len(server.PoolRefs) != 0 || len(server.RouteGroupRefs) != 0 {
+				v.addf("%s lobby member cannot also select a zone, proxy cluster, default entry, pool or route group", prefix)
+			}
+		} else if server.ZoneRef == "" {
 			v.addf("%s backend requires zoneRef", prefix)
 		} else if _, ok := zoneByCode[server.ZoneRef]; !ok {
 			v.addf("%s references unknown zone %q", prefix, server.ZoneRef)
@@ -439,6 +448,9 @@ func (v *manifestValidator) pools(spec Spec) {
 			if !ok {
 				v.addf("pool %q references unknown server %q", key, member)
 				continue
+			}
+			if server.LobbyClusterID != 0 {
+				v.addf("pool %q cannot include lobby member %q", key, member)
 			}
 			if server.Kind != "backend" {
 				v.addf("pool %q member %q must be a backend", key, member)
