@@ -123,3 +123,45 @@ func TestIdentityContractDriftRejectedOnRegisterAndHeartbeat(t *testing.T) {
 		t.Fatalf("rejected drift should expose mismatch reason, got %+v", got)
 	}
 }
+
+func TestRegisteredProxyChecksStoredClusterAndKind(t *testing.T) {
+	svc, reg, db := newOfflineTestStack(t)
+	ns := model.Namespace{Code: "dev", Name: "dev", Lifecycle: model.NamespaceLifecycleActive}
+	if err := db.Create(&ns).Error; err != nil {
+		t.Fatal(err)
+	}
+	bc := model.BCCluster{NamespaceID: ns.ID, Code: "edge", Name: "edge"}
+	if err := db.Create(&bc).Error; err != nil {
+		t.Fatal(err)
+	}
+	srv := model.Server{NamespaceID: ns.ID, ServerID: "entry", Kind: model.ServerKindProxy, BCClusterID: &bc.ID, Lifecycle: model.ServerLifecycleActive}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	c := identityContractFor(ns.Code, srv.ServerID)
+	c.Physical = identitycontract.PhysicalIdentity{BCCluster: "other"}
+	c.Role = "bungee"
+	p := RegisterParams{Namespace: ns.Code, ServerID: srv.ServerID, Role: c.Role, Address: "edge.example:25565", Identity: c}
+	if _, err := svc.Register(p); !errors.Is(err, apperr.ErrIdentityContractMismatch) {
+		t.Errorf("wrong proxy cluster accepted: %v", err)
+	}
+	if reg.Get(ns.Code, srv.ServerID) != nil {
+		t.Error("rejected proxy entered registry")
+	}
+	c.Physical.BCCluster = bc.Code
+	c.Role = "bukkit"
+	p.Role = c.Role
+	if _, err := svc.Register(p); !errors.Is(err, apperr.ErrIdentityContractMismatch) {
+		t.Errorf("wrong asset kind accepted: %v", err)
+	}
+	c.Role = "bungee"
+	p.Role = c.Role
+	result, err := svc.Register(p)
+	if err != nil || result.Assigned || result.IdentityStatus != identitycontract.StatusVerified {
+		t.Fatalf("valid proxy registration did not preserve semantics: %v", err)
+	}
+	c.Physical.BCCluster = "other"
+	if _, err := svc.HeartbeatWithIdentity(ns.Code, srv.ServerID, c); !errors.Is(err, apperr.ErrIdentityContractMismatch) {
+		t.Errorf("heartbeat accepted stale placement: %v", err)
+	}
+}

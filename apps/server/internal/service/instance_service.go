@@ -190,11 +190,11 @@ func (s *InstanceService) Register(p RegisterParams) (*RegisterResult, error) {
 	// Resolve the persistent placement and validate the contract before the
 	// machine-register path can create or mutate an agent identity.
 	group, zone, assigned := p.GroupHint, "", false
-	placement, err := s.findPlacement(p.Namespace, p.ServerID)
+	placement, err := s.findPlacement(p.Namespace, p.ServerID, p.Identity != nil)
 	if err != nil {
 		return nil, err
 	}
-	if placement != nil {
+	if placement != nil && placement.ZoneCode != "" {
 		group, zone, assigned = placement.GroupCode, placement.ZoneCode, true
 	}
 	identityResult, identityErr := s.validateIdentity(p.Namespace, p.ServerID, p.Role, placement, p.Identity)
@@ -232,6 +232,9 @@ func (s *InstanceService) Register(p RegisterParams) (*RegisterResult, error) {
 	ttl := s.currentTTL()
 	saved, err := s.registry.Register(inst, ttl, time.Now().UTC())
 	if err != nil {
+		if errors.Is(err, runtime.ErrIdentityChanged) {
+			return nil, apperr.ErrIdentityContractMismatch
+		}
 		if errors.Is(err, runtime.ErrDuplicateServerID) {
 			slog.Warn("重复 serverId 注册被拒", "namespace", p.Namespace, "serverId", p.ServerID, "address", p.Address)
 			s.audit(p.Namespace, model.ActionInstanceAttach, p.ServerID, "agent", model.ResultFail, p.ClientIP)
@@ -273,23 +276,13 @@ func (s *InstanceService) HeartbeatWithIdentity(ns, serverID string, contract *i
 			return 0, err
 		}
 	}
-	if contract != nil {
-		placement, err := s.findPlacement(ns, serverID)
-		if err != nil {
-			return 0, err
-		}
-		result, validationErr := s.validateIdentity(ns, serverID, s.registeredRole(ns, serverID), placement, contract)
-		if validationErr != nil {
-			s.registry.RecordIdentityMismatch(ns, serverID, result.Reason)
-			return 0, validationErr
-		}
-		if !s.registry.SetIdentityStatus(ns, serverID, result.Status, result.Reason, result.Version, result.Epoch) {
-			return 0, apperr.ErrNotRegistered
-		}
+	obs, err := s.checkObservation(ns, serverID, contract)
+	if err != nil {
+		return 0, err
 	}
-	prev, ok := s.registry.HeartbeatWithPreviousStatus(ns, serverID, time.Now().UTC())
-	if !ok {
-		return 0, apperr.ErrNotRegistered
+	prev, err := s.registry.HeartbeatObserved(ns, serverID, time.Now().UTC(), obs)
+	if err != nil {
+		return 0, observationError(err)
 	}
 	if prev != runtime.StatusOnline {
 		s.notifyTopology(ns)
@@ -325,28 +318,13 @@ func (s *InstanceService) Report(p ReportParams) error {
 			return err
 		}
 	}
-	if p.Identity != nil {
-		placement, err := s.findPlacement(p.Namespace, p.ServerID)
-		if err != nil {
-			return err
-		}
-		result, validationErr := s.validateIdentity(p.Namespace, p.ServerID, s.registeredRole(p.Namespace, p.ServerID), placement, p.Identity)
-		if validationErr != nil {
-			s.registry.RecordIdentityMismatch(p.Namespace, p.ServerID, result.Reason)
-			return validationErr
-		}
-		if !s.registry.SetIdentityStatus(p.Namespace, p.ServerID, result.Status, result.Reason, result.Version, result.Epoch) {
-			return apperr.ErrNotRegistered
-		}
+	obs, err := s.checkObservation(p.Namespace, p.ServerID, p.Identity)
+	if err != nil {
+		return err
 	}
-	if !s.registry.Report(p.Namespace, p.ServerID, p.AppliedMD5, p.PlayerCount, p.TPS, p.MemUsed, p.MemMax, p.CPULoad, p.Proxy) {
-		return apperr.ErrNotRegistered
-	}
-	// 仅当 bc 显式上报 backends（指针非空）时刷新；旧 agent/bukkit 缺键不动原集合。
-	if p.Backends != nil {
-		s.registry.SetBackends(p.Namespace, p.ServerID, *p.Backends)
-	}
-	return nil
+	return observationError(s.registry.ReportObserved(p.Namespace, p.ServerID, obs, runtime.MetricsObservation{
+		AppliedMD5: p.AppliedMD5, PlayerCount: p.PlayerCount, TPS: p.TPS, MemUsed: p.MemUsed, MemMax: p.MemMax, CPULoad: p.CPULoad, Proxy: p.Proxy, Backends: p.Backends,
+	}))
 }
 
 // DeclarationParams 是节点自声明刷新入参（FR-243，见 ADR-0086）。
@@ -398,23 +376,12 @@ func (s *InstanceService) Declare(p DeclarationParams) (*DeclarationResult, erro
 			return nil, err
 		}
 	}
-	if p.Identity != nil {
-		placement, err := s.findPlacement(p.Namespace, p.ServerID)
-		if err != nil {
-			return nil, err
-		}
-		result, validationErr := s.validateIdentity(p.Namespace, p.ServerID, s.registeredRole(p.Namespace, p.ServerID), placement, p.Identity)
-		if validationErr != nil {
-			s.registry.RecordIdentityMismatch(p.Namespace, p.ServerID, result.Reason)
-			return nil, validationErr
-		}
-		if !s.registry.SetIdentityStatus(p.Namespace, p.ServerID, result.Status, result.Reason, result.Version, result.Epoch) {
-			return nil, apperr.ErrNotRegistered
-		}
+	obs, err := s.checkObservation(p.Namespace, p.ServerID, p.Identity)
+	if err != nil {
+		return nil, err
 	}
-	if !s.registry.SetDeclaration(p.Namespace, p.ServerID, p.Capacity, labels) {
-		slog.Warn("实例未注册，拒绝声明刷新", "namespace", p.Namespace, "serverId", p.ServerID)
-		return nil, apperr.ErrNotRegistered
+	if err = s.registry.DeclareObserved(p.Namespace, p.ServerID, obs, p.Capacity, labels); err != nil {
+		return nil, observationError(err)
 	}
 	// 回带生效后的值自证：读回内存注册表（声明是内存事实，不落 DB）。
 	saved := s.registry.Get(p.Namespace, p.ServerID)
@@ -470,6 +437,13 @@ func (s *InstanceService) validateIdentity(ns, serverID, role string, placement 
 		expected.Zone = placement.ZoneCode
 	}
 	result := identitycontract.Validate(contract, expected)
+	if contract != nil && placement != nil && placement.ServerKind != "" {
+		kind, err := agentRoleToServerKind(contract.Role)
+		if err != nil || kind != placement.ServerKind {
+			result.Status = identitycontract.StatusMismatch
+			result.Reason = "role does not match the registered server kind"
+		}
+	}
 	// identityEpoch is monotonic for a running identity. A delayed heartbeat
 	// from an older process must not roll the observed identity back.
 	if result.Status != identitycontract.StatusMismatch && contract != nil {
@@ -484,9 +458,12 @@ func (s *InstanceService) validateIdentity(ns, serverID, role string, placement 
 	return result, nil
 }
 
-func (s *InstanceService) findPlacement(ns, serverID string) (*repository.ServerPlacement, error) {
+func (s *InstanceService) findPlacement(ns, serverID string, identity bool) (*repository.ServerPlacement, error) {
 	if s.placementRepo == nil {
 		return nil, nil
+	}
+	if identity {
+		return s.placementRepo.FindIdentityPlacement(ns, serverID)
 	}
 	return s.placementRepo.FindByServer(ns, serverID)
 }
@@ -677,5 +654,33 @@ func (s *InstanceService) audit(ns, action, serverID, operator, result, clientIP
 	}
 	if err := s.auditRepo.Create(entry); err != nil {
 		slog.Warn("写实例审计失败", "namespace", ns, "serverId", serverID, "错误", err)
+	}
+}
+
+// 归属查询在注册表锁外完成，进入临界区后核对角色和代次。
+func (s *InstanceService) checkObservation(ns, serverID string, c *identitycontract.Contract) (*runtime.IdentityObservation, error) {
+	if c == nil {
+		return nil, nil
+	}
+	placement, err := s.findPlacement(ns, serverID, true)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.validateIdentity(ns, serverID, s.registeredRole(ns, serverID), placement, c)
+	if err != nil {
+		s.registry.RecordIdentityMismatch(ns, serverID, result.Reason)
+		return nil, err
+	}
+	return &runtime.IdentityObservation{Role: c.Role, Status: result.Status, Reason: result.Reason, Version: result.Version, Epoch: result.Epoch}, nil
+}
+
+func observationError(err error) error {
+	switch {
+	case errors.Is(err, runtime.ErrIdentityChanged):
+		return apperr.ErrIdentityContractMismatch
+	case errors.Is(err, runtime.ErrMissingInstance):
+		return apperr.ErrNotRegistered
+	default:
+		return err
 	}
 }

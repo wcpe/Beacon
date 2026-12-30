@@ -20,13 +20,13 @@ first version uses `contractVersion: 1` and the following JSON field names.
 `namespace`, `serverId`, `role`, `contractVersion`, `identityEpoch` and
 `observedAt` are required in version 1. Beacon compares the namespace, server
 identity and physical path against its persistent `server → zone → region →
-bc_cluster` topology. `corelib.serverId` must agree with `serverId`, while
+bc_cluster` topology. Proxies are matched to their directly assigned cluster and the stored server kind. The registry rechecks the role and epoch when committing each observation, in the same critical section as its corresponding heartbeat, metrics, proxy links or declaration. A late registration with an older epoch cannot replace a newer registration.
+`corelib.serverId` must agree with `serverId`, while
 `corelib.zoneId` is a separate data partition key. Physical placement is checked using `physical.zone`. `jmInstanceId`
 is carried for cross-system correlation and is not an authority for placement.
 
 The agent register, heartbeat, report and declaration payloads accept the
-optional `identityContract` field. A missing field keeps existing agents
-compatible and records `identityStatus=legacy` with a reason. A valid contract
+optional `identityContract` field. A registration without the field records `identityStatus=legacy`. A later heartbeat, report or declaration without the field preserves the most recent identity status. A valid contract
 records `verified`, epoch and version. A contract that drifts from Beacon's
 identity is rejected with `IDENTITY_CONTRACT_MISMATCH` before the heartbeat or
 runtime facts are written.
