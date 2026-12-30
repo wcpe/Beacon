@@ -98,7 +98,7 @@ func currentAssetName(t *testing.T, tag string) string {
 	return name
 }
 
-// TestAssetNameSupportsOnlyReleasePlatforms 锁定 1.0.0 的四平台资产矩阵，防止 Darwin amd64 回流。
+// TestAssetNameSupportsOnlyReleasePlatforms 仅允许实际发布的 Windows 和 Linux 构建目标。
 func TestAssetNameSupportsOnlyReleasePlatforms(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -110,7 +110,7 @@ func TestAssetNameSupportsOnlyReleasePlatforms(t *testing.T) {
 		{name: "Linux amd64", goos: "linux", goarch: "amd64", wantName: "beacon-1.0.0-linux-amd64", wantOK: true},
 		{name: "Linux arm64", goos: "linux", goarch: "arm64", wantName: "beacon-1.0.0-linux-arm64", wantOK: true},
 		{name: "Windows amd64", goos: "windows", goarch: "amd64", wantName: "beacon-1.0.0-windows-amd64.exe", wantOK: true},
-		{name: "Darwin arm64", goos: "darwin", goarch: "arm64", wantName: "beacon-1.0.0-darwin-arm64", wantOK: true},
+		{name: "Darwin arm64 已移除", goos: "darwin", goarch: "arm64", wantOK: false},
 		{name: "Darwin amd64 已移除", goos: "darwin", goarch: "amd64", wantOK: false},
 		{name: "Windows arm64 未支持", goos: "windows", goarch: "arm64", wantOK: false},
 	}

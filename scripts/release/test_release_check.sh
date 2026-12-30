@@ -98,7 +98,6 @@ asset_names() {
         beacon-1.2.3-linux-amd64 \
         beacon-1.2.3-linux-arm64 \
         beacon-1.2.3-windows-amd64.exe \
-        beacon-1.2.3-darwin-arm64 \
         BeaconAgent-1.2.3.jar \
         BeaconAgentProxy-1.2.3.jar \
         beacon-maven-1.2.3.zip
@@ -210,6 +209,16 @@ expect_fail "缺失真实 RC tag" verify_rc \
 copy_assets "$work/assets-rc" "$work/assets-missing"
 rm "$work/assets-missing/BeaconAgent-1.2.3.jar"
 expect_fail "缺少资产" verify_rc "$repository" "$work/assets-missing" "$commit_one"
+
+for binary in beacon-1.2.3-linux-amd64 beacon-1.2.3-linux-arm64 beacon-1.2.3-windows-amd64.exe; do
+    copy_assets "$work/assets-rc" "$work/missing-$binary"
+    rm "$work/missing-$binary/$binary"
+    expect_fail "缺少必要平台 $binary" verify_rc "$repository" "$work/missing-$binary" "$commit_one"
+done
+
+copy_assets "$work/assets-rc" "$work/assets-retired"
+printf '%s\n' retired > "$work/assets-retired/beacon-1.2.3-darwin-arm64"
+expect_fail "拒绝已移除的平台产物" verify_rc "$repository" "$work/assets-retired" "$commit_one"
 
 copy_assets "$work/assets-rc" "$work/assets-extra"
 printf '%s\n' extra > "$work/assets-extra/unlisted.bin"

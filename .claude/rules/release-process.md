@@ -16,7 +16,7 @@
   - `VERSION` 文件的值 == `expected_version` 入参；
   - 待发布提交就是远端 `master` 顶端（workflow 会校验，漂移即拒）；
   - 同提交存在**唯一**成功的 master CI run，且其「最终质量门禁」为 success；
-  - 该 run 的四个平台 `beacon-ci-<sha>-*` artifact 齐全未过期；
+  - 该 run 的 Linux amd64、Linux arm64、Windows amd64 三份 `beacon-ci-<sha>-*` artifact 齐全未过期；
   - 现有 RC 序号连续、无空壳 tag。
 
 ## 3. 编号连续，禁止跳号与重复
@@ -25,7 +25,7 @@
 - **同一提交不允许存在两个 RC tag**（哪怕其中一个没有 Release）。
 - 发布完成后必须校验：
   - 新 tag 序号 == 前一个序号 + 1；
-  - 新 tag 有对应 Release，且资产完整：四个平台控制面 + `BeaconAgent-*.jar` + `BeaconAgentProxy-*.jar` + Maven SDK + `SHA256SUMS.txt`；
+  - 新 tag 有对应 Release，且资产完整：Linux amd64、Linux arm64 和 Windows amd64 控制面二进制 + `BeaconAgent-*.jar` + `BeaconAgentProxy-*.jar` + Maven SDK + `SHA256SUMS.txt`；
   - tag 指向的就是预期的发布提交。
 
 ## 4. 破坏性发布操作需先取得明确授权

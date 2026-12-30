@@ -2,7 +2,7 @@
 #
 # 版本唯一来源为仓库根 VERSION（ADR-0007）：构建时注入控制面（-ldflags -X）与 agent（Gradle 读根 VERSION），三组件版本恒一致。
 # 依赖：go、pnpm、JDK + apps/agent/gradlew；产物统一落 dist/（不入库）。
-# 说明：打包目标兼容 Linux/macOS/CI 与 Windows 本地 make；lint 目标支持 PowerShell 7 + make。
+# 说明：打包目标兼容 Linux 与 Windows 本地及 CI 的 make；lint 目标支持 PowerShell 7 + make。
 
 # 版本号（唯一来源，ADR-0007）
 ifeq ($(OS),Windows_NT)
@@ -63,6 +63,14 @@ CMD := ./apps/server/cmd/beacon
 DIST := dist
 # 当前平台可执行后缀（Windows 为 .exe，其余为空）
 GOEXE := $(shell command -v go >/dev/null 2>&1 && go env GOEXE)
+
+# 仅在构建控制面时检查实际 Go 目标，工具和通用 Java 插件可独立使用。
+ifneq ($(filter build package,$(MAKECMDGOALS)),)
+CONTROL_TARGET := $(shell go env GOOS)-$(shell go env GOARCH)
+ifeq ($(filter $(CONTROL_TARGET),linux-amd64 linux-arm64 windows-amd64),)
+$(error 不支持的控制面目标 $(CONTROL_TARGET)，仅支持 linux-amd64、linux-arm64 和 windows-amd64)
+endif
+endif
 
 # 双端 agent 部署插件 jar（库模块 agent-api/core/kit/adapters 与 E2E 插件不入包）
 BUKKIT_JAR := apps/agent/agent-bukkit/build/libs/BeaconAgent-$(VERSION).jar

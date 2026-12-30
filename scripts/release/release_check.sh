@@ -128,7 +128,6 @@ expected_asset_names() {
         "beacon-${version}-linux-amd64" \
         "beacon-${version}-linux-arm64" \
         "beacon-${version}-windows-amd64.exe" \
-        "beacon-${version}-darwin-arm64" \
         "BeaconAgent-${version}.jar" \
         "BeaconAgentProxy-${version}.jar" \
         "beacon-maven-${version}.zip"

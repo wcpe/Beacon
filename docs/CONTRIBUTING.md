@@ -84,7 +84,7 @@
 
 - **`master`**：受保护主干；改动经 PR 合入（PR 模板含防漂移自检）。禁止任何情形直推 `master`（单人开发期、发版提交同样经 PR）。PR 只运行质量门，不执行产品打包，也不上传产品 Artifact。
 - **`feature/*`、`fix/*`、`refactor/*`**：短生命周期分支，做完发 PR 回 `master`。`docs/*`、`chore/*` 同理，一个 PR 只做一件事。本地允许 `dev` 等集成草稿分支长期存在，但进入 `master` 仍须走 PR。
-- **临时开发构建**：`master` push 的 Go、Web、Agent 与集成质量任务全部成功后，CI 才按 `linux-amd64`、`linux-arm64`、`windows-amd64`、`darwin-arm64` 四个平台运行 `make package`，并把 `beacon-ci-<commit>-<platform>` 上传到对应 GitHub Actions run。只有最终状态成功的 run 可供开发验证，失败或取消 run 中已上传的部分 Artifact 仍未准入；临时 Artifact 保留 7 天，不是 GitHub Release、版本或在线更新来源。
+- **临时开发构建**：`master` push 的 Go、Web、Agent 与集成质量任务全部成功后，CI 才按 `linux-amd64`、`linux-arm64`、`windows-amd64` 三个目标运行 `make package`，并把 `beacon-ci-<commit>-<platform>` 上传到对应 GitHub Actions run。只有最终状态成功的 run 可供开发验证，失败或取消 run 中已上传的部分 Artifact 仍未准入；临时 Artifact 保留 7 天，不是 GitHub Release、版本或在线更新来源。
 - **RC/GA 目标边界**：FR-182 只建立临时开发构建与版本准备契约；后续 FR-183/FR-184 才负责受保护 workflow 的 RC 构建与 GA 晋级。标准流程中的 RC/GA tag 必须由对应 workflow 在门禁通过后创建，不以人工预推 tag 触发。
 - **`hotfix/*`**：从出问题的发布 tag 切分支紧急修，出补丁版后**回流 `master`**（`sdd-hotfix` 技能）。
 - **回滚**优先 `git revert`，不重写已 push 历史（`sdd-rollback-change` 技能）。严禁 `force push` 到 `master`，严禁 `--no-verify`，严禁 `--amend` 已 push 提交。
@@ -109,7 +109,7 @@
 1. 从最新 `master` 创建独立分支。
 2. 将根 `VERSION` 更新为目标 `X.Y.Z`，并在根 `CHANGELOG.md` 整理该版本的用户可见变更、迁移说明与已知风险。
 3. 提交仅含上述两文件的 PR，完成普通质量门与评审。
-4. 合并后由该 `master` commit 的成功 CI run 生成四平台临时 Artifact，供发布前开发验证。
+4. 合并后由该 `master` commit 的成功 CI run 生成三份平台临时 Artifact，供发布前开发验证。
 5. 后续 RC/GA 流程只能消费已合并并通过门禁的目标 commit；不得用预推 tag 绕过门禁。
 
 阶段与版本线的关系以 `docs/ROADMAP.md` 为准。第二版从 `0.20.x` 开始，`0.1.0` 到 `0.19.x` 作为 Legacy 第一版探索期冻结；`0.20.x`、`0.21.x` 这类 `0.y.z` 仍是三段版本号，只是 `1.0.0` 之前属于预稳定阶段。`1.0.0` 之后严格按 SemVer 执行：补丁修复升 PATCH，兼容功能升 MINOR，破坏性变更升 MAJOR。
@@ -152,7 +152,7 @@
 2. **开分支**：`feature/*` / `fix/*` / `refactor/*` / `hotfix/*` / `docs/*` / `chore/*`（§8；提交细节见 `.claude/rules/git-commit.md` §6），禁止直推 `master`；本地 `dev` 等草稿进 `master` 仍走 PR。
 3. **按技能走**：读相关 PRD / ARCHITECTURE / ADR → 测试先行 → 实现（守不变量、简单优先）→ 过验证门 → `doc-sync` 同步文档。
 4. **发 PR**：标题沿用 Conventional + 中文 → 填防漂移自检模板 → 评审 → CI 质量门全绿后按 `rebase` + `fast-forward` 合入 `master`（禁 `squash` 压单提交、禁 merge 提交；回滚用 `git revert`）；PR 只运行质量门，不上传产品包。
-5. **日常试用 → 下载临时 Artifact**：`master` 质量门与四平台打包全部成功后，从对应 Actions run 下载按 commit 与平台命名的 Artifact；仅成功 run 可用，7 天后自动过期。
+5. **日常试用 → 下载临时 Artifact**：`master` 质量门与三个目标的打包全部成功后，从对应 Actions run 下载按 commit 与平台命名的 Artifact；仅成功 run 可用，7 天后自动过期。
 6. **准备版本 → 独立发布准备 PR**：只修改根 `VERSION` 与 `CHANGELOG.md`，按普通 PR 通过质量门后合入 `master`。
 7. **进入 RC/GA → 等待受保护 workflow**：后续 FR-183/FR-184 的目标流程在门禁通过后创建 RC/GA tag；禁止人工预推 tag，FR-182 不宣称这些 workflow 已落地。
 8. **生产事故** → `sdd-hotfix` 旁路：从发布 tag 切分支最小修 → 出补丁版 → 回流 `master`。

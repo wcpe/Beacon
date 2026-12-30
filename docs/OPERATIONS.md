@@ -492,7 +492,7 @@ go test -tags "e2e loadtest" -timeout=26h -v -run '^TestMidnightRolloverRealCloc
 
 > **本地前置（工具链）**：下面各节的 E2E 都需在本机构建控制面二进制并经 Gradle 起真机服务端，跑前先就位：
 > - **JDK21**：运行 Gradle、Paper 与 BungeeCord。Windows 上若 `JAVA_HOME` 路径含 `!` 等特殊字符，`gradlew.bat` 可能回退到 PATH 上的旧 JDK；E2E 会调用 agent 构建目录下的 Gradle 包装器并继承当前环境，跑前把 `JAVA_HOME` 显式指向干净路径的 JDK21。
->   **本机构建 agent 制品（`make agent` / `make package`）同样要求 JDK21**：`mc-testkit 0.5.0` 插件在配置阶段就校验运行期 JVM ≥ 21，若 `JAVA_HOME` 仍指向 JDK 8 会直接失败并报 `Dependency requires at least JVM runtime version 21. This build uses a Java 8 JVM.`——注意这看起来像构建脚本出错，实为选错了 JDK。Linux/macOS 上写成 `JAVA_HOME=/path/to/jdk-21 make package` 即可（`mc-testkit 0.5.0` 之后的版本对 JVM 的要求以插件自身声明为准）。
+>   **本机构建 agent 制品（`make agent` / `make package`）同样要求 JDK21**：`mc-testkit 0.5.0` 插件在配置阶段就校验运行期 JVM ≥ 21，若 `JAVA_HOME` 仍指向 JDK 8 会直接失败并报 `Dependency requires at least JVM runtime version 21. This build uses a Java 8 JVM.`——注意这看起来像构建脚本出错，实为选错了 JDK。Linux 上写成 `JAVA_HOME=/path/to/jdk-21 make package` 即可（`mc-testkit 0.5.0` 之后的版本对 JVM 的要求以插件自身声明为准）。
 > - **已构建前端**：控制面把管理台前端构建产物编译进二进制，跑前先在仓库根执行 `make web`（等价于 `pnpm install --frozen-lockfile && pnpm --filter @beacon/web build`），否则二进制内只会有占位页面。
 > - **mc-testkit 0.5.0**：由 Gradle 从 `repo.wcpe.top` 解析正式工件，无需额外安装（只需 JDK21 + 联网）。
 

@@ -205,7 +205,6 @@ jobs:
           - { os: ubuntu-latest, target: linux-amd64 }
           - { os: ubuntu-24.04-arm, target: linux-arm64 }
           - { os: windows-latest, target: windows-amd64 }
-          - { os: macos-latest, target: darwin-arm64 }
     env:
       CGO_ENABLED: "1"
     steps:
@@ -292,7 +291,7 @@ jobs:
           fi
 
           if [ "$EVENT_NAME" = "push" ] && [ "$SOURCE_REF" = "refs/heads/master" ]; then
-            require_success "四平台打包任务" "$PACKAGE_RESULT"
+            require_success "Windows 与 Linux 打包任务" "$PACKAGE_RESULT"
             exit 0
           fi
 

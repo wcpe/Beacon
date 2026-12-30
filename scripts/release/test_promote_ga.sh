@@ -33,7 +33,6 @@ asset_names() {
         beacon-1.2.3-linux-amd64 \
         beacon-1.2.3-linux-arm64 \
         beacon-1.2.3-windows-amd64.exe \
-        beacon-1.2.3-darwin-arm64 \
         BeaconAgent-1.2.3.jar \
         BeaconAgentProxy-1.2.3.jar \
         beacon-maven-1.2.3.zip
