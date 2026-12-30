@@ -83,15 +83,17 @@ class NodeDeclarationHolderTest {
     }
 
     @Test
-    fun `补报只发生一次重复 set 不重复补报`() {
+    fun `启动期声明在每次成功注册时只向本轮实现补报一次`() {
         val holder = NodeDeclarationHolder()
         val delegate = RecordingDeclaration()
         holder.declare(NodeDeclaration.ofCapacity(10))
 
         holder.set(delegate)
-        holder.set(RecordingDeclaration())
+        val reconnected = RecordingDeclaration()
+        holder.set(reconnected)
 
-        assertEquals(1, delegate.declarations.size, "待补报项取走后不得重复补报")
+        assertEquals(1, delegate.declarations.size, "旧注册不得收到重复补报")
+        assertEquals(10, reconnected.declarations.single().capacity().get())
     }
 
     @Test

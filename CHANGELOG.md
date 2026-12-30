@@ -112,6 +112,8 @@
 
 ### 修复
 
+- **节点声明恢复** BeaconAgent 在同身份重新注册后立即异步补报已有容量和标签，缩短控制面重启后按标签选服的等待时间。显式清空标签和容量为零仍然生效，换绑时清除旧声明。
+
 - **小区寻址** 支持按当前空间内的 `zoneId` 选服，决策记录保留请求编号。旧客户端沿用小区代码，修改显示名不再导致候选消失。同代码空区和跨空间误绑定不会造成误选或跨区广播。
 
 - **观测读链路按复合身份精确选服（FR-287）**：`serverId` 仅在 namespace 内唯一，series / snapshots / messages / connections 四条读链路支持 `<namespaceId>:<serverId>` 复合字面量与 `serverNamespaceId` 伴随参数，跨 namespace 同名服不再混读；裸 `serverId` 保持原有合流语义。同步升级 `metric_sample_v2` 唯一键为 `(namespace_id, server_id, bucket_start_ms)`，避免同名服同刻样本互相覆盖，并修正前端选服持久化与 `namespaceId` 参数语义。
