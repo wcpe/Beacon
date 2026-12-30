@@ -12,7 +12,7 @@
 2. 由 `agent-e2e` 声明稳定的 `servePaper`、`serveDirectory`、`serveProxy` 任务；代理使用原生 BungeeCord，不再以 Waterfall 代验。
 3. Go E2E 继续作为控制面与断言的唯一驱动者，但能够立即感知 Gradle 早退并报告证据日志。
 4. directory、override 与所有受旧任务名影响的既有断言原样保留；修复的是启动与诊断链，不是降低验收标准。
-5. 在 Linux、Windows、macOS 上用同一生命周期语义完成启动、等待、失败和收尾；workflow 无条件执行敏感扫描，仅在两项 E2E、清理与扫描全部成功后归档日志。
+5. 在 Linux 和 Windows 上用同一生命周期语义完成启动、等待、失败和收尾；workflow 无条件执行敏感扫描，仅在两项 E2E、清理与扫描全部成功后归档日志。
 
 该问题属于“已交付能力的验证基础设施回归”：FR-143、FR-144、FR-145、FR-147、FR-148、FR-149、FR-171 等已交付标记保持不变。`mc-testkit 0.5.0` 于 2026-07-18 发布，2026-07-19 本规格的单元、构建、正式 Maven 解析与本地 directory/override 真机最终准入已通过；远端 Linux E2E Actions run `29670927028` 已成功。FR-169 仍为 `开发中`；完整远端覆盖、Actions Artifact 真验收与 P10 其余门完成前，不得把 FR-169 或相关完整远端证据门标记为通过。
 
@@ -186,7 +186,7 @@
 - [x] 同步 PRD 状态、运维文档与 `CHANGELOG.md`，明确本地发布准入与远端待验收边界。
 - [x] 真实 GitHub Actions 的 Linux E2E 已成功：run `29670927028`。
 - [x] 2026-07-20 已补 failure / cancelled 的独立指纹扫描、损坏状态 fail-close 与取消模拟自动测试。
-- [ ] 补齐剩余平台、真实 failure / cancelled Actions run、Artifact 真验收及四平台进程门。
+- [ ] 补齐剩余平台、真实 failure / cancelled Actions run、Artifact 真验收及Windows 与 Linux 进程门。
 
 ## 5. 验收标准
 
@@ -207,12 +207,11 @@
 
 - **Linux amd64**：directory、override 与全部受迁移影响套件通过；进程树收尾后端口释放。
 - **Windows amd64**：使用 `gradlew.bat`，路径和整树终止正确；无二次 Wait、僵尸 Java/Gradle 进程或文件句柄占用。
-- **Darwin arm64**：使用 Unix wrapper，Ctrl/kill 收尾路径与 Linux 同语义；日志完整归档。
 - 任一平台模拟 Gradle 早退时，测试在秒级暴露 Gradle 根因与日志路径，而不是只显示 identity/online 的 12 分钟超时。
 
 ### 5.3 FR-169 证据门
 
-- 本规格全部验收通过前，`Q-E2E-P4`、`Q-E2E-P5`、`Q-E2E-P9` 以及依赖该启动链的四平台 Agent smoke 不得标记 passed。
+- 本规格全部验收通过前，`Q-E2E-P4`、`Q-E2E-P5`、`Q-E2E-P9` 以及依赖该启动链的Windows 与 Linux Agent smoke 不得标记 passed。
 - 已交付 FR 的产品状态不因测试基础设施回归而回退；但新的 RC/GA 证据必须来自修复后的同一 commit/产物，旧的 Waterfall/run-paper 成功记录不得替代。
 
 ### 5.4 2026-07-18 发布与 2026-07-19 本地发布准入记录
@@ -222,7 +221,7 @@
 - directory 使用 Maven 正式版 `0.5.0` 于 2026-07-19 最终复验通过，耗时 `240.775s`：原生 BungeeCord 与插件加载成功，双 identity online，动态目录与固定 `backend` 路由同时成立；杀控制面后持续 `12s` 验证 fail-static。
 - override 使用 Maven 正式版 `0.5.0` 于 2026-07-19 最终复验通过，耗时 `280.526s`：两轮独立 Paper 均重新进入 pending 并审批本轮 identity，inert / filetree / ordering 全部通过；杀控制面后持续 `35s` 验证 fail-static。
 - 本地端口 `8848`、`25566`、`25577` 均无 `LISTENING` 残留。
-- 远端 Linux E2E Actions run `29670927028` 已成功；2026-07-20 已在本地补齐 failure / cancelled 独立指纹扫描与取消模拟自动测试。剩余平台、真实 failure / cancelled Actions run、Artifact 验收及四平台进程门尚未完成，不改变 `Q-E2E-P4`、`Q-E2E-P5`、`Q-E2E-P9` 或 FR-169 的未完成状态。
+- 远端 Linux E2E Actions run `29670927028` 已成功；2026-07-20 已在本地补齐 failure / cancelled 独立指纹扫描与取消模拟自动测试。剩余平台、真实 failure / cancelled Actions run、Artifact 验收及Windows 与 Linux 进程门尚未完成，不改变 `Q-E2E-P4`、`Q-E2E-P5`、`Q-E2E-P9` 或 FR-169 的未完成状态。
 
 ## 6. 风险 / 待定
 

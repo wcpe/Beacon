@@ -161,13 +161,12 @@ func assetName(version string) (string, bool) {
 	return assetNameFor(version, runtime.GOOS, runtime.GOARCH)
 }
 
-// assetNameFor 按目标平台生成资产名；仅支持 P10 发布矩阵中的四个平台。
+// assetNameFor 只为已发布的 Linux 和 Windows 目标生成资产名。
 func assetNameFor(version, goos, goarch string) (string, bool) {
 	supported := map[string]bool{
 		"linux/amd64":   true,
 		"linux/arm64":   true,
 		"windows/amd64": true,
-		"darwin/arm64":  true,
 	}
 	if !supported[goos+"/"+goarch] {
 		return "", false

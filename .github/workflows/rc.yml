@@ -57,9 +57,9 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_run_id}/jobs?per_page=100" \
             --jq 'if any(.jobs[]; .name == "最终质量门禁" and .conclusion == "success") then empty else error("同提交 CI 未通过最终质量门禁") end'
           artifact_count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_run_id}/artifacts?per_page=100" \
-            --jq "[.artifacts[] | select(.expired == false and (.name == \"beacon-ci-${commit}-linux-amd64\" or .name == \"beacon-ci-${commit}-linux-arm64\" or .name == \"beacon-ci-${commit}-windows-amd64\" or .name == \"beacon-ci-${commit}-darwin-arm64\")) | .name] | unique | length")"
-          if test "$artifact_count" -ne 4; then
-            echo "::error::同提交 CI 缺少完整四平台开发 Artifact"
+            --jq "[.artifacts[] | select(.expired == false and (.name == \"beacon-ci-${commit}-linux-amd64\" or .name == \"beacon-ci-${commit}-linux-arm64\" or .name == \"beacon-ci-${commit}-windows-amd64\")) | .name] | unique | length")"
+          if test "$artifact_count" -ne 3; then
+            echo "::error::同提交 CI 缺少 Linux amd64、Linux arm64 或 Windows amd64 开发产物"
             exit 1
           fi
           echo "commit=$commit" >> "$GITHUB_OUTPUT"

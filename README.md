@@ -97,6 +97,8 @@ dependencies {
 
 ### 4. 从源码构建
 
+控制面正式支持 Linux amd64、Linux arm64 和 Windows amd64。开发构建、候选版及在线更新使用同一组目标。
+
 前置：**Go 1.26+** · **Node 22 + pnpm** · **JDK 21**。
 
 ```bash
