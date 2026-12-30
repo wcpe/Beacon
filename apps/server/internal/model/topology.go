@@ -9,6 +9,7 @@ type TopologyRevision struct {
 	ID             uint       `gorm:"primaryKey;autoIncrement"`
 	NamespaceID    uint       `gorm:"column:namespace_id;not null;uniqueIndex:uk_topology_revision,priority:1;index"`
 	Revision       uint64     `gorm:"column:revision;not null;uniqueIndex:uk_topology_revision,priority:2;index"`
+	SourcePath     string     `gorm:"column:source_path;size:256;not null;default:''"`
 	SourceCommit   string     `gorm:"column:source_commit;size:64;not null"`
 	ManifestDigest string     `gorm:"column:manifest_digest;size:64;not null"`
 	ManifestJSON   string     `gorm:"column:manifest_json;type:text;not null"`

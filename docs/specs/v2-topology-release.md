@@ -32,7 +32,9 @@
 
 一个 namespace 内声明的每个小区编码和稳定标识必须唯一对应同一条物理路径，包括本版省略的存量资产。合区可将两个小区放入同一个 `zoneRefs`，拆区可将它们分别放入两个虚拟大区。物理路径、`stableId`、CoreLib 的 `zoneId` 及玩家数据保持原状。
 
-如声明已有服务器，必须与该服务器的类型、实际归属、入口、排空状态一致。仅支持归属明确的活跃资产以及已经排空中的匹配引用。处于待审批归属、共享池、大厅集群、归档或墓碑状态的资产不允许接管。新服务器只允许在同一次发布中新建的目标上以 `active` 创建，并且不能已有 Agent 绑定。每个小区仅允许一个默认入口。创建资产不会确认 Agent，也不会保证新资产可调度。
+如声明已有服务器，必须与该服务器的类型、实际归属、入口、排空状态一致。仅支持归属明确的活跃资产以及已经排空中的匹配引用。处于待审批归属、共享池、归档或墓碑状态的资产不允许接管。新服务器只允许在同一次发布中新建的目标上以 `active` 创建，并且不能已有 Agent 绑定。每个小区仅允许一个默认入口。创建资产不会确认 Agent，也不会保证新资产可调度。
+
+后端可通过正整数 `spec.servers[].lobbyClusterId` 引用当前命名空间已有的入口大厅池。声明时须列全该池的活跃成员。每个成员只能归属这个大厅池，不能同时指定 `zoneRef`、`clusterRef`、`poolRefs`、`routeGroupRefs` 或成为小区默认入口，选服池也不能反向引用它。发布与回读会核对池所属的命名空间、成员和资产状态。发布不会创建大厅成员，也不会把后端移入或移出大厅。未声明此字段时沿用原有 JSON 和版本摘要。
 
 ## 5. API 契约
 
@@ -64,10 +66,11 @@
 | `expectedRevision`、`expectedDigest` | 审批冻结的上版序号和摘要，首版必须显式传入 `0` 和 `""` |
 | `revision` | 恰为 `expectedRevision + 1` |
 | `sourceCommit` | 40 或 64 位小写十六进制完整 Git 提交号 |
+| `sourcePath` | 固定为 `environments/<namespace>/topology.yaml`，用于证明清单来自 GitOps 拓扑文件 |
 | `manifest` | `beacon.wcpe.dev/v1alpha1` 的 `BeaconTopology` 对象。规范化后不超过 65535 字节，适配 MySQL TEXT |
 | `manifestDigest` | 由同版本契约的 `Manifest.CanonicalDigest()` 返回，使用 Go 结构规范 JSON 的 SHA-256 小写十六进制 |
 
-成功时返回 200，包含 `namespaceId`、`revision`、`manifestDigest`、`status: "applied"`、`applied` 和数量字段。新发布的 `applied` 为 `true`，相同基线、序号、来源提交、摘要及内容的重试为 `false`，不会重复执行写入或生成成功审计。数据库内串行锁定目标 namespace，提交前按同一核对规则回读，任一步失败则整笔回滚。
+成功时返回 200，包含 `namespaceId`、`revision`、`sourcePath`、`manifestDigest`、`status: "applied"`、`applied` 和数量字段。新发布的 `applied` 为 `true`，相同基线、序号、来源路径、来源提交、摘要及内容的重试为 `false`，不会重复执行写入或生成成功审计。数据库内串行锁定目标 namespace，提交前按同一核对规则回读，任一步失败则整笔回滚。
 
 | 状态 | 处理 |
 |---|---|

@@ -19,6 +19,7 @@ type TopologyCurrent struct {
 	Namespace      string             `json:"namespace"`
 	Revision       uint64             `json:"revision"`
 	ManifestDigest string             `json:"manifestDigest"`
+	SourcePath     string             `json:"sourcePath"`
 	SourceCommit   string             `json:"sourceCommit"`
 	Consistent     bool               `json:"consistent"`
 	Manifest       *topology.Manifest `json:"manifest"`
@@ -79,7 +80,11 @@ func currentTopology(tx *gorm.DB, ns model.Namespace) (TopologyCurrent, error) {
 func (state *TopologyCurrent) loadRevision(tx *gorm.DB, ns model.Namespace, latest []model.TopologyRevision) error {
 	row := latest[0]
 	state.Revision, state.ManifestDigest, state.SourceCommit = row.Revision, row.ManifestDigest, row.SourceCommit
-	if row.Status != model.TopologyRevisionApplied || row.Revision == 0 || row.AppliedAt == nil || !topologyCommit.MatchString(row.SourceCommit) {
+	state.SourcePath = row.SourcePath
+	if state.SourcePath == "" {
+		state.SourcePath = canonicalTopologySourcePath(ns.Code)
+	}
+	if row.Status != model.TopologyRevisionApplied || row.Revision == 0 || row.AppliedAt == nil || !topologyCommit.MatchString(row.SourceCommit) || state.SourcePath != canonicalTopologySourcePath(ns.Code) {
 		return apperr.ErrTopologyDrift
 	}
 	if row.Revision > 1 {

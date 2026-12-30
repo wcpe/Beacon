@@ -85,6 +85,35 @@ func resolveTopology(tx *gorm.DB, namespaceID uint, spec topology.Spec, create b
 
 func (p *topologyProjection) resolveServers(tx *gorm.DB, namespaceID uint, servers []topology.Server, create bool, newClusters, newZones map[string]bool) error {
 	lock := clause.Locking{Strength: "UPDATE"}
+	// 每个命名空间只有一个入口大厅池。声明入口时核对完整成员集合，不创建或迁移资产。
+	var lobbyID uint
+	lobbyMembers := 0
+	for _, s := range servers {
+		if s.LobbyClusterID != 0 {
+			if lobbyID != 0 && lobbyID != s.LobbyClusterID {
+				return apperr.ErrTopologyPlacement
+			}
+			lobbyID = s.LobbyClusterID
+			lobbyMembers++
+		}
+	}
+	if lobbyID != 0 {
+		var pool model.LobbyCluster
+		err := tx.Clauses(lock).Where("namespace_id = ? AND id = ?", namespaceID, lobbyID).First(&pool).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return apperr.ErrTopologyPlacement
+		}
+		if err != nil {
+			return err
+		}
+		var members []model.Server
+		if err := tx.Clauses(lock).Select("id").Where("namespace_id = ? AND lobby_cluster_id = ? AND lifecycle = ?", namespaceID, lobbyID, model.ServerLifecycleActive).Limit(lobbyMembers + 1).Find(&members).Error; err != nil {
+			return err
+		}
+		if len(members) != lobbyMembers {
+			return apperr.ErrTopologyPlacement
+		}
+	}
 	for _, s := range servers {
 		var server model.Server
 		err := tx.Clauses(lock).Where("namespace_id = ? AND server_id = ?", namespaceID, s.ServerID).First(&server).Error
@@ -115,7 +144,7 @@ func (p *topologyProjection) createServer(tx *gorm.DB, namespaceID uint, s topol
 	lock := clause.Locking{Strength: "UPDATE"}
 	// 新建声明资产仅限同一次发布中新建的物理目标，不能给已有区添加入口。
 	isProxy := s.Kind == model.ServerKindProxy
-	if s.DesiredState != "active" || (isProxy && !newClusters[s.ClusterRef]) || (!isProxy && !newZones[s.ZoneRef]) {
+	if s.LobbyClusterID != 0 || s.DesiredState != "active" || (isProxy && !newClusters[s.ClusterRef]) || (!isProxy && !newZones[s.ZoneRef]) {
 		return apperr.ErrTopologyPlacement
 	}
 	var identities []model.AgentIdentity
@@ -138,8 +167,15 @@ func (p *topologyProjection) createServer(tx *gorm.DB, namespaceID uint, s topol
 
 func (p *topologyProjection) matchesServer(row model.Server, s topology.Server) bool {
 	if row.ServerID != s.ServerID || row.Kind != s.Kind || row.Lifecycle != model.ServerLifecycleActive ||
-		row.PendingZoneID != nil || row.PendingBCClusterID != nil || row.LobbyClusterID != nil || row.SharedPoolID != nil ||
+		row.PendingZoneID != nil || row.PendingBCClusterID != nil || row.SharedPoolID != nil ||
 		row.IsDefaultEntry != s.IsDefaultEntry || (s.DesiredState != "active" && s.DesiredState != "draining") || row.Draining != (s.DesiredState == "draining") {
+		return false
+	}
+	if s.LobbyClusterID != 0 {
+		return row.Kind == model.ServerKindBackend && row.BCClusterID == nil && row.ZoneID == nil && !row.IsDefaultEntry &&
+			row.LobbyClusterID != nil && *row.LobbyClusterID == s.LobbyClusterID
+	}
+	if row.LobbyClusterID != nil {
 		return false
 	}
 	if row.Kind == model.ServerKindProxy {
