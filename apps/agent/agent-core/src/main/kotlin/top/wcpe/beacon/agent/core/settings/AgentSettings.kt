@@ -56,10 +56,10 @@ data class AgentSettings(
         ),
     // BC 代理路由参数（FR-48）：默认空（未配 → 默认服走兜底首个在线子服）；让既有测试 / bukkit 无需显式构造。
     val proxy: ProxySettings = ProxySettings(homeGroup = "", homeZone = ""),
-    // 文件资产索引（FR-163）：默认启用；有默认值让既有测试 / 不关心资产的调用方无需显式构造。
+    // FR-163 已移除。仅为仍接收旧版清单的控制面保留显式兼容配置。
     val assets: AssetIndexSettings =
         AssetIndexSettings(
-            enabled = true,
+            enabled = false,
             scanIntervalSec = 1800,
             manifestFileName = "asset-manifest.json",
         ),
@@ -79,8 +79,8 @@ data class AgentSettings(
 }
 
 /**
- * 文件资产索引（FR-163）本地参数。周期扫描间隔来自本地 config.yml——
- * agent 无设置轮询通道，控制面对该间隔的热更下发不在本期范围（见规格 §4.2，YAGNI）。
+ * 旧文件资产索引（FR-163）兼容参数。仅当 assets.legacy-manifest 和 assets.enabled
+ * 同时为 true 时开启。按需浏览与文件同步任务不依赖此索引。
  *
  * @param enabled          是否启用文件资产索引（关则不扫描、不上报清单）
  * @param scanIntervalSec  周期扫描间隔（秒），下限 300（AgentBootstrap 读取时兜底收口）

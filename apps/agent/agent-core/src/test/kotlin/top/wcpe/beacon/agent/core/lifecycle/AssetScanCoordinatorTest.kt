@@ -5,6 +5,7 @@ import top.wcpe.beacon.agent.core.command.AssetEntry
 import top.wcpe.beacon.agent.core.command.AssetManifestDigest
 import top.wcpe.beacon.agent.core.filetree.AssetManifestStore
 import top.wcpe.beacon.agent.core.identity.AgentIdentity
+import top.wcpe.beacon.agent.core.platform.PlatformAdapter
 import top.wcpe.beacon.agent.core.settings.AgentSettings
 import top.wcpe.beacon.agent.core.settings.BackoffSettings
 import top.wcpe.beacon.agent.core.settings.FileTreeSettings
@@ -63,9 +64,9 @@ class AssetScanCoordinatorTest {
 
     private fun readStore() = AssetManifestStore(storeFile, codec).read()
 
-    private fun coordinator(): AssetScanCoordinator =
+    private fun coordinator(platform: PlatformAdapter = adapter): AssetScanCoordinator =
         AssetScanCoordinator(
-            adapter = adapter,
+            adapter = platform,
             apiClient = BeaconApiClient(cp, codec, settings()),
             identity = identity(),
             store = AssetManifestStore(storeFile, codec),
@@ -73,6 +74,32 @@ class AssetScanCoordinatorTest {
             scope = AssetScanScope(serverRoot = { serverRoot }, selfDataDir = storeDir),
             intervalMs = 60_000L,
         )
+
+    @Test
+    fun `定时线程只派发扫描且停止后排队中的旧代不读盘或上报`() {
+        val workers = ArrayDeque<() -> Unit>()
+        val platform =
+            object : PlatformAdapter by adapter {
+                override fun runAsync(task: () -> Unit) {
+                    workers.addLast(task)
+                }
+            }
+        val coordinator = coordinator(platform)
+        coordinator.start()
+        adapter.drainOne()
+        assertEquals(0, cp.manifestCalls.get())
+        write("plugins/after-dispatch.yml", "v: 1")
+        workers.removeFirst().invoke()
+        assertTrue(assertNotNull(readStore()).entries.any { it.path == "plugins/after-dispatch.yml" })
+        assertEquals(1, cp.manifestCalls.get())
+
+        write("plugins/after-dispatch.yml", "v: changed")
+        adapter.drainOne()
+        coordinator.stop()
+        workers.removeFirst().invoke()
+        assertEquals(1, cp.manifestCalls.get())
+        assertEquals(0, adapter.delayedCount())
+    }
 
     @Test
     fun `首次扫描发全量并落库`() {

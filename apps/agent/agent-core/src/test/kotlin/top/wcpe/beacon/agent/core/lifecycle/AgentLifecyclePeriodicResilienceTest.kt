@@ -73,6 +73,31 @@ class AgentLifecyclePeriodicResilienceTest {
     }
 
     @Test
+    fun `心跳定时回调不直接发请求且已排队的过期心跳不重发`() {
+        val timer = ManualAsyncAdapter()
+        val workers = ArrayDeque<() -> Unit>()
+        val platform =
+            object : PlatformAdapter by timer {
+                override fun runAsync(task: () -> Unit) {
+                    workers.addLast(task)
+                }
+            }
+        val lifecycle = newLifecycle(platform)
+        lifecycle.running.set(true)
+        lifecycle.startHeartbeatLoop()
+        timer.drainOne()
+        assertEquals(0, backend.heartbeatCalls.get())
+        workers.removeFirst().invoke()
+        assertEquals(1, backend.heartbeatCalls.get())
+
+        timer.drainOne()
+        lifecycle.running.set(false)
+        workers.removeFirst().invoke()
+        assertEquals(1, backend.heartbeatCalls.get())
+        assertEquals(0, timer.delayedCount())
+    }
+
+    @Test
     fun `心跳首次异常后仍继续发送后续心跳`() {
         backend.heartbeatFailuresRemaining.set(1)
         val lifecycle = newLifecycle()
