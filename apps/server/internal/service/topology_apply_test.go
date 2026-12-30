@@ -137,6 +137,18 @@ func TestTopologyApplyRejectsNonGitOpsSourcePath(t *testing.T) {
 	}
 }
 
+func TestTopologyApplyRejectsConflictingDeclaredSource(t *testing.T) {
+	svc := NewTopologyApplyService(topologyApplyDB(t))
+	m := topologyApplyManifest()
+	m.Spec.Source.Path = "environments/other/topology.yaml"
+	req := topologyRequest(t, m, TopologyCurrent{})
+	req.SourcePath = "environments/prod/topology.yaml"
+	if _, err := svc.Apply(t.Context(), req); !errors.Is(err, apperr.ErrTopologyInvalid) {
+		t.Fatalf("conflicting declaration: %v", err)
+	}
+	checkedTopology(t, svc, 0)
+}
+
 func TestTopologyApplyRejectsRevisionGapAndDigestMismatch(t *testing.T) {
 	db := topologyApplyDB(t)
 	manifest := topologyApplyManifest()

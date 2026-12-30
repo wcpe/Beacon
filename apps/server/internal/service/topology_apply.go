@@ -59,34 +59,45 @@ func canonicalTopologySourcePath(namespace string) string {
 	return "environments/" + namespace + "/topology.yaml"
 }
 
+// prepare 在进入写事务前冻结来源并验证摘要。旧客户端可省略外层路径，声明的路径仍必须一致。
+func (p *ApplyTopologyParams) prepare() ([]byte, error) {
+	if p.Manifest.Metadata.Namespace == "" {
+		return nil, apperr.ErrTopologyInvalid
+	}
+	if p.SourcePath == "" {
+		p.SourcePath = canonicalTopologySourcePath(p.Manifest.Metadata.Namespace)
+	}
+	if p.SourcePath != canonicalTopologySourcePath(p.Manifest.Metadata.Namespace) ||
+		(p.Manifest.Spec.Source.Path != "" && p.Manifest.Spec.Source.Path != p.SourcePath) {
+		return nil, apperr.ErrTopologyInvalid
+	}
+	digest, err := p.Manifest.CanonicalDigest()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", apperr.ErrTopologyInvalid, err)
+	}
+	if p.ManifestDigest != digest {
+		return nil, apperr.ErrTopologyDigestMismatch
+	}
+	if p.Revision != p.ExpectedRevision+1 {
+		return nil, apperr.ErrTopologyRevisionConflict
+	}
+	manifestJSON, err := json.Marshal(p.Manifest)
+	if err != nil || len(manifestJSON) > 65535 { // MySQL TEXT 按字节计，上限与 SQLite 一致。
+		return nil, apperr.ErrTopologyInvalid
+	}
+	return manifestJSON, nil
+}
+
 // 只允许精确重放成功的请求。回滚也以新版本发布，不能回退序号。
 func (s *TopologyApplyService) Apply(ctx context.Context, p ApplyTopologyParams) (TopologyApplyResult, error) {
 	if s == nil || s.db == nil || p.NamespaceID == 0 || p.Revision == 0 || !topologyCommit.MatchString(p.SourceCommit) {
 		return TopologyApplyResult{}, apperr.ErrInvalidParam
 	}
-	if p.Manifest.Metadata.Namespace == "" {
-		return TopologyApplyResult{}, apperr.ErrTopologyInvalid
-	}
-	if p.SourcePath == "" {
-		p.SourcePath = canonicalTopologySourcePath(p.Manifest.Metadata.Namespace)
-	}
-	if p.SourcePath != canonicalTopologySourcePath(p.Manifest.Metadata.Namespace) {
-		return TopologyApplyResult{}, apperr.ErrTopologyInvalid
-	}
-	digest, err := p.Manifest.CanonicalDigest()
+	manifestJSON, err := p.prepare()
 	if err != nil {
-		return TopologyApplyResult{}, fmt.Errorf("%w: %v", apperr.ErrTopologyInvalid, err)
+		return TopologyApplyResult{}, err
 	}
-	if p.ManifestDigest != digest {
-		return TopologyApplyResult{}, apperr.ErrTopologyDigestMismatch
-	}
-	if p.Revision != p.ExpectedRevision+1 {
-		return TopologyApplyResult{}, apperr.ErrTopologyRevisionConflict
-	}
-	manifestJSON, err := json.Marshal(p.Manifest)
-	if err != nil || len(manifestJSON) > 65535 { // MySQL TEXT 按字节计，上限与 SQLite 一致。
-		return TopologyApplyResult{}, apperr.ErrTopologyInvalid
-	}
+	digest := p.ManifestDigest
 	result := TopologyApplyResult{NamespaceID: p.NamespaceID, Revision: p.Revision, ManifestDigest: digest, SourcePath: p.SourcePath, Status: model.TopologyRevisionApplied}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 先锁 namespace，即使还没有 revision 行，两个首发请求也按顺序执行。
