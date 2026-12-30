@@ -13,7 +13,7 @@ FR-82 补一页「控制面健康」，把控制面内部指标聚合成一个�
 补 FR-33 之外的控制面内部指标，新端点 + 新页面：
 
 - **DB 连接池统计**（`sql.DBStats`，database/sql 通用、非方言）：OpenConnections / InUse / Idle / WaitCount / WaitDurationMs / MaxOpenConnections。
-- **longpoll 当前挂起 waiter 数**：四条通道（配置 / 文件 / 拓扑 / 命令）各自挂起数 + 合计。
+- **longpoll 当前挂起 waiter 数**：拓扑 / 命令两条通道各自挂起数 + 合计。
 - **注册表规模**：实例总数 + 按健康状态分布（online / degraded / lost / offline）。
 - **命令队列深度**：agent_command 表按状态计数（pending / fetched / ready）——反映待 agent 拉取 / 执行中 / 待审的积压。
 
@@ -40,7 +40,7 @@ PRD FR-82 给「扩 status 或新端点」二选一。**选新端点**，理由�
 
 新建 `ObservabilityService`（与 `SystemService` 并列，**不塞进 SystemService** 以免上帝类），按窄依赖注入只读快照来源：
 - DB 连接池：窄接口 `dbStatsProvider { Stats() sql.DBStats }`，由 `*sql.DB` 实现（与 FR-33 同一连接池）。
-- longpoll 挂起数：注入四个 `*longpoll.Hub`，调既有 `Hub.WaiterCount()`（已存在，纯内存、自带锁）。
+- longpoll 挂起数：注入拓扑与命令两个 `*longpoll.Hub`，调既有 `Hub.WaiterCount()`（已存在，纯内存、自带锁）。
 - 注册表规模：新增 `Registry.StatusCounts() map[string]int`（持读锁一次遍历、锁内取计数，与 List 同口径深拷贝无关，只计数）。
 - 命令队列：新增 `AgentCommandRepository.CountByStatus() map[string]int`（一条 GROUP BY 查询，可移植 GORM、无方言）。
 

@@ -1,6 +1,7 @@
 // /system 控制面健康页测试：常规渲染运行时与子系统、空态、加载错误可重试。
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import SystemPage from '../../pages/system'
@@ -48,6 +49,38 @@ describe('/system 控制面健康页', () => {
     // 明细面板为布局内列（非 role=dialog 遮罩）
     expect(await screen.findByText('连接池明细')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('后端移除配置和文件长轮询字段后仍可展开明细', async () => {
+    useScenario('normal')
+    server.use(
+      http.get('*/admin/v1/system/observability', () =>
+        HttpResponse.json({
+          dbPool: {
+            maxOpenConnections: 20,
+            openConnections: 3,
+            inUse: 2,
+            idle: 1,
+            waitCount: 0,
+            waitDurationMs: 0,
+          },
+          longpoll: { topology: 1, command: 2, total: 3 },
+          registryByStatus: { online: 1 },
+          registryTotal: 1,
+          commandByStatus: { pending: 1 },
+        }),
+      ),
+    )
+    const user = userEvent.setup()
+    renderPage(<SystemPage />)
+
+    await screen.findByText('子系统列表')
+    await user.click(screen.getByRole('button', { name: /长轮询挂起/ }))
+
+    expect(await screen.findByText('长轮询挂起明细')).toBeInTheDocument()
+    expect(screen.getByText('拓扑')).toBeInTheDocument()
+    expect(screen.getByText('命令')).toBeInTheDocument()
+    expect(screen.getByText('合计')).toBeInTheDocument()
   })
 
   it('空态（无在线实例）仍渲染运行时卡片', async () => {

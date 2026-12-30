@@ -253,8 +253,6 @@ export const system = {
       waitCount: '等待次数',
       waitDuration: '累计等待（毫秒）',
       longpollTitle: '长轮询挂起明细',
-      config: '配置',
-      file: '文件',
       topology: '拓扑',
       commandLp: '命令',
       total: '合计',

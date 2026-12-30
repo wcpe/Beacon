@@ -88,7 +88,9 @@ describe('buildAuditActionItems', () => {
   it('动作跳 audits?action=', () => {
     const items = buildAuditActionItems()
     expect(items.length).toBeGreaterThan(0)
-    expect(items[0].to).toMatch(/^\/audits\?action=/)
+    const auditUrl = new URL(items[0].to, 'http://beacon.test')
+    expect(auditUrl.pathname).toBe('/audits')
+    expect(auditUrl.searchParams.get('action')).toBeTruthy()
   })
 })
 

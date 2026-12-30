@@ -257,8 +257,6 @@ export const system = {
       waitCount: 'Wait count',
       waitDuration: 'Total wait (ms)',
       longpollTitle: 'Long-poll hold details',
-      config: 'Config',
-      file: 'File',
       topology: 'Topology',
       commandLp: 'Command',
       total: 'Total',

@@ -106,8 +106,6 @@ export default function SubsystemPanel({ observability }: { observability: Syste
         metric: formatCount(longpoll.total),
         detail: (
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <Stat label={t('system.health.detail.config')} value={formatCount(longpoll.config)} />
-            <Stat label={t('system.health.detail.file')} value={formatCount(longpoll.file)} />
             <Stat label={t('system.health.detail.topology')} value={formatCount(longpoll.topology)} />
             <Stat label={t('system.health.detail.commandLp')} value={formatCount(longpoll.command)} />
             <Stat label={t('system.health.detail.total')} value={formatCount(longpoll.total)} />
