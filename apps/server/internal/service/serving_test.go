@@ -222,6 +222,31 @@ func TestServingOperationOwnershipAndRestart(t *testing.T) {
 	}
 }
 
+// 恢复请求只撤销数据库排空意图，必须等待新的 Agent 回执后才能重新开放。
+func TestServingResumeRequiresFreshReportBeforeServing(t *testing.T) {
+	f := newServingTest(t)
+	f.send()
+	f.change(false, true)
+	f.target.AdmissionsClosed = true
+	f.target.OperationID = servingOperation
+	f.send()
+	f.players(0)
+	f.want(servingDrained)
+
+	f.change(true, true)
+	if view := f.want(servingWarming); view.Draining {
+		t.Fatal("恢复后的旧内存帧不能继续证明排空已生效")
+	}
+	if view := f.control.AdmissionReason(f.id.NamespaceID, f.id.ServerID); view == "" {
+		t.Fatal("恢复后在新回执到达前仍必须拒绝新准入")
+	}
+
+	f.target.AdmissionsClosed = false
+	f.target.OperationID = ""
+	f.send()
+	f.want(servingOpen)
+}
+
 func TestServingRejectsManualDrainAndAllowsCancel(t *testing.T) {
 	f := newServingTest(t)
 	f.send()
