@@ -72,9 +72,11 @@ type servingKey struct {
 type servingFrame struct {
 	report     ServingReport
 	attachment uint64
-	observed   time.Time
-	namespace  string
-	draining   bool
+	// 同一挂载已见的最高序号。写入中或失败后只用于拒绝迟到的旧帧，不能代表报告生效。
+	seen      uint64
+	observed  time.Time
+	namespace string
+	draining  bool
 	// 只有在排空指令已提交后收到的目标操作号，才能作为本次停服回执。
 	acknowledged string
 }
@@ -133,10 +135,60 @@ func (s *ServingService) Invalidate(id agentauth.Identity, boot string) {
 		return
 	}
 	live := s.registry.Get(id.Namespace, id.ServerID)
-	frame := slot.frame.Load()
-	if frame != nil && matchesAttachment(live, boot, id.IdentityID) && frame.attachment == live.AttachmentID {
-		slot.frame.CompareAndSwap(frame, nil)
+	if matchesAttachment(live, boot, id.IdentityID) {
+		slot.revoke(live.AttachmentID, ServingReport{})
 	}
+}
+
+// 同一挂载的旧序号不能撤销已接受的新帧。重新挂载的编号由注册表单调分配。
+func (f *servingFrame) supersedes(attachment uint64, report ServingReport) bool {
+	return f != nil && (f.attachment > attachment || (f.attachment == attachment &&
+		f.report.RunID == report.RunID && report.Sequence != 0 && f.seen >= report.Sequence))
+}
+
+func revokedServingFrame(attachment uint64, report ServingReport) *servingFrame {
+	return &servingFrame{attachment: attachment, seen: report.Sequence, report: ServingReport{RunID: report.RunID}}
+}
+
+// 用独立的无效标记撤销回执，避免并发在途报告把已撤销的安全结论重新发布。
+func (slot *servingSlot) revoke(attachment uint64, report ServingReport) {
+	for {
+		before := slot.frame.Load()
+		if before.supersedes(attachment, report) {
+			return
+		}
+		mark := revokedServingFrame(attachment, report)
+		if before != nil && before.attachment == attachment && report.Sequence == 0 {
+			mark.report.RunID, mark.seen = before.report.RunID, before.seen
+		}
+		if slot.frame.CompareAndSwap(before, mark) {
+			return
+		}
+	}
+}
+
+// 在访问数据库前先撤销可停结论。正常续报期间只允许沿用仍有效的开门事实，不能续期。
+func (slot *servingSlot) beginReport(attachment uint64, report ServingReport) *servingFrame {
+	before := slot.frame.Load()
+	if before.supersedes(attachment, report) {
+		return nil
+	}
+	if !slot.writing.CompareAndSwap(false, true) {
+		slot.revoke(attachment, report)
+		return nil
+	}
+	pending := revokedServingFrame(attachment, report)
+	if before != nil && before.attachment == attachment && before.report.RunID == report.RunID &&
+		(before.draining || report.open()) {
+		*pending = *before
+		pending.seen = report.Sequence
+		pending.acknowledged = ""
+	}
+	if !slot.frame.CompareAndSwap(before, pending) {
+		slot.writing.Store(false)
+		return nil
+	}
+	return pending
 }
 
 // Report 先验证权威身份和实际挂载，再推进防重放游标。旧版本没有报告，不自动把它们纳入管理。
@@ -159,7 +211,8 @@ func (s *ServingService) Report(ctx context.Context, id agentauth.Identity, boot
 		effective, _ := s.slots.LoadOrStore(key, &servingSlot{})
 		slot = effective.(*servingSlot)
 	}
-	if !slot.writing.CompareAndSwap(false, true) {
+	pending := slot.beginReport(live.AttachmentID, report)
+	if pending == nil {
 		return ServingReply{}, errServingConflict
 	}
 	defer slot.writing.Store(false)
@@ -185,13 +238,16 @@ func (s *ServingService) Report(ctx context.Context, id agentauth.Identity, boot
 		return nil
 	})
 	if err != nil {
+		slot.frame.CompareAndSwap(pending, revokedServingFrame(live.AttachmentID, report))
 		return ServingReply{}, err
 	}
-	frame := &servingFrame{report: report, attachment: live.AttachmentID, observed: now, namespace: id.Namespace, draining: target.Draining}
+	frame := &servingFrame{report: report, seen: report.Sequence, attachment: live.AttachmentID, observed: now, namespace: id.Namespace, draining: target.Draining}
 	if report.OperationID == target.ServingOperationID {
 		frame.acknowledged = target.ServingOperationID
 	}
-	slot.frame.Store(frame)
+	if !slot.frame.CompareAndSwap(pending, frame) {
+		return ServingReply{}, errServingConflict
+	}
 	return ServingReply{RunID: report.RunID, Sequence: report.Sequence, Draining: target.Draining, OperationID: target.ServingOperationID}, nil
 }
 
@@ -201,7 +257,7 @@ func matchesAttachment(live *runtime.Instance, boot, identity string) bool {
 }
 
 func (f *servingFrame) fresh(now time.Time, instance *runtime.Instance) bool {
-	return f != nil && instance != nil && instance.Status == runtime.StatusOnline && instance.IdentityStatus != "mismatch" &&
+	return f != nil && !f.observed.IsZero() && instance != nil && instance.Status == runtime.StatusOnline && instance.IdentityStatus != "mismatch" &&
 		instance.AttachmentID == f.attachment && !f.observed.After(now) && now.Sub(f.observed) <= servingTTL
 }
 
@@ -282,7 +338,7 @@ func (s *ServingService) snapshot(target *repository.ServingTarget, op *model.Se
 	result.State = servingDraining
 	if op != nil && op.ServerPK == target.ServerPK && op.ResumedRunID == "" && frame.acknowledged == op.OperationID &&
 		frame.report.empty() && live.PlayerCount == 0 && live.PlayerCountObservedAt.UnixMilli() > op.StartedAtMs &&
-		!live.PlayerCountObservedAt.After(now) && now.Sub(live.PlayerCountObservedAt) <= servingTTL {
+		!live.PlayerCountObservedAt.After(now) && now.Sub(live.PlayerCountObservedAt) <= servingTTL && slot.frame.Load() == frame {
 		result.State = servingDrained
 		result.SafeToStop = true
 	}
