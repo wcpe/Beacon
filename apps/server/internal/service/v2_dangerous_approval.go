@@ -50,6 +50,7 @@ func RegisterV2ControlPlaneApprovalAdapters(registry *authz.ApprovalRegistry, sv
 		authz.OperationTopologyDefaultEntryChange, authz.OperationTopologyLobbyMemberMove,
 		authz.OperationTopologyDrainingDisable, authz.OperationServerArchive, authz.OperationServerRestore, authz.OperationServerPermanentDelete,
 		authz.OperationNamespaceArchive, authz.OperationNamespaceRestore, authz.OperationNamespacePermanentDelete,
+		authz.OperationNamespaceEnroll,
 	} {
 		registry.Register(kind, authz.RequireExecutionReceipt(v2ApprovalAdapter{svc: svc}))
 	}
@@ -336,6 +337,8 @@ func (s *V2ControlPlaneService) executeApprovedV2Operation(req authz.ApprovalReq
 		return s.applyServerPermanentDelete(p, permit)
 	case authz.OperationTopologyProxyLink:
 		return s.applyProxyLink(req, permit)
+	case authz.OperationNamespaceEnroll:
+		return s.issueInitialNamespaceToken(req, permit)
 	case authz.OperationNamespaceArchive, authz.OperationNamespaceRestore, authz.OperationNamespacePermanentDelete:
 		var p namespaceLifecyclePayload
 		if err := decodeApprovalPayload(req.Payload, &p); err != nil {

@@ -128,6 +128,7 @@ var mcpCoreCatalog = []mcpToolSpec{
 
 	// ── 生命周期：归档与恢复可回退，永久删除不可逆 ──
 	{Name: "beacon.lifecycle.namespace.archive", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "namespace.archive"},
+	{Name: "beacon.metadata.namespaces.issue-initial-token", RiskLevel: MCPRiskCritical, AutomationOnly: true, OperationKind: "namespace.issue_initial_token"},
 	{Name: "beacon.lifecycle.namespace.restore", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "namespace.restore"},
 	{Name: "beacon.lifecycle.namespace.permanent-delete", RiskLevel: MCPRiskCritical, AutomationOnly: true, OperationKind: "namespace.permanent_delete"},
 	{Name: "beacon.lifecycle.server.archive", RiskLevel: MCPRiskHigh, AutomationOnly: true, OperationKind: "server.archive"},

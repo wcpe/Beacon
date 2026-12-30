@@ -268,7 +268,7 @@ func TestMCPToolCatalogRiskNotBelowDescriptor(t *testing.T) {
 		"message.payload.read": true,
 	}
 	// wantChecked 是「有 kind 的工具数 − 豁免数」的精确值。
-	const wantChecked = 26
+	const wantChecked = 27
 
 	checked := 0
 	exemptSeen := map[string]bool{}

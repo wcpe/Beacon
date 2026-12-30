@@ -12,3 +12,6 @@ coverage/
 **/coverage/
 *.log
 **/*.log
+
+# 本机首次接入交接目录
+.beacon-enrollment/

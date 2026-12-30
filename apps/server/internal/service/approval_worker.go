@@ -149,7 +149,12 @@ func (w *ApprovalWorker) execute(req *model.ApprovalRequest) error {
 		return w.finishFailure(req, "审批执行注册表未装配")
 	}
 	var afterCommit func()
+	var handoff enrollmentHandoff
+	defer handoff.close()
 	execErr := w.svc.db.Transaction(func(tx *gorm.DB) error {
+		if req.OperationKind == authz.OperationNamespaceEnroll {
+			tx = tx.WithContext(context.WithValue(tx.Statement.Context, enrollmentContextKey{}, &handoff))
+		}
 		// 先校验认领快照，再仅按 requestID 与 lease 由注册表重读权威事实并签发许可。
 		if _, err := w.loadExecutionRequest(tx, req); err != nil {
 			return err
@@ -172,6 +177,8 @@ func (w *ApprovalWorker) execute(req *model.ApprovalRequest) error {
 		return w.finishSuccess(req, receipt)
 	}
 	if execErr != nil {
+		// 先查回执，确认事务确实未提交才清理。提交结果未知时保留凭据供人工核对。
+		handoff.rollback()
 		return w.handleExecutionError(req, execErr)
 	}
 	if w.svc.registry.RequiresExecutionReceipt(req.OperationKind) {

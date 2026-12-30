@@ -120,6 +120,8 @@ agent 面：
 | POST | `/admin/v2/namespace-trusts` | 授予单向信任（新增或复活，原因必填） |
 | POST | `/admin/v2/namespace-trusts/{id}/revoke` | 收回信任（原因必填，即时生效） |
 
+MCP 的 `beacon.metadata.namespaces.issue-initial-token` 仅提交空空间的首次签发申请。需提供空间编号、稳定代码、原因和幂等键。凭据只在控制面本机交接，返回值不含明文。生产模式禁用。详见[首签规格](specs/namespace-initial-enrollment.md)。
+
 ### 区服权威（P1 · 0.21.x，真源 [v2-zone-authority.md](specs/v2-zone-authority.md) §5）
 
 | 方法 | 路径 | 用途 |

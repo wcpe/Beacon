@@ -102,6 +102,7 @@
 | [0096](0096-split-lobby-cluster-and-shared-game-pool.md) | 入口大厅与共享游戏池必须分成两个池 | 已接受；调度准入与池模型分离，取代此前把两类池混用的做法 |
 | [0097](0097-mcp-development-mode-and-approval-bypass.md) | MCP 部署级开发免审策略与既有审批边界 | 已接受；仅在开发部署策略下部分取代 ADR-0079/0080/0095 的 MCP 人审要求 |
 | [0098](0098-access-and-automation-navigation.md) | 接入与自动化导航归类（部分取代 ADR-0048） | 已接受 |
+| [0099](0099-namespace-enrollment.md) | 空空间首次签发的审批与本机交接 | 已接受 |
 | [0100](0100-proxy-links-continuity.md) | 代理引用与控制面重启期间的目录、回执边界 | 已接受 |
 
 > 模板：状态 / 背景 / 决策 / 理由 / 后果 / 备选方案。

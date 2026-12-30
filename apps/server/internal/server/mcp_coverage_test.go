@@ -304,8 +304,8 @@ func TestMCPManagementCoverageTools(t *testing.T) {
 			t.Fatalf("profile=%s 存在未登记工具注册尝试：%v", profile, got)
 		}
 	}
-	if got := len(mcpToolCatalog); got != 153 {
-		t.Fatalf("登记工具数 %d 与逐项核实的工具数 153 不一致，请先核对业务映射", got)
+	if got := len(mcpToolCatalog); got != 154 {
+		t.Fatalf("登记工具数 %d 与逐项核实的工具数 154 不一致，请先核对业务映射", got)
 	}
 	t.Logf("FR-289 工具基线：%d 项；observer/automation 真实注册均与目录一致", len(mcpToolCatalog))
 }
@@ -551,6 +551,7 @@ var mcpCoverageOperations = []mcpCoverageOperation{
 	{Domain: "凭据治理", Status: "restricted", Kind: authz.OperationMCPOAuthClientCreate, Tool: "", Reason: "MCP 客户端创建由人类管理面审批，MCP 不自举凭据。"},
 	{Domain: "凭据治理", Status: "restricted", Kind: authz.OperationMCPOAuthClientRotate, Tool: "", Reason: "MCP 客户端轮换由人类管理面审批，MCP 不自举凭据。"},
 	{Domain: "凭据治理", Status: "restricted", Kind: authz.OperationMCPOAuthClientEnable, Tool: "", Reason: "MCP 客户端启用由人类管理面审批，MCP 不自举凭据。"},
+	{Domain: "凭据治理", Status: "covered", Kind: authz.OperationNamespaceEnroll, Tool: "beacon.metadata.namespaces.issue-initial-token", Reason: "空空间首签申请仅同机交接。"},
 	{Domain: "空间与集群", Status: "covered", Kind: authz.OperationNamespaceTrustGrant, Tool: "beacon.trust.namespace.grant", Reason: "单向 namespace 信任授予已有显式 MCP 工具。"},
 	{Domain: "拓扑", Status: "covered", Kind: authz.OperationTopologyProxyLink, Tool: "beacon.topology.proxy-links.set", Reason: "逐代理引用经拓扑审批。"},
 	{Domain: "拓扑", Status: "covered", Kind: authz.OperationTopologyServerAssign, Tool: "beacon.topology.servers.assign", Reason: "服务器分配申请已有显式 MCP 工具。"},
