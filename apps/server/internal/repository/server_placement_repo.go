@@ -12,8 +12,9 @@ import (
 // 两者与 config_item / file_object 的 (group_code, scope_target) 书写口径一致，
 // 即 v1 时代 zone_assignment.group_code / zone_code 的同一个业务含义。
 type ServerPlacement struct {
-	GroupCode string
-	ZoneCode  string
+	BCClusterCode string
+	GroupCode     string
+	ZoneCode      string
 }
 
 // ServerPlacementRepository 从新真源（server 表的 zone_id）解析实例归属。
@@ -45,14 +46,16 @@ func (r *ServerPlacementRepository) FindByServer(ns, serverID string) (*ServerPl
 		return nil, nil
 	}
 	var row struct {
-		GroupCode string `gorm:"column:group_code"`
-		ZoneCode  string `gorm:"column:zone_code"`
+		BCClusterCode string `gorm:"column:bc_cluster_code"`
+		GroupCode     string `gorm:"column:group_code"`
+		ZoneCode      string `gorm:"column:zone_code"`
 	}
 	err := r.db.Table("server").
-		Select("region.code AS group_code, zone.code AS zone_code").
+		Select("bc_cluster.code AS bc_cluster_code, region.code AS group_code, zone.code AS zone_code").
 		Joins("JOIN namespace ON namespace.id = server.namespace_id").
 		Joins("JOIN zone ON zone.id = server.zone_id").
 		Joins("JOIN region ON region.id = zone.region_id").
+		Joins("JOIN bc_cluster ON bc_cluster.id = region.bc_cluster_id").
 		Where("namespace.code = ? AND server.server_id = ?", ns, serverID).
 		Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -61,7 +64,7 @@ func (r *ServerPlacementRepository) FindByServer(ns, serverID string) (*ServerPl
 	if err != nil {
 		return nil, err
 	}
-	return &ServerPlacement{GroupCode: row.GroupCode, ZoneCode: row.ZoneCode}, nil
+	return &ServerPlacement{BCClusterCode: row.BCClusterCode, GroupCode: row.GroupCode, ZoneCode: row.ZoneCode}, nil
 }
 
 // FindByNamespace 一次性解析某 namespace 下全部实例的区服归属，返回 serverId → ServerPlacement 映射。
@@ -77,15 +80,17 @@ func (r *ServerPlacementRepository) FindByNamespace(ns string) (map[string]Serve
 		return map[string]ServerPlacement{}, nil
 	}
 	var rows []struct {
-		ServerID  string `gorm:"column:server_id"`
-		GroupCode string `gorm:"column:group_code"`
-		ZoneCode  string `gorm:"column:zone_code"`
+		ServerID      string `gorm:"column:server_id"`
+		BCClusterCode string `gorm:"column:bc_cluster_code"`
+		GroupCode     string `gorm:"column:group_code"`
+		ZoneCode      string `gorm:"column:zone_code"`
 	}
 	err := r.db.Table("server").
-		Select("server.server_id AS server_id, region.code AS group_code, zone.code AS zone_code").
+		Select("server.server_id AS server_id, bc_cluster.code AS bc_cluster_code, region.code AS group_code, zone.code AS zone_code").
 		Joins("JOIN namespace ON namespace.id = server.namespace_id").
 		Joins("JOIN zone ON zone.id = server.zone_id").
 		Joins("JOIN region ON region.id = zone.region_id").
+		Joins("JOIN bc_cluster ON bc_cluster.id = region.bc_cluster_id").
 		Where("namespace.code = ?", ns).
 		Find(&rows).Error
 	if err != nil {
@@ -93,7 +98,7 @@ func (r *ServerPlacementRepository) FindByNamespace(ns string) (map[string]Serve
 	}
 	out := make(map[string]ServerPlacement, len(rows))
 	for _, row := range rows {
-		out[row.ServerID] = ServerPlacement{GroupCode: row.GroupCode, ZoneCode: row.ZoneCode}
+		out[row.ServerID] = ServerPlacement{BCClusterCode: row.BCClusterCode, GroupCode: row.GroupCode, ZoneCode: row.ZoneCode}
 	}
 	return out, nil
 }

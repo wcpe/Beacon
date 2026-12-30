@@ -240,6 +240,8 @@ var (
 	ErrIdentityRequired = New(http.StatusBadRequest, "IDENTITY_REQUIRED", "缺少必要的身份标识")
 	// ErrDuplicateServerID 同 serverId 已有仍新鲜的不同地址实例在线。
 	ErrDuplicateServerID = New(http.StatusConflict, "DUPLICATE_SERVER_ID", "serverId 冲突：已有不同地址实例在线")
+	// ErrIdentityContractMismatch 表示 CoreLib/JM identity contract 与 Beacon 权威拓扑不一致。
+	ErrIdentityContractMismatch = New(http.StatusConflict, "IDENTITY_CONTRACT_MISMATCH", "identity contract 与 Beacon 拓扑不一致")
 	// ErrNotRegistered 心跳/上报时实例未注册。
 	ErrNotRegistered = New(http.StatusNotFound, "NOT_REGISTERED", "实例未注册")
 	// ErrStreamingUnsupported 当前 ResponseWriter 不支持流式刷写（无 http.Flusher），无法承载 SSE 推送。

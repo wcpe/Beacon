@@ -70,6 +70,11 @@ type instanceView struct {
 	ZoneDefaultEntry bool `json:"zoneDefaultEntry"`
 	// LobbyClusterMember 标记该受管实例是否属于 namespace 大厅集群；仅用于 BC 目录投影。
 	LobbyClusterMember bool `json:"lobbyClusterMember"`
+	// Identity* 是 Beacon 对 CoreLib/JM identity contract 的一致性观测。
+	IdentityStatus          string `json:"identityStatus"`
+	IdentityReason          string `json:"identityReason,omitempty"`
+	IdentityContractVersion int    `json:"identityContractVersion,omitempty"`
+	IdentityEpoch           uint64 `json:"identityEpoch,omitempty"`
 	// Proxy 是 bc（bungee 代理）专属负载指标（FR-34，仅 bc 非零、bukkit 恒零）；供代理服管理页逐台展示底层参数（FR-52）。
 	// 这是控制面已持有的内存事实补暴露在逐实例视图上（此前仅在 metrics/summary 聚合暴露），加法且向后兼容。
 	Proxy        proxyMetricsView `json:"proxy"`
@@ -134,6 +139,8 @@ func toInstanceView(i *runtime.Instance, defaultEntries, lobbyMembers map[string
 		HealthReason:        runtime.HealthReason(age, hc.degradedAfter, hc.ttl, hc.offlineGrace, i.Status),
 		AppliedMD5:          i.AppliedMD5, PlayerCount: i.PlayerCount,
 		TPS: i.TPS, Backends: i.Backends, ZoneDefaultEntry: defaultEntries[i.ServerID], LobbyClusterMember: lobbyMembers[i.ServerID],
+		IdentityStatus: i.IdentityStatus, IdentityReason: i.IdentityReason,
+		IdentityContractVersion: i.IdentityContractVersion, IdentityEpoch: i.IdentityEpoch,
 		Proxy: toProxyMetricsView(i.Proxy), RegisteredAt: i.RegisteredAt,
 	}
 }

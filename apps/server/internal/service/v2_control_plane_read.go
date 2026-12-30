@@ -42,8 +42,14 @@ type ServerView struct {
 	Online          bool                 `json:"online"`
 	Assigned        bool                 `json:"assigned"`
 	// Tags server 键值标签（FR-227），按 key 升序；无标签为空数组。
-	Tags      []ServerTagView `json:"tags"`
-	CreatedAt time.Time       `json:"createdAt"`
+	Tags []ServerTagView `json:"tags"`
+	// Identity* 是 Beacon 对 CoreLib/JM identity contract 的一致性观测。
+	// 未注册或旧 agent 统一标记 legacy，便于 JM 在 /admin/v2/servers 读取。
+	IdentityStatus          string    `json:"identityStatus"`
+	IdentityReason          string    `json:"identityReason,omitempty"`
+	IdentityContractVersion int       `json:"identityContractVersion,omitempty"`
+	IdentityEpoch           uint64    `json:"identityEpoch,omitempty"`
+	CreatedAt               time.Time `json:"createdAt"`
 }
 
 // ServerTombstoneView 是永久墓碑的脱敏审计摘要。
@@ -88,10 +94,28 @@ func enrichServers(db *gorm.DB, registry *runtime.Registry, servers []model.Serv
 	if err != nil {
 		return nil, err
 	}
+	namespaceCodes, err := loadNamespaceCodes(db, servers)
+	if err != nil {
+		return nil, err
+	}
 	views := make([]ServerView, 0, len(servers))
 	for i := range servers {
 		view := buildServerView(&servers[i], zoneByID, regionNameByID, bcNameByID, onlineKeys)
 		view.Tags = tagsByServer[servers[i].ID]
+		// The runtime registry is the observation source. A server with no
+		// current runtime entry is still queryable and explicitly legacy.
+		view.IdentityStatus = "legacy"
+		view.IdentityReason = "identity contract missing or instance offline"
+		if registry != nil {
+			if inst := registry.Get(namespaceCodes[servers[i].NamespaceID], servers[i].ServerID); inst != nil {
+				if inst.IdentityStatus != "" {
+					view.IdentityStatus = inst.IdentityStatus
+					view.IdentityReason = inst.IdentityReason
+					view.IdentityContractVersion = inst.IdentityContractVersion
+					view.IdentityEpoch = inst.IdentityEpoch
+				}
+			}
+		}
 		if view.Tags == nil {
 			view.Tags = []ServerTagView{}
 		}
@@ -121,6 +145,32 @@ func collectServerRefs(servers []model.Server) (zoneIDs, bcIDs []uint, serverIDs
 		serverSet[servers[i].ServerID] = struct{}{}
 	}
 	return uintKeys(zoneSet), uintKeys(bcSet), stringKeys(serverSet)
+}
+
+// loadNamespaceCodes resolves namespace IDs to their stable codes for runtime
+// registry lookup. It is a single batched read alongside the other view joins.
+func loadNamespaceCodes(db *gorm.DB, servers []model.Server) (map[uint]string, error) {
+	ids := make([]uint, 0, len(servers))
+	seen := make(map[uint]struct{}, len(servers))
+	for _, server := range servers {
+		if _, ok := seen[server.NamespaceID]; ok {
+			continue
+		}
+		seen[server.NamespaceID] = struct{}{}
+		ids = append(ids, server.NamespaceID)
+	}
+	out := make(map[uint]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []model.Namespace
+	if err := db.Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.ID] = row.Code
+	}
+	return out, nil
 }
 
 // loadZoneRegionNames 批量取 zone 行与其所属 region 名。

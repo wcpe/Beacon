@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/wcpe/Beacon/apps/server/internal/apperr"
+	"github.com/wcpe/Beacon/apps/server/internal/identitycontract"
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 	"github.com/wcpe/Beacon/apps/server/internal/repository"
 	"github.com/wcpe/Beacon/apps/server/internal/runtime"
@@ -29,6 +30,8 @@ type RegisterParams struct {
 	// Backends 是 bc 上报的当前后端子服 serverId 集合（仅 bc 填，FR-36 事实）；透传写入内存注册表。
 	Backends []string
 	ClientIP string
+	// Identity 是可选的跨系统身份契约。nil 表示旧 agent，注册后标记 legacy。
+	Identity *identitycontract.Contract
 	// TrustedInternal 标记本次注册来自受信内部调用方（FR-222，spec §3.3）。
 	// 由 agentTokenMiddleware 按 X-Beacon-Token 共享 token 比对结果注入 handler，再透传到此，
 	// **绝不取自请求体**——调用方无法把自己伪装成受信内部调用方。
@@ -37,12 +40,16 @@ type RegisterParams struct {
 
 // RegisterResult 是注册结果（含解析回填的归属与下发的心跳参数）。
 type RegisterResult struct {
-	InstanceKey          string
-	ResolvedGroup        string
-	ResolvedZone         string
-	Assigned             bool
-	HeartbeatIntervalSec int
-	TTLSec               int
+	InstanceKey             string
+	ResolvedGroup           string
+	ResolvedZone            string
+	Assigned                bool
+	HeartbeatIntervalSec    int
+	TTLSec                  int
+	IdentityStatus          string
+	IdentityReason          string
+	IdentityContractVersion int
+	IdentityEpoch           uint64
 	// MachineRegister 非 nil 表示本次注册经机器注册通道直落 active 并完成绑定（FR-222）；
 	// 常规（pending 分权）路径恒为 nil，供 handler 回带权威绑定事实。
 	MachineRegister *MachineRegisterResult
@@ -180,6 +187,21 @@ func (s *InstanceService) Register(p RegisterParams) (*RegisterResult, error) {
 	if err := ensureServerActiveForNamespace(s.db, p.Namespace, p.ServerID); err != nil {
 		return nil, err
 	}
+	// Resolve the persistent placement and validate the contract before the
+	// machine-register path can create or mutate an agent identity.
+	group, zone, assigned := p.GroupHint, "", false
+	placement, err := s.findPlacement(p.Namespace, p.ServerID)
+	if err != nil {
+		return nil, err
+	}
+	if placement != nil {
+		group, zone, assigned = placement.GroupCode, placement.ZoneCode, true
+	}
+	identityResult, identityErr := s.validateIdentity(p.Namespace, p.ServerID, p.Role, placement, p.Identity)
+	if identityErr != nil {
+		slog.Warn("identity contract 校验失败，拒绝实例注册", "namespace", p.Namespace, "serverId", p.ServerID, "reason", identityResult.Reason)
+		return nil, identityErr
+	}
 	// 机器注册通道（FR-222）：受信内部调用方 + 开关开启 → 身份直落 active 并绑定 serverId（不写 pending）。
 	// 开关关闭时仅补记意图审计，注册按既有投影路径继续（行为逐字不变）。
 	machineRegistered, err := s.machineRegisterIfTrusted(p)
@@ -197,23 +219,14 @@ func (s *InstanceService) Register(p RegisterParams) (*RegisterResult, error) {
 		s.audit(p.Namespace, model.ActionInstanceAttach, p.ServerID, "agent", model.ResultFail, p.ClientIP)
 		return nil, apperr.ErrInstanceOfflineRejected
 	}
-	// 归属解析（新真源 server.zone_id）：有归属则 Assigned=true 并回填权威大区/小区，
-	// 无归属（未分配 / 仅分到 BC 集群 / 仅入大厅）退回 agent 提示的 GroupHint 且 zone 为空。
-	group, zone, assigned := p.GroupHint, "", false
-	placement, err := s.placementRepo.FindByServer(p.Namespace, p.ServerID)
-	if err != nil {
-		return nil, err
-	}
-	if placement != nil {
-		group, zone, assigned = placement.GroupCode, placement.ZoneCode, true
-	}
-
 	inst := &runtime.Instance{
 		Namespace: p.Namespace, ServerID: p.ServerID, Role: p.Role, GroupHint: p.GroupHint,
 		ResolvedGroup: group, ResolvedZone: zone, Assigned: assigned,
 		Address: p.Address, Version: p.Version, AgentVersion: p.AgentVersion,
 		Capacity: p.Capacity, Weight: p.Weight, Metadata: p.Metadata,
-		Backends: p.Backends,
+		Backends:       p.Backends,
+		IdentityStatus: identityResult.Status, IdentityReason: identityResult.Reason,
+		IdentityContractVersion: identityResult.Version, IdentityEpoch: identityResult.Epoch,
 	}
 	// 注册守卫和回包用同一份阈值，避免两次热读中途恰好发生调整。
 	ttl := s.currentTTL()
@@ -237,6 +250,8 @@ func (s *InstanceService) Register(p RegisterParams) (*RegisterResult, error) {
 		InstanceKey:   p.Namespace + "/" + p.ServerID,
 		ResolvedGroup: saved.ResolvedGroup, ResolvedZone: saved.ResolvedZone, Assigned: assigned,
 		HeartbeatIntervalSec: int(s.heartbeatInterval.Seconds()), TTLSec: int(ttl.Seconds()),
+		IdentityStatus: saved.IdentityStatus, IdentityReason: saved.IdentityReason,
+		IdentityContractVersion: saved.IdentityContractVersion, IdentityEpoch: saved.IdentityEpoch,
 	}
 	if machineRegistered.IdentityID != "" {
 		res.MachineRegister = &machineRegistered
@@ -247,9 +262,29 @@ func (s *InstanceService) Register(p RegisterParams) (*RegisterResult, error) {
 // Heartbeat 刷新心跳；未注册返回 NOT_REGISTERED。返回 ttlSec。
 // FR-232：心跳在实例由非 online 翻回 online（失联 / 掉线后重新心跳）时自动消解其未恢复告警。
 func (s *InstanceService) Heartbeat(ns, serverID string) (int, error) {
+	return s.HeartbeatWithIdentity(ns, serverID, nil)
+}
+
+// HeartbeatWithIdentity 在续约前校验可选 identity contract。旧 agent 不携带
+// contract 时保持原有运行态状态，新 agent 的 contract 漂移会被拒绝。
+func (s *InstanceService) HeartbeatWithIdentity(ns, serverID string, contract *identitycontract.Contract) (int, error) {
 	if s.db != nil {
 		if err := ensureServerActiveForNamespace(s.db, ns, serverID); err != nil {
 			return 0, err
+		}
+	}
+	if contract != nil {
+		placement, err := s.findPlacement(ns, serverID)
+		if err != nil {
+			return 0, err
+		}
+		result, validationErr := s.validateIdentity(ns, serverID, s.registeredRole(ns, serverID), placement, contract)
+		if validationErr != nil {
+			s.registry.RecordIdentityMismatch(ns, serverID, result.Reason)
+			return 0, validationErr
+		}
+		if !s.registry.SetIdentityStatus(ns, serverID, result.Status, result.Reason, result.Version, result.Epoch) {
+			return 0, apperr.ErrNotRegistered
 		}
 	}
 	prev, ok := s.registry.HeartbeatWithPreviousStatus(ns, serverID, time.Now().UTC())
@@ -278,6 +313,8 @@ type ReportParams struct {
 	Backends *[]string
 	// Proxy 是 bc 专属负载指标（FR-34）：nil=bukkit/旧 agent 缺键（不刷新）；非 nil=bc 上报（刷新）。
 	Proxy *runtime.ProxyMetrics
+	// Identity 是可选的跨系统身份契约。
+	Identity *identitycontract.Contract
 }
 
 // Report 写入 agent 上报指标（人数 / TPS / 内存 / CPU，仅展示）；bc 附报的后端集合随上报刷新（FR-36）。
@@ -286,6 +323,20 @@ func (s *InstanceService) Report(p ReportParams) error {
 	if s.db != nil {
 		if err := ensureServerActiveForNamespace(s.db, p.Namespace, p.ServerID); err != nil {
 			return err
+		}
+	}
+	if p.Identity != nil {
+		placement, err := s.findPlacement(p.Namespace, p.ServerID)
+		if err != nil {
+			return err
+		}
+		result, validationErr := s.validateIdentity(p.Namespace, p.ServerID, s.registeredRole(p.Namespace, p.ServerID), placement, p.Identity)
+		if validationErr != nil {
+			s.registry.RecordIdentityMismatch(p.Namespace, p.ServerID, result.Reason)
+			return validationErr
+		}
+		if !s.registry.SetIdentityStatus(p.Namespace, p.ServerID, result.Status, result.Reason, result.Version, result.Epoch) {
+			return apperr.ErrNotRegistered
 		}
 	}
 	if !s.registry.Report(p.Namespace, p.ServerID, p.AppliedMD5, p.PlayerCount, p.TPS, p.MemUsed, p.MemMax, p.CPULoad, p.Proxy) {
@@ -306,6 +357,8 @@ type DeclarationParams struct {
 	ServerID  string
 	Capacity  *int
 	Labels    map[string]string
+	// Identity 是可选的跨系统身份契约。
+	Identity *identitycontract.Contract
 }
 
 // DeclarationResult 是声明刷新结果：回带**生效后**的容量与标签，供调用方自证（spec §3.1）。
@@ -343,6 +396,20 @@ func (s *InstanceService) Declare(p DeclarationParams) (*DeclarationResult, erro
 		if err := ensureServerActiveForNamespace(s.db, p.Namespace, p.ServerID); err != nil {
 			slog.Warn("声明刷新运行资格校验未通过被拒", "namespace", p.Namespace, "serverId", p.ServerID, "原因", err)
 			return nil, err
+		}
+	}
+	if p.Identity != nil {
+		placement, err := s.findPlacement(p.Namespace, p.ServerID)
+		if err != nil {
+			return nil, err
+		}
+		result, validationErr := s.validateIdentity(p.Namespace, p.ServerID, s.registeredRole(p.Namespace, p.ServerID), placement, p.Identity)
+		if validationErr != nil {
+			s.registry.RecordIdentityMismatch(p.Namespace, p.ServerID, result.Reason)
+			return nil, validationErr
+		}
+		if !s.registry.SetIdentityStatus(p.Namespace, p.ServerID, result.Status, result.Reason, result.Version, result.Epoch) {
+			return nil, apperr.ErrNotRegistered
 		}
 	}
 	if !s.registry.SetDeclaration(p.Namespace, p.ServerID, p.Capacity, labels) {
@@ -390,6 +457,45 @@ func normalizeDeclaredLabels(labels map[string]string) (map[string]string, error
 		out[key] = v
 	}
 	return out, nil
+}
+
+// validateIdentity evaluates a contract against the persistent placement.
+// role is passed for registration where the request has it. Heartbeat/report use
+// the already registered runtime role.
+func (s *InstanceService) validateIdentity(ns, serverID, role string, placement *repository.ServerPlacement, contract *identitycontract.Contract) (identitycontract.Result, error) {
+	expected := identitycontract.ExpectedIdentity{Namespace: ns, ServerID: serverID, Role: role}
+	if placement != nil {
+		expected.BCCluster = placement.BCClusterCode
+		expected.Region = placement.GroupCode
+		expected.Zone = placement.ZoneCode
+	}
+	result := identitycontract.Validate(contract, expected)
+	// identityEpoch is monotonic for a running identity. A delayed heartbeat
+	// from an older process must not roll the observed identity back.
+	if result.Status != identitycontract.StatusMismatch && contract != nil {
+		if current := s.registry.Get(ns, serverID); current != nil && current.IdentityEpoch > 0 && contract.IdentityEpoch < current.IdentityEpoch {
+			result.Status = identitycontract.StatusMismatch
+			result.Reason = "identityEpoch is older than the observed runtime epoch"
+		}
+	}
+	if result.Status == identitycontract.StatusMismatch {
+		return result, apperr.ErrIdentityContractMismatch
+	}
+	return result, nil
+}
+
+func (s *InstanceService) findPlacement(ns, serverID string) (*repository.ServerPlacement, error) {
+	if s.placementRepo == nil {
+		return nil, nil
+	}
+	return s.placementRepo.FindByServer(ns, serverID)
+}
+
+func (s *InstanceService) registeredRole(ns, serverID string) string {
+	if inst := s.registry.Get(ns, serverID); inst != nil {
+		return inst.Role
+	}
+	return ""
 }
 
 // List 按标签过滤列出实例。

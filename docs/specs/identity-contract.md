@@ -1,0 +1,39 @@
+# Cross-system identity contract
+
+Beacon, CoreLib and JianManager share the versioned `identityContract` object. The
+first version uses `contractVersion: 1` and the following JSON field names.
+
+```json
+{
+  "contractVersion": 1,
+  "namespace": "prod",
+  "serverId": "game-1",
+  "role": "bukkit",
+  "jmInstanceId": "jm-prod-game-1",
+  "physical": { "bcCluster": "bc-a", "region": "area-a", "zone": "zone-a" },
+  "corelib": { "serverId": "game-1", "zoneId": "zone-a" },
+  "identityEpoch": 1,
+  "observedAt": "2026-12-28T00:00:00Z"
+}
+```
+
+`namespace`, `serverId`, `role`, `contractVersion`, `identityEpoch` and
+`observedAt` are required in version 1. Beacon compares the namespace, server
+identity and physical path against its persistent `server → zone → region →
+bc_cluster` topology. `corelib.serverId` must agree with `serverId`, while
+`corelib.zoneId` is a separate data partition key. Physical placement is checked using `physical.zone`. `jmInstanceId`
+is carried for cross-system correlation and is not an authority for placement.
+
+The agent register, heartbeat, report and declaration payloads accept the
+optional `identityContract` field. A missing field keeps existing agents
+compatible and records `identityStatus=legacy` with a reason. A valid contract
+records `verified`, epoch and version. A contract that drifts from Beacon's
+identity is rejected with `IDENTITY_CONTRACT_MISMATCH` before the heartbeat or
+runtime facts are written.
+
+Beacon exposes the observation in both `/admin/v1/instances` and
+`/admin/v2/servers` as `identityStatus`, `identityReason`,
+`identityContractVersion` and `identityEpoch`. The status is an in-memory
+observation associated with a runtime registration. `/admin/v2/servers` reports
+`legacy` for an unregistered or old agent, while the persistent namespace/server
+and placement tables remain the authority used for every validation.

@@ -65,8 +65,14 @@ type Instance struct {
 	Proxy ProxyMetrics
 	// Backends 是该实例（仅 bungee 代理）当前代理的后端子服 serverId 集合，由 agent 上报、控制面只存的事实（FR-36）。
 	// 仅 bc 填、bukkit 恒空；供拓扑 bc→bukkit 连线消费（FR-37）。随注册/上报刷新，仅内存、不落 DB。
-	Backends     []string
-	RegisteredAt time.Time
+	Backends []string
+	// Identity* 是跨系统 identity contract 的运行态一致性状态。Beacon 保留旧 agent
+	// 的 legacy 状态并在实例视图中暴露，避免升级期间误拒既有节点。
+	IdentityStatus          string
+	IdentityReason          string
+	IdentityContractVersion int
+	IdentityEpoch           uint64
+	RegisteredAt            time.Time
 	// 仅记录本次失联的首次提醒时间，随心跳或重注册清零，移出注册表即释放。
 	lostReminderAt time.Time
 }
@@ -177,6 +183,35 @@ func (r *Registry) noteLostReminder(snapshot *Instance, at time.Time) {
 	if inst != nil && inst.Status == StatusLost && inst.LastHeartbeat.Equal(snapshot.LastHeartbeat) {
 		inst.lostReminderAt = at
 	}
+}
+
+// RecordIdentityMismatch 只更新核对结论，不采纳被拒绝的版本、代次或健康状态。
+func (r *Registry) RecordIdentityMismatch(ns, serverID, reason string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if inst := r.lookup(ns, serverID); inst != nil {
+		inst.IdentityStatus = "mismatch"
+		inst.IdentityReason = reason
+	}
+}
+
+// SetIdentityStatus updates only the identity contract observation for an
+// existing instance. It deliberately does not change health or topology fields.
+func (r *Registry) SetIdentityStatus(ns, serverID, status, reason string, version int, epoch uint64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	inst := r.lookup(ns, serverID)
+	if inst == nil {
+		return false
+	}
+	if epoch < inst.IdentityEpoch {
+		return false
+	}
+	inst.IdentityStatus = status
+	inst.IdentityReason = reason
+	inst.IdentityContractVersion = version
+	inst.IdentityEpoch = epoch
+	return true
 }
 
 // Report 写入 agent 上报的运行指标（人数 / TPS / 内存 / CPU，均仅展示不参与决策）；未注册返回 false。
