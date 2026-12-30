@@ -52,15 +52,28 @@ internal fun MessageBus.routeToHandler(message: Message): InboundOutcome {
  * 无订阅者回 delivered——广播 fan-out 及本 namespace 全部在线服，订阅与否是各服本地状态，
  * 不订阅不构成投递失败（pub/sub 可丢语义）；订阅 handler 抛异常回 failed（计入广播聚合 failed_count）。
  */
-internal fun MessageBus.routeToTopicHandler(message: Message): InboundOutcome {
-    val handler = topicHandlers[message.type] ?: return InboundOutcome.delivered(null)
+internal fun MessageBus.routeToTopicHandler(message: Message): InboundOutcome = dispatchTopic(message.type, message)
+
+/** 单个订阅者出错不阻断其余回调。每台服只返回一份回执，保留首次失败原因。 */
+private fun MessageBus.dispatchTopic(
+    topic: String,
+    message: Message,
+): InboundOutcome {
+    val handlers = topicHandlers[topic] ?: return InboundOutcome.delivered(null)
     val startNanos = System.nanoTime()
-    return try {
-        handler(message)
+    var failure: String? = null
+    for (handler in handlers) {
+        try {
+            handler(message)
+        } catch (t: Throwable) {
+            if (failure == null) failure = t.message ?: "handler_error"
+            warn("主题处理器抛异常：topic=$topic，已隔离，错误=${t.message}")
+        }
+    }
+    return if (failure != null) {
+        InboundOutcome.failed(failure)
+    } else {
         InboundOutcome.delivered((System.nanoTime() - startNanos) / 1_000_000L)
-    } catch (t: Throwable) {
-        warn("主题处理器抛异常：topic=${message.type}，已隔离，错误=${t.message}")
-        InboundOutcome.failed(t.message ?: "handler_error")
     }
 }
 
@@ -70,10 +83,5 @@ internal fun MessageBus.onTopicRaw(
     raw: String,
 ) {
     val message = decode(raw) ?: return
-    val handler = topicHandlers[topic] ?: return
-    try {
-        handler(message)
-    } catch (t: Throwable) {
-        warn("主题处理器抛异常：topic=$topic，已隔离，错误=${t.message}")
-    }
+    dispatchTopic(topic, message)
 }

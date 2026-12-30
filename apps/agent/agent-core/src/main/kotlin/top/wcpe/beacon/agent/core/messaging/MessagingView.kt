@@ -61,14 +61,7 @@ class MessagingView(private val bus: MessageBus) : Messaging {
     ): ListenerHandle {
         val registered: (Message) -> Unit = { message -> handler.handle(topic, message.payload) }
         bus.subscribe(topic, registered)
-        return ListenerHandle {
-            // 按本次注册的回调注销，避免旧句柄在新订阅生效后撤掉传输层的同名主题。
-            bus.topicHandlers.computeIfPresent(topic) { _, current ->
-                if (current !== registered) return@computeIfPresent current
-                bus.transport.unsubscribeTopic(topic)
-                null
-            }
-        }
+        return ListenerHandle { bus.unsubscribe(topic, registered) }
     }
 
     override fun sendToPlayer(
