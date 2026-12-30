@@ -16,7 +16,7 @@ import (
 func backendFact() repository.HealthFact {
 	return repository.HealthFact{
 		NamespaceID: 1, Namespace: "prod", ServerID: "s1", Kind: model.ServerKindBackend,
-		ZoneName: "area-1", IdentityStatus: model.AgentIdentityStatusActive,
+		ZoneID: 13, ZoneCode: "area-1", ZoneName: "area-1", IdentityStatus: model.AgentIdentityStatusActive,
 	}
 }
 
@@ -115,7 +115,7 @@ func TestComputeInstanceViewFreshLostCarry(t *testing.T) {
 	if fresh.Level != healthview.LevelHealthy || !fresh.Schedulable || fresh.WeightsRev != 3 {
 		t.Fatalf("活性正常应 healthy 且可调度，实际 %+v", fresh)
 	}
-	if fresh.ZoneName != "area-1" || fresh.Namespace != "prod" {
+	if fresh.ZoneID != fact.ZoneID || fresh.ZoneName != "area-1" || fresh.Namespace != "prod" {
 		t.Fatalf("视图应携带 zone / namespace，实际 %+v", fresh)
 	}
 
@@ -138,7 +138,13 @@ func TestComputeInstanceViewFreshLostCarry(t *testing.T) {
 	// 沿用：窗口无数据、上一轮 ≤30s 且非 lost → 保留分数 / 因子 / 计算时刻，按当前事实重判 schedulable。
 	drainingFact := fact
 	drainingFact.Draining = true
+	drainingFact.ZoneID = 14
+	drainingFact.ZoneName = "二区"
+	drainingFact.ZoneCode = "area-2"
 	carried := computeInstanceView(drainingFact, nil, &fresh, 0, fresh.ComputedAtMs+20_000, weights)
+	if carried.ZoneID != 14 || carried.ZoneCode != "area-2" || carried.ZoneName != "二区" || lost.ZoneID != fact.ZoneID || lost.ZoneCode != fact.ZoneCode || lost.ZoneName != fact.ZoneName {
+		t.Fatalf("沿用指标和失联不能丢失当前小区归属：carried=%+v lost=%+v", carried, lost)
+	}
 	if carried.Score != fresh.Score || carried.Level != fresh.Level || carried.ComputedAtMs != fresh.ComputedAtMs {
 		t.Fatalf("沿用应保留上一轮分数与计算时刻，实际 %+v", carried)
 	}

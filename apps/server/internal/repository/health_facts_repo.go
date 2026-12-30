@@ -9,11 +9,14 @@ import (
 // HealthFact 是一台 server 的健康 / 调度判定事实（FR-147，§4.5 事实来源的 DB 读侧投影）。
 // 由健康计算轮每轮锁外读取；lost / level 等运行态判定不在此结构（属内存计算）。
 type HealthFact struct {
-	NamespaceID uint
-	Namespace   string // namespace code（展示 / 视图用）
-	ServerID    string
-	Kind        string // proxy / backend
-	ZoneName    string // v2 zone 名，未分配为空
+	NamespaceID       uint
+	Namespace         string // namespace code（展示 / 视图用）
+	ServerID          string
+	Kind              string // proxy / backend
+	ZoneID            uint   // 当前空间的小区主键，未分配时为 0
+	ZoneName          string // 健康面板显示名
+	ZoneCode          string // 小区路由代码
+	ZoneCodeAmbiguous bool   // 空间内有同代码小区，禁止按代码路由
 	// LobbyClusterID 是该 server 的大厅归属；0 表示不是大厅成员。
 	LobbyClusterID uint
 	// NamespaceLobbyClusterID 是该 namespace 唯一大厅集群，供空大厅候选快照保留 clusterId。
@@ -29,7 +32,7 @@ type HealthFact struct {
 }
 
 // HealthFactsRepository 批量读取健康计算所需的 DB 事实（server / zone / namespace / agent_identity），
-// 一次全量四表批量取、内存拼装，禁循环内查库（N+1）。
+// 按表批量取、内存拼装，禁循环内查库（N+1）。
 type HealthFactsRepository struct {
 	db *gorm.DB
 }
@@ -48,7 +51,7 @@ func (r *HealthFactsRepository) ListAll() ([]HealthFact, error) {
 	if len(servers) == 0 {
 		return []HealthFact{}, nil
 	}
-	zoneNameByID, err := r.loadZoneNames(servers)
+	zones, err := r.loadZoneRoutes(servers)
 	if err != nil {
 		return nil, err
 	}
@@ -76,9 +79,7 @@ func (r *HealthFactsRepository) ListAll() ([]HealthFact, error) {
 			ServerID: s.ServerID, Kind: s.Kind,
 			NamespaceLobbyClusterID: lobbyByNamespaceID[s.NamespaceID],
 			NamespaceSharedPoolID:   sharedByNamespaceID[s.NamespaceID],
-			Unassigned: s.Kind == model.ServerKindBackend && s.ZoneID == nil && s.LobbyClusterID == nil &&
-				s.SharedPoolID == nil,
-			Draining: s.Draining,
+			Draining:                s.Draining,
 			IdentityStatus: statusByKey[healthFactKey{
 				namespaceID: s.NamespaceID, serverID: s.ServerID,
 			}],
@@ -90,8 +91,14 @@ func (r *HealthFactsRepository) ListAll() ([]HealthFact, error) {
 			fact.SharedPoolID = *s.SharedPoolID
 		}
 		if s.ZoneID != nil {
-			fact.ZoneName = zoneNameByID[*s.ZoneID]
+			zone, ok := zones[*s.ZoneID]
+			if ok && zone.NamespaceID == s.NamespaceID && zone.Code != "" {
+				fact.ZoneID, fact.ZoneName, fact.ZoneCode = zone.ID, zone.Name, zone.Code
+				fact.ZoneCodeAmbiguous = zone.ambiguous
+			}
 		}
+		fact.Unassigned = s.Kind == model.ServerKindBackend && fact.ZoneID == 0 &&
+			s.LobbyClusterID == nil && s.SharedPoolID == nil
 		facts = append(facts, fact)
 	}
 	return facts, nil
@@ -129,28 +136,50 @@ type healthFactKey struct {
 	serverID    string
 }
 
-// loadZoneNames 批量取被引用 zone 的名称映射。
-func (r *HealthFactsRepository) loadZoneNames(servers []model.Server) (map[uint]string, error) {
-	idSet := map[uint]struct{}{}
+type healthZoneRoute struct {
+	ID          uint
+	NamespaceID uint
+	Code        string
+	Name        string
+	ambiguous   bool
+}
+
+// loadZoneRoutes 按空间读取完整小区目录。代码只在大区内唯一，空小区也参与消歧。
+func (r *HealthFactsRepository) loadZoneRoutes(servers []model.Server) (map[uint]healthZoneRoute, error) {
+	spaces := make(map[uint]struct{})
 	for i := range servers {
 		if servers[i].ZoneID != nil {
-			idSet[*servers[i].ZoneID] = struct{}{}
+			spaces[servers[i].NamespaceID] = struct{}{}
 		}
 	}
-	byID := make(map[uint]string, len(idSet))
-	if len(idSet) == 0 {
-		return byID, nil
+	if len(spaces) == 0 {
+		return nil, nil
 	}
-	ids := make([]uint, 0, len(idSet))
-	for id := range idSet {
+	ids := make([]uint, 0, len(spaces))
+	for id := range spaces {
 		ids = append(ids, id)
 	}
-	var zones []model.Zone
-	if err := r.db.Select("id", "name").Where("id IN ?", ids).Find(&zones).Error; err != nil {
+	var rows []healthZoneRoute
+	err := r.db.Table("zone").
+		Select("zone.id, zone.code, zone.name, bc_cluster.namespace_id").
+		Joins("JOIN region ON region.id = zone.region_id").
+		Joins("JOIN bc_cluster ON bc_cluster.id = region.bc_cluster_id").
+		Where("bc_cluster.namespace_id IN ?", ids).Find(&rows).Error
+	if err != nil {
 		return nil, err
 	}
-	for i := range zones {
-		byID[zones[i].ID] = zones[i].Name
+	type zoneKey struct {
+		namespaceID uint
+		code        string
+	}
+	count := make(map[zoneKey]int, len(rows))
+	for _, zone := range rows {
+		count[zoneKey{zone.NamespaceID, zone.Code}]++
+	}
+	byID := make(map[uint]healthZoneRoute, len(rows))
+	for _, zone := range rows {
+		zone.ambiguous = count[zoneKey{zone.NamespaceID, zone.Code}] > 1
+		byID[zone.ID] = zone
 	}
 	return byID, nil
 }

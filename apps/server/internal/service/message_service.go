@@ -197,13 +197,20 @@ func (s *MessageService) sendBroadcast(msg IncomingMessage) MessageSendResult {
 // unassigned 等只是调度劣势，实例仍在线可收广播（可丢语义下的最大可达集合）。
 func (s *MessageService) resolveBroadcastTargets(namespaceID uint, targetZone string) []string {
 	views := s.views.List()
+	var zoneID uint
+	if targetZone != "" {
+		zoneID = zoneIDsByCode(views, namespaceID)[targetZone]
+		if zoneID == 0 {
+			return nil
+		}
+	}
 	targets := make([]string, 0, len(views))
 	for i := range views {
 		v := &views[i]
 		if v.NamespaceID != namespaceID {
 			continue // 广播恒本 namespace：其它 namespace 的在线服绝不进集合
 		}
-		if targetZone != "" && v.ZoneName != targetZone {
+		if targetZone != "" && (v.ZoneID != zoneID || v.ZoneCode != targetZone) {
 			continue
 		}
 		if broadcastUnreachable(v.Reasons) {

@@ -104,8 +104,8 @@ func TestMsgHandlerStructuredPayloadRoundTrip(t *testing.T) {
 // poll 下发消息体带 broadcast:true（定向消息不带该键）。
 func TestMsgHandlerSendBroadcastAndPollFlag(t *testing.T) {
 	h := newMsgHandlerForTest([]healthview.View{
-		{NamespaceID: 1, Namespace: "prod", ServerID: "game-1", Kind: "backend", ZoneName: "z1"},
-		{NamespaceID: 1, Namespace: "prod", ServerID: "game-2", Kind: "backend", ZoneName: "z1"},
+		{NamespaceID: 1, Namespace: "prod", ServerID: "game-1", Kind: "backend", ZoneID: 13, ZoneCode: "z1", ZoneName: "z1"},
+		{NamespaceID: 1, Namespace: "prod", ServerID: "game-2", Kind: "backend", ZoneID: 13, ZoneCode: "z1", ZoneName: "z1"},
 	})
 	nowMs := time.Now().UTC().UnixMilli()
 

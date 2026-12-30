@@ -126,6 +126,7 @@ func (h *V2SchedHandler) Candidates(w http.ResponseWriter, r *http.Request) {
 type schedDecideRequest struct {
 	Scope          string              `json:"scope"`
 	Zone           string              `json:"zone"`
+	ZoneID         *uint               `json:"zoneId"`
 	Purpose        string              `json:"purpose"`
 	Plugin         string              `json:"plugin"`
 	AdmissionScope []map[string]string `json:"admissionScope"`
@@ -168,8 +169,8 @@ func (h *V2SchedHandler) Decide(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = service.SchedScopeZone
 	}
-	outcome, err := h.svc.DecideScopedWithAdmission(identity, scope, req.Zone, req.Purpose, req.Plugin,
-		req.AdmissionScope)
+	target := service.SchedTarget{Scope: scope, ZoneCode: req.Zone, ZoneID: req.ZoneID}
+	outcome, err := h.svc.DecideTarget(identity, target, req.Purpose, req.Plugin, req.AdmissionScope)
 	if err != nil {
 		render.WriteError(w, r, err)
 		return

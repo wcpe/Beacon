@@ -245,7 +245,24 @@ func TestMessageSendInvalidMessageID(t *testing.T) {
 
 // onlineView 构造一条健康视图（广播寻址测试造数用）。
 func onlineView(ns uint, serverID, kind, zone string, reasons ...string) healthview.View {
-	return healthview.View{NamespaceID: ns, Namespace: "prod", ServerID: serverID, Kind: kind, ZoneName: zone, Reasons: reasons}
+	zoneIDs := map[string]uint{"z1": 13, "z2": 14}
+	return healthview.View{NamespaceID: ns, Namespace: "prod", ServerID: serverID, Kind: kind, ZoneID: zoneIDs[zone], ZoneCode: zone, ZoneName: zone, Reasons: reasons}
+}
+
+func TestMessageBroadcastRejectsAmbiguousZoneCode(t *testing.T) {
+	svc, _, _, _, _, views := newMsgSvcWithViews(t)
+	first := onlineView(1, "game-1", model.ServerKindBackend, "z1")
+	other := onlineView(1, "game-2", model.ServerKindBackend, "z1", healthview.ReasonLost)
+	other.ZoneID = 14
+	views.ReplaceAll([]healthview.View{first, other})
+	if targets := svc.resolveBroadcastTargets(1, "z1"); len(targets) != 0 {
+		t.Fatalf("同一空间有两个同代码小区，不能跨区广播：%v", targets)
+	}
+	other.NamespaceID = 2
+	views.ReplaceAll([]healthview.View{first, other})
+	if targets := svc.resolveBroadcastTargets(1, "z1"); len(targets) != 1 || targets[0] != first.ServerID {
+		t.Fatalf("其他空间的同名小区不应干扰发送：%v", targets)
+	}
 }
 
 // broadcastParams 构造广播发送入参。

@@ -188,6 +188,12 @@ agent 面：
 | POST | `/beacon/v2/agent/schedule/decide` | 请求控制面做一次调度决策（产生 traceId）**【已实现·FR-146 服务端】** |
 | POST | `/beacon/v2/agent/schedule/report-local` | 降级期本地决策恢复后补报（幂等）**【已实现·FR-146 服务端】** |
 
+小区调度 `POST /beacon/v2/agent/schedule/decide` 默认使用 `scope=zone`。调用方可发送 `{"zoneId":13}` 或沿用 `{"zone":"game-zone-1"}`。
+
+- `zoneId` 取 Beacon 小区的正整数主键，独立于 `stableId` 和玩家角色数据的分区键。服务端只在请求方所在空间内解析。决策记录的 `zoneName` 保存 `id:13` 这样的原始编号，便于区分使用相同代码的小区。
+- `zone` 使用稳定代码。显示名修改只影响健康面板。代码在本空间内重复时，即使有同代码的空小区，服务端也会从候选快照中移除该代码。按有歧义的代码调度或未找到目标时返回 404 `zone_not_found`。
+- 同时指定两种目标、编号非正整数，或在 `lobby`、`shared_pool` 作用域指定小区目标，均返回 400。
+
 > **FR-244 准入作用域（已实现）**：`POST /beacon/v2/agent/schedule/decide` 新增可选请求键 `admissionScope`（`[{k:v,...}, ...]`，备选之间 OR / 备选之内 AND / 逐项精确相等，不 trim 不折叠大小写），在生成候选的那一刻按「候选节点自己声明过的标签」收窄候选；响应新增可选键 `admissionExcludedCount`（`omitempty`，只计因作用域被排除的台数），`failReason` 新增 `no_candidate_in_scope`（仅当全部候选都因作用域被排除；「部分作用域 + 部分健康」仍为 `no_candidate`），新增 `503 admission_unavailable`（作用域非空但本进程没有标签读取真源——判不了、可重试，**不忽略作用域、不报成没有候选**），决策明细 `excluded` 新增原因码 `admission_scope_mismatch`（先于健康原因）。`GET /beacon/v2/agent/schedule/candidates` 每台候选新增可选键 `labels`（对象），**缺键 = 真源未装配 / 空对象 = 该节点没声明过标签**：这是版本信号，调用方不得把缺键读成"没有声明"。真源只有一处（FR-243 声明端点写进注册表的那一份），**不新增第二真源**；语义与上限见 [sched-admission-scope](specs/sched-admission-scope.md) §3，决策见 [ADR-0087](adr/0087-scheduling-admission-scope-over-self-declared-labels.md)。
 
 > **FR-281 两个池（已实现）**：入口大厅（`LobbyCluster`）与共享游戏池（`SharedPool`）拆成两个 namespace 唯一的池，成员归属四选一互斥（`zoneId` / `lobbyClusterId` / `sharedPoolId` / 无归属）。`POST /beacon/v2/agent/schedule/decide` 的 `scope` 新增取值 `shared_pool`（与 `lobby` 一样**要求 zone 为空**，否则 400）。`GET /beacon/v2/agent/schedule/candidates` 响应新增 `shared` 段（`{poolId, ready, candidates}`），与既有 `lobby` 段（`{clusterId, ready, candidates}`）结构对齐、成员集合互不重叠；**两段都可缺省**——某段缺失表示本帧来源没有该池模型（"看不到"），不得读成"池里没有机器"。管理面新增 `GET /admin/v2/shared-pools` 与 `GET /admin/v2/shared-pools/{id}`（摘要与成员分页，形状同 `lobby-clusters`）。规格见 [shared-game-pool-scheduling](specs/shared-game-pool-scheduling.md)，决策见 [ADR-0096](adr/0096-split-lobby-cluster-and-shared-game-pool.md)。
@@ -221,7 +227,7 @@ agent 面：
 |---|---|---|
 | POST | `/beacon/v2/agent/connections/batch` | proxy 批量上报连接 open / close；可选 `agentTimeMs` 为本次尝试发送时的 UTC 毫秒，仅用于时间差提示，重试时刷新。缺失时兼容旧代理，不用登录时刻推算钟差。超过热保留期的匹配退出只摘名册，不写旧表、不计入 `accepted`。分片与长连接续报见[连接规格](specs/v2-connection-message-storage.md)（FR-145 / FR-300） |
 | GET | `/beacon/v2/agent/player-roster` | 玩家位置名册只读查询（FR-31）：返回 `{namespace, count, players}`，**按鉴权身份只返回本域玩家**（强隔离；空名册为 `{}` 而非 404）；名册权威在控制面、由连接明细驱动 **【已实现·ADR-0063 决策 4】** |
-| POST | `/beacon/v2/agent/messages/send` | 发送跨服消息（server / player / **broadcast** 寻址，广播可选 `targetZone` 做 zone 级定向）；payload 接受 object / array / string / number / boolean / null；Agent 先按 JSON 编码后的 UTF-8 字节数执行 64KB 前置校验，控制面再按中转 / 保存文本执行 64KB 硬校验；`msgType` 非空且 UTF-8 编码 ≤64 字节（冒号合法）。响应 `200 {messageId, status}` 的 `accepted` 仅表示**已受理入队**（送达与否以 `msg_trace` 终态行为准：目标未启用 messaging / 离线 → 限时内落 `expired`）。`messageId` 应为规范 UUIDv7；非 UUIDv7 仍受理（服务端只校验可解析性、不校验版本位，UUIDv4 合法），但终态行改按控制面接收时刻定日表（记 WARN），按 ID 直查走有界回退 **【已实现·FR-149/180】** |
+| POST | `/beacon/v2/agent/messages/send` | 发送跨服消息（server / player / **broadcast** 寻址，广播可选 `targetZone` 按本空间唯一的小区代码定向，找不到或有歧义时不投递）；payload 接受 object / array / string / number / boolean / null；Agent 先按 JSON 编码后的 UTF-8 字节数执行 64KB 前置校验，控制面再按中转 / 保存文本执行 64KB 硬校验；`msgType` 非空且 UTF-8 编码 ≤64 字节（冒号合法）。响应 `200 {messageId, status}` 的 `accepted` 仅表示**已受理入队**（送达与否以 `msg_trace` 终态行为准：目标未启用 messaging / 离线 → 限时内落 `expired`）。`messageId` 应为规范 UUIDv7；非 UUIDv7 仍受理（服务端只校验可解析性、不校验版本位，UUIDv4 合法），但终态行改按控制面接收时刻定日表（记 WARN），按 ID 直查走有界回退 **【已实现·FR-149/180】** |
 | POST | `/beacon/v2/agent/messages/poll` | 长轮询拉取本服待投消息（无消息 204）；payload 往返保持 JSON 类型，string 保持业务原文且不做二次 JSON 编码，object / array / number / boolean 以 JSON 文本中转，null 表示无 payload **【已实现·FR-149】** |
 | POST | `/beacon/v2/agent/messages/ack` | 批量回执投递结果 **【已实现·FR-149/150】** |
 

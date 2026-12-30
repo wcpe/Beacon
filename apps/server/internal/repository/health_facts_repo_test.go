@@ -6,6 +6,41 @@ import (
 	"github.com/wcpe/Beacon/apps/server/internal/model"
 )
 
+func TestHealthFactsKeepRouteWhenZoneLabelChanges(t *testing.T) {
+	db := openRepoSQLite(t, "zone_routing_identity")
+	ns := model.Namespace{Code: "prod", Name: "生产"}
+	if err := db.Create(&ns).Error; err != nil {
+		t.Fatal(err)
+	}
+	cluster := model.BCCluster{NamespaceID: ns.ID, Code: "proxy", Name: "代理"}
+	if err := db.Create(&cluster).Error; err != nil {
+		t.Fatal(err)
+	}
+	region := model.Region{BCClusterID: cluster.ID, Code: "region", Name: "大区"}
+	if err := db.Create(&region).Error; err != nil {
+		t.Fatal(err)
+	}
+	zone := model.Zone{RegionID: region.ID, Code: "game-zone-1", Name: "一区"}
+	if err := db.Create(&zone).Error; err != nil {
+		t.Fatal(err)
+	}
+	server := model.Server{NamespaceID: ns.ID, ServerID: "game-1", Kind: model.ServerKindBackend,
+		Lifecycle: model.ServerLifecycleActive, ZoneID: &zone.ID}
+	if err := db.Create(&server).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo := NewHealthFactsRepository(db)
+	for _, label := range []string{"一区", "新一区"} {
+		if err := db.Model(&zone).Update("name", label).Error; err != nil {
+			t.Fatal(err)
+		}
+		facts, err := repo.ListAll()
+		if err != nil || len(facts) != 1 || facts[0].ZoneID != zone.ID || facts[0].ZoneCode != zone.Code || facts[0].ZoneName != label {
+			t.Fatalf("修改显示名 %q 后路由身份不应改变：%+v err=%v", label, facts, err)
+		}
+	}
+}
+
 // TestHealthFactsListAllExcludesArchivedServers 确保健康事实只投影 active server。
 func TestHealthFactsListAllExcludesArchivedServers(t *testing.T) {
 	db := openRepoSQLite(t, "health_facts_active_servers")
