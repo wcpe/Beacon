@@ -16,12 +16,14 @@ import (
 
 // RegisterParams 是实例注册入参（capacity/weight 顶层、metadata 自定义、无 canary）。
 type RegisterParams struct {
-	Namespace string
-	ServerID  string
-	Role      string
-	GroupHint string
-	Address   string
-	Version   string
+	// 来自已验证的身份和本次进程，旧客户端留空。
+	AttachmentIdentity, AttachmentBoot string
+	Namespace                          string
+	ServerID                           string
+	Role                               string
+	GroupHint                          string
+	Address                            string
+	Version                            string
 	// AgentVersion 是 agent 自身构建版本（FR-86，见 ADR-0039）：agent 注册自报，透传写入内存注册表；旧 agent 缺键则空。
 	AgentVersion string
 	Capacity     int
@@ -220,6 +222,7 @@ func (s *InstanceService) Register(p RegisterParams) (*RegisterResult, error) {
 		return nil, apperr.ErrInstanceOfflineRejected
 	}
 	inst := &runtime.Instance{
+		AttachmentIdentity: p.AttachmentIdentity, AttachmentBoot: p.AttachmentBoot,
 		Namespace: p.Namespace, ServerID: p.ServerID, Role: p.Role, GroupHint: p.GroupHint,
 		ResolvedGroup: group, ResolvedZone: zone, Assigned: assigned,
 		Address: p.Address, Version: p.Version, AgentVersion: p.AgentVersion,
@@ -293,14 +296,15 @@ func (s *InstanceService) HeartbeatWithIdentity(ns, serverID string, contract *i
 
 // ReportParams 是状态上报入参（人数 / TPS / 内存 / CPU 仅展示；Backends 为 bc 后端归属事实，FR-36）。
 type ReportParams struct {
-	Namespace   string
-	ServerID    string
-	AppliedMD5  string
-	PlayerCount int
-	TPS         float64
-	MemUsed     int64
-	MemMax      int64
-	CPULoad     float64
+	ConfirmedPlayerBoot string
+	Namespace           string
+	ServerID            string
+	AppliedMD5          string
+	PlayerCount         int
+	TPS                 float64
+	MemUsed             int64
+	MemMax              int64
+	CPULoad             float64
 	// Backends 用指针区分「缺键」与「显式空集」：nil=旧 agent/bukkit 未报（保留原集合不动）；
 	// 非空指针=bc 显式上报（含空集即清空）。仅 bc 填，向后兼容。
 	Backends *[]string
@@ -323,7 +327,7 @@ func (s *InstanceService) Report(p ReportParams) error {
 		return err
 	}
 	return observationError(s.registry.ReportObserved(p.Namespace, p.ServerID, obs, runtime.MetricsObservation{
-		AppliedMD5: p.AppliedMD5, PlayerCount: p.PlayerCount, TPS: p.TPS, MemUsed: p.MemUsed, MemMax: p.MemMax, CPULoad: p.CPULoad, Proxy: p.Proxy, Backends: p.Backends,
+		ConfirmedPlayerBoot: p.ConfirmedPlayerBoot, AppliedMD5: p.AppliedMD5, PlayerCount: p.PlayerCount, TPS: p.TPS, MemUsed: p.MemUsed, MemMax: p.MemMax, CPULoad: p.CPULoad, Proxy: p.Proxy, Backends: p.Backends,
 	}))
 }
 

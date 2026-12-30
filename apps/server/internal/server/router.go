@@ -14,6 +14,7 @@ import (
 
 // Handlers 汇集各 HTTP 处理器，供路由装配（避免过长的位置参数）。
 type Handlers struct {
+	Serving           *handler.ServingHandler
 	Namespace         *handler.NamespaceHandler
 	Env               *handler.EnvHandler
 	V2                *handler.V2ControlPlaneHandler
@@ -133,6 +134,7 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 		// 旧名 /beacon/v1/agent/register 为兼容别名，见上方 /beacon/v1/agent 组）。
 		r.Route("/beacon/v2/agent", func(r chi.Router) {
 			r.Post("/register", h.V2.AgentRegister)
+			registerServingAgentRoutes(r, h)
 			r.Get("/registration", h.V2.AgentRegistration)
 			r.With(agentV2ReportMiddleware(h.V2)).Post("/proxy-links/snapshot", h.V2.ProxyLinkSnapshot)
 			// 指标上报（FR-144，见 §5.1）：挂 token↔namespace + identity 鉴权中间件（未确认 403）、
@@ -272,6 +274,11 @@ func NewRouter(h Handlers, agentToken string, authn *auth.Authenticator, apiKeys
 			r.Delete("/zones/{id}", h.V2.DeleteZone)
 			// 区服结构树只读聚合（FR-155）
 			r.Get("/zone-tree", h.V2.ZoneTree)
+			if h.Serving != nil {
+				r.Get("/serving/status", h.Serving.Status)
+				r.Post("/serving/drain", h.Serving.Drain)
+				r.Post("/serving/resume", h.Serving.Resume)
+			}
 			if h.TopologyApply != nil {
 				r.Get("/topology/current", h.TopologyApply.Current)
 				r.Post("/topology/apply", h.TopologyApply.Apply)
@@ -537,6 +544,12 @@ func deprecatedAgentRegister(next http.HandlerFunc) http.HandlerFunc {
 		w.Header().Set("Deprecation", "true")
 		w.Header().Set("Link", "<"+agentRegisterSuccessorPath+`>; rel="successor-version"`)
 		next(w, r)
+	}
+}
+
+func registerServingAgentRoutes(r chi.Router, h Handlers) {
+	if h.Serving != nil {
+		r.With(agentV2ReportMiddleware(h.V2)).Post("/serving/report", h.Serving.Report)
 	}
 }
 

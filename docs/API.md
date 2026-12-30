@@ -78,8 +78,20 @@
 | 生命周期：归档 / 永久删除 | P10 RC · v1.1.0 | FR-216/217/218 | [namespace-archive-and-restore.md](specs/namespace-archive-and-restore.md) §3.4 等 | 3 |
 | 大厅集群 | P10 RC · v1.1.0 | FR-199 | [lobby-cluster-authority.md](specs/lobby-cluster-authority.md) §3.4 | 2 |
 | BC 受管目录重同步 | P10 RC · v1.1.0 | FR-201 | [bc-managed-directory-resync.md](specs/bc-managed-directory-resync.md) §3.2 | 2 |
+| 业务准入与排空 | 未发布 | FR-309 | [受管发布与安全停服](specs/serving-maintenance.md) | 4 |
 
-当前表内合计 99 个端点（按各域小节登记的端点条数计，含 env / 标签 / 大厅迁移等子表）；原表 157 个中已移除配置中心 17 / 文件资产 14 / 交付编排 27，共 58 个端点（配置文件、文件资产、变更单、覆盖集等相关路由均已删除，不再对外提供）。P1 基础三段（Agent 身份 / namespace 隔离 / 区服权威）共 45 个，第二版全量规划仍以各规格为准。
+当前表内合计 103 个端点（按各域小节登记的端点条数计，含 env / 标签 / 大厅迁移等子表）；原表 157 个中已移除配置中心 17 / 文件资产 14 / 交付编排 27，共 58 个端点（配置文件、文件资产、变更单、覆盖集等相关路由均已删除，不再对外提供）。P1 基础三段（Agent 身份 / namespace 隔离 / 区服权威）共 45 个，第二版全量规划仍以各规格为准。
+
+### 业务准入与排空
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| POST | `/beacon/v2/agent/serving/report` | 已挂载的后端提交本轮状态并获取当前排空意图 |
+| GET | `/admin/v2/serving/status` | 以命名空间与服务器名回读运行代、排空状态和停服条件 |
+| POST | `/admin/v2/serving/drain` | 使用管理写密钥登记发布操作并排空当前运行代 |
+| POST | `/admin/v2/serving/resume` | 核验当前运行代和原操作所有权后恢复入口 |
+
+字段、错误码和恢复流程见[受管发布与安全停服](specs/serving-maintenance.md)。
 
 ### Agent 身份（P1 · 0.21.x，真源 [v2-agent-identity.md](specs/v2-agent-identity.md) §5）
 

@@ -101,6 +101,8 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 		&model.LobbyCluster{},
 		&model.SharedPool{},
 		&model.Server{},
+		&model.ServingFence{},
+		&model.ServingOperation{},
 		&model.TopologyRevision{},
 		&model.RouteGroup{},
 		&model.RouteGroupZone{},

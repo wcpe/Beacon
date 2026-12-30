@@ -123,6 +123,13 @@ func (p *topologyProjection) resolveServers(tx *gorm.DB, namespaceID uint, serve
 		if err != nil {
 			return err
 		}
+		// 发布维护只影响临时准入。核验操作所属服务器及未关闭状态，只在本地投影还原原始期望。
+		if server.ServingOperationID != "" {
+			if err := checkServingMaintenance(tx, server, s); err != nil {
+				return err
+			}
+			server.Draining = false
+		}
 		if !p.matchesServer(server, s) {
 			return apperr.ErrTopologyPlacement
 		}
@@ -182,4 +189,22 @@ func (p *topologyProjection) matchesServer(row model.Server, s topology.Server) 
 		return row.ZoneID == nil && row.BCClusterID != nil && *row.BCClusterID == p.clusters[s.ClusterRef]
 	}
 	return row.BCClusterID == nil && row.ZoneID != nil && *row.ZoneID == p.zones[s.ZoneRef]
+}
+
+func checkServingMaintenance(tx *gorm.DB, server model.Server, desired topology.Server) error {
+	if !server.Draining || server.Kind != model.ServerKindBackend || desired.DesiredState != "active" {
+		return apperr.ErrTopologyPlacement
+	}
+	var op model.ServingOperation
+	err := tx.Where("operation_id=? AND server_pk=? AND resumed_run_id=''", server.ServingOperationID, server.ID).Take(&op).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return apperr.ErrTopologyPlacement
+	}
+	if err != nil {
+		return err
+	}
+	if op.Owner == "" || op.RequestRunID == "" {
+		return apperr.ErrTopologyPlacement
+	}
+	return nil
 }

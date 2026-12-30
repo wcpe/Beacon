@@ -100,6 +100,7 @@ func (h *AgentHandler) Register(w http.ResponseWriter, r *http.Request) {
 	// 可校验身份，保持原样放行；而其余请求是经 agentTokenMiddleware 的 v2 身份分支进来的——
 	// 该分支的 AuthenticateAgentV2 已要求身份 active、serverId 已绑定、boot 与 DB 一致，
 	// 所以调用者必然持有完整权威身份，自报归属必须与之一致。
+	var attachmentIdentity, attachmentBoot string
 	if !trustedInternal {
 		identity, ok := resolveAgentIdentity(r, h.reportAuth)
 		if !ok {
@@ -107,6 +108,7 @@ func (h *AgentHandler) Register(w http.ResponseWriter, r *http.Request) {
 			render.WriteError(w, r, apperr.ErrUnauthorized)
 			return
 		}
+		attachmentIdentity, attachmentBoot = identity.IdentityID, r.Header.Get("X-Beacon-Boot")
 		if req.Namespace != identity.Namespace || req.ServerID != identity.ServerID {
 			// 复用 ErrIdentityBindingMismatch（409）：语义就是「身份绑定与自报 namespace / serverId 不一致」，
 			// 与 v2 侧同码同文案，运维一眼能看出是部署参数填错而非权限问题。
@@ -122,7 +124,7 @@ func (h *AgentHandler) Register(w http.ResponseWriter, r *http.Request) {
 		Backends: req.Backends, Identity: req.Identity, ClientIP: clientIP(r),
 		// 机器注册分支依据（FR-222，spec §3.3）：调用方类型取自 agentTokenMiddleware 注入的 context 标记
 		// （仅命中 X-Beacon-Token 共享 token 的请求带），**不来自请求体**，调用方无法伪造。
-		TrustedInternal: trustedInternal,
+		TrustedInternal: trustedInternal, AttachmentIdentity: attachmentIdentity, AttachmentBoot: attachmentBoot,
 	})
 	if err != nil {
 		render.WriteError(w, r, err)
@@ -188,7 +190,7 @@ type reportRequest struct {
 	Namespace   string   `json:"namespace"`
 	ServerID    string   `json:"serverId"`
 	AppliedMD5  string   `json:"appliedMd5"`
-	PlayerCount int      `json:"playerCount"`
+	PlayerCount *int     `json:"playerCount"`
 	TPS         float64  `json:"tps"`
 	MemUsed     int64    `json:"memUsed"` // 旧 agent 缺键 → 解析为 0（向后兼容）
 	MemMax      int64    `json:"memMax"`  // 旧 agent 缺键 → 解析为 0（向后兼容）
@@ -264,9 +266,16 @@ func (h *AgentHandler) Report(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// 缺失人数可兼容旧仪表盘，但不得作为发布停服的零在线证据。
+	var count int
+	var confirmedBoot string
+	if req.PlayerCount != nil {
+		count = *req.PlayerCount
+		confirmedBoot = r.Header.Get("X-Beacon-Boot")
+	}
 	if err := h.svc.Report(service.ReportParams{
 		Namespace: ns, ServerID: serverID, AppliedMD5: req.AppliedMD5,
-		PlayerCount: req.PlayerCount, TPS: req.TPS, MemUsed: req.MemUsed, MemMax: req.MemMax,
+		PlayerCount: count, ConfirmedPlayerBoot: confirmedBoot, TPS: req.TPS, MemUsed: req.MemUsed, MemMax: req.MemMax,
 		CPULoad: req.cpuLoadOrUnavailable(), Backends: req.Backends, Proxy: req.Proxy.toRuntime(), Identity: req.Identity,
 	}); err != nil {
 		render.WriteError(w, r, err)
