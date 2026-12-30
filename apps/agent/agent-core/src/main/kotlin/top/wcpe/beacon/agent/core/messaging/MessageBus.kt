@@ -49,8 +49,8 @@ class MessageBus(
     /** 按消息类型注册的处理器：type → handler。非 RPC 收消息后回调，返回值忽略。 */
     internal val typeHandlers = ConcurrentHashMap<String, (MessageContext) -> Unit>()
 
-    /** 主题处理器：topic → handler。 */
-    internal val topicHandlers = ConcurrentHashMap<String, (Message) -> Unit>()
+    /** 注册时按主题替换列表，派发时使用快照，避免在锁内调用业务插件。 */
+    internal val topicHandlers = ConcurrentHashMap<String, List<(Message) -> Unit>>()
 
     /** 等待回信的 RPC 请求：请求 messageId → Future。 */
     internal val pending = ConcurrentHashMap<String, CompletableFuture<Any?>>()
@@ -240,14 +240,30 @@ class MessageBus(
         handler: (Message) -> Unit,
     ) {
         this.requireAvailable()
-        topicHandlers[topic] = handler
-        transport.subscribeTopic(topic) { raw -> this.onTopicRaw(topic, raw) }
+        topicHandlers.compute(topic) { _, current ->
+            if (current == null) {
+                transport.subscribeTopic(topic) { raw -> this.onTopicRaw(topic, raw) }
+            }
+            current.orEmpty() + handler
+        }
     }
 
-    /** 取消主题订阅。 */
-    fun unsubscribe(topic: String) {
-        topicHandlers.remove(topic)
-        transport.unsubscribeTopic(topic)
+    /** 总线内部整组退订。业务侧句柄只移除本次注册的回调。 */
+    fun unsubscribe(topic: String) = unsubscribe(topic, null)
+
+    internal fun unsubscribe(
+        topic: String,
+        handler: ((Message) -> Unit)?,
+    ) {
+        topicHandlers.computeIfPresent(topic) { _, current ->
+            val remaining = if (handler == null) emptyList() else current.filterNot { it === handler }
+            if (remaining.isEmpty()) {
+                transport.unsubscribeTopic(topic)
+                null
+            } else {
+                remaining
+            }
+        }
     }
 
     /**

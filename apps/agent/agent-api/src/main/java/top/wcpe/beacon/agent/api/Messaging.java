@@ -81,6 +81,7 @@ public interface Messaging {
     /**
      * 主题订阅（FR-180 / ADR-0065）：登记本地按 topic 分发的处理器，接收经 {@link #publish} 广播到本服的该主题消息。
      * 与 {@link #on} 的定向消息分发表相互隔离、互不干扰。
+     * 同一主题可注册多个处理器，每次注册独立计数。注销句柄只撤下本次订阅，已开始的派发使用原有快照。
      *
      * @return 可注销句柄（{@link ListenerHandle#remove()} 后取消订阅）
      * @throws IllegalStateException 模块不可用

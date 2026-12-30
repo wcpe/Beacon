@@ -1,6 +1,8 @@
 package top.wcpe.beacon.agent.core.messaging
 
 import top.wcpe.beacon.agent.api.IncomingMessage
+import top.wcpe.beacon.agent.api.ListenerHandle
+import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -10,6 +12,65 @@ import kotlin.test.assertTrue
 /** MessagingView（Java 门面适配）与 DisabledMessaging、MessagingHolder、MessagingModule 单测。 */
 class MessagingViewTest {
     private val settings = MessagingSettings(enabled = true, rpcTimeoutMs = 1000)
+
+    @Test
+    fun `同服两个订阅者分别收到结果且各自注销互不影响`() {
+        val net = FakeNetwork()
+        val sender = MessagingView(newBus(net, "proxy").also { it.start() })
+        val receiver = MessagingView(newBus(net, "lobby").also { it.start() })
+        val seen = mutableListOf<String>()
+        val first = receiver.subscribe("result") { _, value -> seen += "第一方:$value" }
+        val second = receiver.subscribe("result") { _, value -> seen += "第二方:$value" }
+        sender.publish("result", "1")
+        second.remove()
+        second.remove()
+        sender.publish("result", "2")
+        first.remove()
+        sender.publish("result", "3")
+        assertEquals(listOf("第一方:1", "第二方:1", "第一方:2"), seen)
+    }
+
+    @Test
+    fun `回调中注册和注销只影响下一条广播`() {
+        val net = FakeNetwork()
+        val sender = MessagingView(newBus(net, "proxy").also { it.start() })
+        val receiver = MessagingView(newBus(net, "lobby").also { it.start() })
+        val seen = mutableListOf<String>()
+        lateinit var first: ListenerHandle
+        first =
+            receiver.subscribe("result") { _, _ ->
+                seen += "甲"
+                first.remove()
+                receiver.subscribe("result") { _, _ -> seen += "丙" }
+            }
+        receiver.subscribe("result") { _, _ -> seen += "乙" }
+        sender.publish("result", null)
+        sender.publish("result", null)
+        assertEquals(listOf("甲", "乙", "乙", "丙"), seen)
+    }
+
+    @Test
+    fun `并发注册和移除同一主题不会丢掉其他订阅`() {
+        val net = FakeNetwork()
+        val sender = MessagingView(newBus(net, "proxy").also { it.start() })
+        val receiver = MessagingView(newBus(net, "lobby").also { it.start() })
+        val hits = IntArray(16)
+        val start = CompletableFuture<Unit>()
+        val handles =
+            hits.indices.map { id ->
+                start.thenApplyAsync {
+                    receiver.subscribe("result") { _, _ -> hits[id]++ }
+                }
+            }
+        start.complete(Unit)
+        val active = handles.map { it.join() }
+        sender.publish("result", "首次")
+        assertTrue(hits.all { it == 1 })
+        val removed = active.filterIndexed { index, _ -> index % 2 == 0 }.map { CompletableFuture.runAsync(it::remove) }
+        removed.forEach { it.join() }
+        sender.publish("result", "再次")
+        assertEquals(hits.indices.map { 1 + it % 2 }, hits.toList())
+    }
 
     @Test
     fun `DisabledMessaging isAvailable 为 false 且发送抛异常`() {

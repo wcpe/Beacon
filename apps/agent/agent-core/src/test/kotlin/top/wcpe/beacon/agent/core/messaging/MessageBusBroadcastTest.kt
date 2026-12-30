@@ -1,5 +1,6 @@
 package top.wcpe.beacon.agent.core.messaging
 
+import top.wcpe.beacon.agent.api.TopicHandler
 import top.wcpe.beacon.agent.core.id.Uuid7
 import top.wcpe.beacon.agent.core.transport.JsonCodec
 import java.util.concurrent.atomic.AtomicReference
@@ -22,6 +23,8 @@ class MessageBusBroadcastTest {
 
     /** 捕获 publishTopic 出站 raw 的假 transport；入站不经此。 */
     private class CapturingBroadcastTransport : MessageTransport {
+        var subscriptions = 0
+        var unsubscriptions = 0
         val lastTopic = AtomicReference<String>()
         val lastRaw = AtomicReference<String>()
 
@@ -66,9 +69,13 @@ class MessageBusBroadcastTest {
         override fun subscribeTopic(
             topic: String,
             onMessage: (String) -> Unit,
-        ) = Unit
+        ) {
+            subscriptions++
+        }
 
-        override fun unsubscribeTopic(topic: String) = Unit
+        override fun unsubscribeTopic(topic: String) {
+            unsubscriptions++
+        }
     }
 
     /** 尺寸真实的 codec：String 编码为自身（供 payload 上限校验测真字节数）；其它编码为空串。 */
@@ -178,6 +185,43 @@ class MessageBusBroadcastTest {
             bus.deliverInbound(Message(type = "evt", payload = null, messageId = Uuid7.generate(), broadcast = true))
         assertEquals(InboundOutcome.STATUS_DELIVERED, outcome.status)
         assertTrue((outcome.handlerCostMs ?: -1) >= 0, "命中订阅的广播应带非负 handler 耗时")
+    }
+
+    @Test
+    fun `同一主题只订阅一次传输层且最后一个句柄注销才退订`() {
+        val transport = CapturingBroadcastTransport()
+        val bus = bus(transport)
+        val view = MessagingView(bus)
+        val received = mutableListOf<Any?>()
+        val handler = TopicHandler { _, data -> received += data }
+        val first = view.subscribe("result", handler)
+        val second = view.subscribe("result", handler)
+        assertEquals(1, transport.subscriptions)
+        first.remove()
+        first.remove()
+        assertEquals(0, transport.unsubscriptions)
+        val message = Message(type = "result", payload = "回执", messageId = Uuid7.generate(), broadcast = true)
+        assertEquals(InboundOutcome.STATUS_DELIVERED, bus.deliverInbound(message).status)
+        assertEquals(listOf<Any?>("回执"), received)
+        second.remove()
+        second.remove()
+        assertEquals(1, transport.unsubscriptions)
+        assertEquals(InboundOutcome.STATUS_DELIVERED, bus.deliverInbound(message).status)
+        assertEquals(1, received.size)
+    }
+
+    @Test
+    fun `广播异常隔离到单个订阅者且保留失败回执`() {
+        val bus = bus(CapturingBroadcastTransport())
+        val view = MessagingView(bus)
+        val received = mutableListOf<String>()
+        view.subscribe("result") { _, _ -> error("第一方失败") }
+        view.subscribe("result") { _, data -> received += data.toString() }
+        val message = Message(type = "result", payload = "已切服", messageId = Uuid7.generate(), broadcast = true)
+        val outcome = bus.deliverInbound(message)
+        assertEquals(listOf("已切服"), received)
+        assertEquals(InboundOutcome.STATUS_FAILED, outcome.status)
+        assertEquals("第一方失败", outcome.reason)
     }
 
     @Test
