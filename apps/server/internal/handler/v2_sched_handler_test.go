@@ -40,9 +40,10 @@ func schedAgentRequest(method, target string, body any) *http.Request {
 
 // schedTestViews 返回两 zone 的健康视图：area-1 两台可调度 + 一台排除，area-2 全排除，另 ns 一台。
 func schedTestViews() []healthview.View {
+	zoneIDs := map[string]uint{"area-1": 13, "area-2": 14, "area-9": 19}
 	mk := func(ns uint, server, zone string, score int, schedulable bool) healthview.View {
 		v := healthview.View{
-			NamespaceID: ns, Namespace: "prod", ServerID: server, Kind: "backend", ZoneName: zone,
+			NamespaceID: ns, Namespace: "prod", ServerID: server, Kind: "backend", ZoneID: zoneIDs[zone], ZoneCode: zone, ZoneName: zone,
 			Score: score, Level: healthview.LevelHealthy, Schedulable: schedulable,
 			Reasons: []string{}, WeightsRev: 2, OnlineCount: 10, MaxOnline: 100,
 		}
@@ -369,6 +370,40 @@ func TestSchedDecideZoneNotFound(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
 	if body["code"] != "zone_not_found" {
 		t.Fatalf("错误码应 zone_not_found，实际 %v", body["code"])
+	}
+}
+
+func TestSchedDecideZoneID(t *testing.T) {
+	handler := newSchedHandlerForTest(schedTestViews())
+	for _, test := range []struct {
+		name string
+		body map[string]any
+		want int
+	}{
+		{"本区按编号", map[string]any{"zoneId": 13}, http.StatusOK},
+		{"原有代码", map[string]any{"zone": "area-1"}, http.StatusOK},
+		{"别的空间", map[string]any{"zoneId": 19}, http.StatusNotFound},
+		{"展示名不是路由", map[string]any{"zone": "一区"}, http.StatusNotFound},
+		{"空编号", map[string]any{"zoneId": 0}, http.StatusBadRequest},
+		{"负编号", map[string]any{"zoneId": -1}, http.StatusBadRequest},
+		{"混用编号与代码", map[string]any{"zoneId": 13, "zone": "area-2"}, http.StatusBadRequest},
+		{"大厅不能指定小区", map[string]any{"scope": "lobby", "zoneId": 13}, http.StatusBadRequest},
+		{"共享池不能指定小区", map[string]any{"scope": "shared_pool", "zoneId": 13}, http.StatusBadRequest},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			handler.Decide(rec, schedAgentRequest(http.MethodPost, "/beacon/v2/agent/schedule/decide", test.body))
+			if rec.Code != test.want {
+				t.Fatalf("响应码=%d，预期=%d：%s", rec.Code, test.want, rec.Body.String())
+			}
+			if test.want == http.StatusOK {
+				var response schedDecideResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || response.Chosen == nil ||
+					response.Chosen.ServerID != "s-a" || response.CandidateCount != 3 {
+					t.Fatalf("未选中本区最高分目标：%s err=%v", rec.Body.String(), err)
+				}
+			}
+		})
 	}
 }
 

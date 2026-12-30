@@ -214,7 +214,7 @@ func TestAgentDeclarationDoesNotFeedOtherTruthSources(t *testing.T) {
 	ns := ensureNamespaceRowForTest(t, ts, "prod")
 	testHealthViews.ReplaceAll([]healthview.View{{
 		NamespaceID: ns.ID, Namespace: "prod", ServerID: "lobby-1", Kind: "backend",
-		ZoneName: "zoneA", Score: 88, Level: healthview.LevelHealthy, Schedulable: true,
+		ZoneID: 13, ZoneCode: "zoneA", ZoneName: "zoneA", Score: 88, Level: healthview.LevelHealthy, Schedulable: true,
 		OnlineCount: 7, MaxOnline: 200,
 	}})
 	schedSvc := service.NewSchedulingV2Service(testHealthViews, rand.New(rand.NewPCG(1, 2)))

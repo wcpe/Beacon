@@ -19,6 +19,66 @@ func schedTestIdentity() agentauth.Identity {
 	return agentauth.Identity{NamespaceID: 1, Namespace: "prod", ServerID: "req-1", Kind: "backend"}
 }
 
+func TestDecideAmbiguousZoneCodeRequiresID(t *testing.T) {
+	store := healthview.NewStore()
+	first := backendView("game-1", "area-1", 55, 0, 20)
+	second := backendView("game-2", "area-1", 100, 0, 20)
+	second.ZoneID = 14
+	foreign := backendView("game-other", "area-1", 100, 0, 20)
+	foreign.NamespaceID = 2
+	unassigned := backendView("game-stale", "area-1", 100, 0, 20)
+	unassigned.ZoneID = 0
+	store.ReplaceAll([]healthview.View{first, second, foreign, unassigned})
+	svc := newSchedServiceForTest(store, 1)
+	id := schedTestIdentity()
+	if _, err := svc.Decide(id, "area-1", "", ""); !errors.Is(err, apperr.ErrSchedZoneNotFound) {
+		t.Fatalf("同一空间的重复代码应拒绝：%v", err)
+	}
+	if zones := svc.Candidates(id).Zones; len(zones) != 0 {
+		t.Fatalf("降级快照不能合并不同小区：%+v", zones)
+	}
+	target := SchedTarget{Scope: SchedScopeZone, ZoneID: &first.ZoneID}
+	outcome, err := svc.DecideTarget(id, target, "", "", nil)
+	if err != nil || outcome.ChosenServerID != first.ServerID || outcome.CandidateCount != 1 || outcome.ZoneName != "id:13" {
+		t.Fatalf("按编号只能选中目标小区且遵守空间边界：%+v err=%v", outcome, err)
+	}
+	if _, err := svc.DecideTarget(id, target, "", "", []map[string]string{{"game": "mainline"}}); !errors.Is(err, apperr.ErrSchedAdmissionUnavailable) {
+		t.Fatalf("编号寻址不能跳过准入检查：%v", err)
+	}
+	second.Schedulable = false
+	store.ReplaceAll([]healthview.View{first, second, foreign})
+	if zones := svc.Candidates(id).Zones; len(zones) != 0 {
+		t.Fatalf("候选下线不能消除小区歧义：%+v", zones)
+	}
+	store.ReplaceAll([]healthview.View{first, foreign, unassigned})
+	outcome, err = svc.Decide(id, "area-1", "", "")
+	if err != nil || outcome.ChosenServerID != first.ServerID || outcome.CandidateCount != 1 {
+		t.Fatalf("原有代码在本空间唯一时应正常工作：%+v err=%v", outcome, err)
+	}
+}
+
+// 同代码小区即使没有可选服，仍须能从决策记录还原每次请求的目标。
+func TestZoneIDDecisionAudit(t *testing.T) {
+	store := healthview.NewStore()
+	first := excludedView("game-a", "area-1", healthview.ReasonDraining)
+	second := excludedView("game-b", "area-1", healthview.ReasonDraining)
+	second.ZoneID = 14
+	store.ReplaceAll([]healthview.View{first, second})
+	svc := newSchedServiceForTest(store, 1)
+	sink := &fakeSchedEnqueuer{}
+	svc.SetDecisionEnqueuer(sink)
+	for _, zoneID := range []uint{first.ZoneID, second.ZoneID} {
+		target := SchedTarget{Scope: SchedScopeZone, ZoneID: &zoneID}
+		out, err := svc.DecideTarget(schedTestIdentity(), target, "", "", nil)
+		if err != nil || out.FailReason != SchedFailNoCandidate {
+			t.Fatalf("排空小区应无候选，得到 %+v %v", out, err)
+		}
+	}
+	if len(sink.rows) != 2 || sink.rows[0].ZoneName != "id:13" || sink.rows[1].ZoneName != "id:14" {
+		t.Fatalf("按编号调度的记录未保留请求目标，得到 %+v", sink.rows)
+	}
+}
+
 // newSchedServiceForTest 构造注入固定随机种子与步进时钟的决策服务（同种子结果可复现）。
 // 每次 now() 前进 1ms，DurationMs 可确定断言。
 func newSchedServiceForTest(store *healthview.Store, seed uint64) *SchedulingV2Service {
@@ -35,8 +95,9 @@ func newSchedServiceForTest(store *healthview.Store, seed uint64) *SchedulingV2S
 
 // backendView 构造一台可调度 backend 视图。
 func backendView(serverID, zone string, score, online, maxOnline int) healthview.View {
+	zoneIDs := map[string]uint{"area-1": 13, "area-2": 14, "zone-b": 15}
 	return healthview.View{
-		NamespaceID: 1, Namespace: "prod", ServerID: serverID, Kind: "backend", ZoneName: zone,
+		NamespaceID: 1, Namespace: "prod", ServerID: serverID, Kind: "backend", ZoneID: zoneIDs[zone], ZoneCode: zone, ZoneName: zone,
 		Score: score, Level: healthview.LevelHealthy, Schedulable: true,
 		Reasons: []string{}, WeightsRev: 3, OnlineCount: online, MaxOnline: maxOnline,
 	}

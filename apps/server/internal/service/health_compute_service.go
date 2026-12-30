@@ -207,7 +207,8 @@ func freshView(fact repository.HealthFact, fresh []metricwindow.Sample, activeAl
 	reasons := SchedulableReasons(scheduleFactsOf(fact, false, level))
 	return healthview.View{
 		NamespaceID: fact.NamespaceID, Namespace: fact.Namespace,
-		ServerID: fact.ServerID, Kind: fact.Kind, ZoneName: fact.ZoneName,
+		ServerID: fact.ServerID, Kind: fact.Kind, ZoneID: fact.ZoneID, ZoneName: fact.ZoneName,
+		ZoneCode: fact.ZoneCode, ZoneCodeAmbiguous: fact.ZoneCodeAmbiguous,
 		LobbyClusterID: fact.LobbyClusterID, NamespaceLobbyClusterID: fact.NamespaceLobbyClusterID,
 		SharedPoolID: fact.SharedPoolID, NamespaceSharedPoolID: fact.NamespaceSharedPoolID,
 		Score: score, Level: level,
@@ -223,7 +224,8 @@ func carriedView(fact repository.HealthFact, prev *healthview.View) healthview.V
 	reasons := SchedulableReasons(scheduleFactsOf(fact, false, prev.Level))
 	return healthview.View{
 		NamespaceID: fact.NamespaceID, Namespace: fact.Namespace,
-		ServerID: fact.ServerID, Kind: fact.Kind, ZoneName: fact.ZoneName,
+		ServerID: fact.ServerID, Kind: fact.Kind, ZoneID: fact.ZoneID, ZoneName: fact.ZoneName,
+		ZoneCode: fact.ZoneCode, ZoneCodeAmbiguous: fact.ZoneCodeAmbiguous,
 		LobbyClusterID: fact.LobbyClusterID, NamespaceLobbyClusterID: fact.NamespaceLobbyClusterID,
 		SharedPoolID: fact.SharedPoolID, NamespaceSharedPoolID: fact.NamespaceSharedPoolID,
 		Score: prev.Score, Level: prev.Level,
@@ -238,7 +240,8 @@ func lostView(fact repository.HealthFact, nowMs int64, weightsRev int) healthvie
 	reasons := SchedulableReasons(scheduleFactsOf(fact, true, healthview.LevelUnhealthy))
 	return healthview.View{
 		NamespaceID: fact.NamespaceID, Namespace: fact.Namespace,
-		ServerID: fact.ServerID, Kind: fact.Kind, ZoneName: fact.ZoneName,
+		ServerID: fact.ServerID, Kind: fact.Kind, ZoneID: fact.ZoneID, ZoneName: fact.ZoneName,
+		ZoneCode: fact.ZoneCode, ZoneCodeAmbiguous: fact.ZoneCodeAmbiguous,
 		LobbyClusterID: fact.LobbyClusterID, NamespaceLobbyClusterID: fact.NamespaceLobbyClusterID,
 		SharedPoolID: fact.SharedPoolID, NamespaceSharedPoolID: fact.NamespaceSharedPoolID,
 		Score: 0, Level: healthview.LevelUnhealthy,

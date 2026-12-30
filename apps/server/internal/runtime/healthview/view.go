@@ -47,11 +47,14 @@ type Factor struct {
 
 // View 单实例当前健康视图（内存真源；快照表仅回放副本）
 type View struct {
-	NamespaceID uint
-	Namespace   string // namespace code
-	ServerID    string
-	Kind        string // proxy / backend
-	ZoneName    string // v2 zone 名，未分配为空
+	NamespaceID       uint
+	Namespace         string // namespace code
+	ServerID          string
+	Kind              string // proxy / backend
+	ZoneID            uint   // 当前空间的小区主键，未分配时为 0
+	ZoneName          string // 健康面板显示名
+	ZoneCode          string // 小区路由代码
+	ZoneCodeAmbiguous bool   // 空间内有同代码小区，禁止按代码路由
 	// LobbyClusterID 是该 server 的大厅归属；0 表示不是大厅成员。
 	LobbyClusterID uint
 	// NamespaceLobbyClusterID 是该 namespace 唯一大厅集群，供空大厅快照保留权威集群标识。

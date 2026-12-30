@@ -38,7 +38,7 @@ type SchedDecisionV2 struct {
 	Plugin string `gorm:"column:plugin;size:64;not null"`
 	// 业务用途说明（可空存空串，如 lobby-transfer）
 	Purpose string `gorm:"column:purpose;size:128;not null"`
-	// 请求目标小区（按名称寻址，spec §8 待定 8）
+	// 请求目标小区，按代码调度保留原代码，按主键调度记录 id:<编号>
 	ZoneName string `gorm:"column:zone_name;size:64;not null"`
 	// 决策所用策略名（本版恒 highest_score）
 	Strategy string `gorm:"column:strategy;size:32;not null"`

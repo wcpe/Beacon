@@ -70,7 +70,7 @@ const (
 	// SchedExcludedAdmissionMismatch 单台候选因不满足准入作用域被排除的明细原因码（FR-244，落 excluded 列）。
 	// 取值字符串是前后端与 agent 侧对接的事实，与常量名解耦：改名不改值。
 	SchedExcludedAdmissionMismatch = "admission_scope_mismatch"
-	// SchedFailZoneNotFound 请求方 namespace 内无该 zone 名（HTTP 404，决策行仍落库可查）。
+	// SchedFailZoneNotFound 请求方空间内找不到小区或代码有歧义（HTTP 404，决策行仍落库可查）。
 	SchedFailZoneNotFound = "zone_not_found"
 	// SchedScopeZone 保持既有按小区调度的缺省作用域。
 	SchedScopeZone = "zone"
@@ -171,7 +171,7 @@ func NewSchedulingV2Service(views *healthview.Store, rng *rand.Rand) *Scheduling
 }
 
 // Decide 在请求方 namespace 的目标 zone 内执行一次 highest_score 调度决策（spec §4.6 正常路径）。
-// ns 内无该 zone 名 → ErrSchedZoneNotFound（决策行仍产出可查）；候选全被排除 → 成功返回但
+// 空间内没有唯一匹配代码的小区时返回 ErrSchedZoneNotFound。候选全被排除时成功返回但
 // failReason=no_candidate。产出的 outcome 同时是响应数据与决策日表行的内存形态。
 func (s *SchedulingV2Service) Decide(id agentauth.Identity, zone, purpose, plugin string) (SchedDecisionOutcome, error) {
 	return s.DecideScoped(id, SchedScopeZone, zone, purpose, plugin)
@@ -208,7 +208,20 @@ func (s *SchedulingV2Service) DecideScoped(id agentauth.Identity, scope, zone, p
 // 故不读真源、不因真源未装配报 503、也不会被印成 no_candidate_in_scope。
 func (s *SchedulingV2Service) DecideScopedWithAdmission(id agentauth.Identity, scope, zone, purpose, plugin string,
 	admission []map[string]string) (SchedDecisionOutcome, error) {
-	if err := validateScopedDecideParams(scope, zone, purpose, plugin); err != nil {
+	return s.DecideTarget(id, SchedTarget{Scope: scope, ZoneCode: zone}, purpose, plugin, admission)
+}
+
+// SchedTarget 描述一次调度的作用域。小区目标在代码和主键中二选一。
+type SchedTarget struct {
+	Scope    string
+	ZoneCode string
+	ZoneID   *uint
+}
+
+// DecideTarget 在请求方空间内解析目标后，统一执行健康与准入检查。
+func (s *SchedulingV2Service) DecideTarget(id agentauth.Identity, target SchedTarget, purpose, plugin string,
+	admission []map[string]string) (SchedDecisionOutcome, error) {
+	if err := validateScopedDecideParams(target, purpose, plugin); err != nil {
 		return SchedDecisionOutcome{}, err
 	}
 	if err := validateAdmissionScope(admission); err != nil {
@@ -230,13 +243,17 @@ func (s *SchedulingV2Service) DecideScopedWithAdmission(id agentauth.Identity, s
 		RequesterServerID: id.ServerID,
 		Plugin:            plugin,
 		Purpose:           purpose,
-		ZoneName:          zone,
+		ZoneName:          target.ZoneCode,
 		Strategy:          SchedStrategyHighestScore,
 		Source:            SchedSourceControlPlane,
 		Excluded:          []SchedExcluded{},
 		ChosenScore:       -1,
 	}
-	views, found := s.scopedViews(id.NamespaceID, scope, zone)
+	if target.ZoneID != nil {
+		// 保留原始请求目标。同代码小区即使都没有可选服务器，也能分辨决策记录。
+		outcome.ZoneName = fmt.Sprintf("id:%d", *target.ZoneID)
+	}
+	views, found := s.scopedViews(id.NamespaceID, target)
 	if !found {
 		outcome.FailReason = SchedFailZoneNotFound
 		s.finish(&outcome, started)
@@ -352,18 +369,24 @@ func toSchedDecisionRow(o SchedDecisionOutcome) model.SchedDecisionV2 {
 	}
 }
 
-// validateScopedDecideParams 校验 scope 与其目标字段形状；池档（lobby / shared_pool）不接受非空 zone。
-func validateScopedDecideParams(scope, zone, purpose, plugin string) error {
+// validateScopedDecideParams 校验调度范围与目标字段，两种池均不接受小区代码或主键。
+func validateScopedDecideParams(target SchedTarget, purpose, plugin string) error {
 	if len(purpose) > schedPurposeMaxLen || len(plugin) > schedPluginMaxLen {
 		return apperr.ErrInvalidParam
 	}
-	switch scope {
+	if target.ZoneID != nil {
+		if target.Scope != SchedScopeZone || *target.ZoneID == 0 || target.ZoneCode != "" {
+			return apperr.ErrInvalidParam
+		}
+		return nil
+	}
+	switch target.Scope {
 	case SchedScopeZone:
-		if zone == "" || len(zone) > schedZoneNameMaxLen {
+		if target.ZoneCode == "" || len(target.ZoneCode) > schedZoneNameMaxLen {
 			return apperr.ErrInvalidParam
 		}
 	case SchedScopeLobby, SchedScopeSharedPool:
-		if zone != "" {
+		if target.ZoneCode != "" {
 			return apperr.ErrInvalidParam
 		}
 	default:
@@ -400,14 +423,14 @@ func validateAdmissionScope(admission []map[string]string) error {
 
 // scopedViews 返回目标作用域的健康视图。池档（lobby / shared_pool）即使没有成员也视为有效作用域
 // 并返回空集，让调用方以 no_candidate 表达业务结果；只有 zone 才使用 zone_not_found。
-func (s *SchedulingV2Service) scopedViews(namespaceID uint, scope, zone string) ([]healthview.View, bool) {
-	if scope == SchedScopeLobby {
+func (s *SchedulingV2Service) scopedViews(namespaceID uint, target SchedTarget) ([]healthview.View, bool) {
+	if target.Scope == SchedScopeLobby {
 		return s.lobbyViews(namespaceID), true
 	}
-	if scope == SchedScopeSharedPool {
+	if target.Scope == SchedScopeSharedPool {
 		return s.sharedPoolViews(namespaceID), true
 	}
-	views := s.zoneViews(namespaceID, zone)
+	views := s.zoneViews(namespaceID, target)
 	return views, len(views) > 0
 }
 
@@ -468,12 +491,38 @@ func namespaceSharedPoolID(views []healthview.View, namespaceID uint) uint {
 	return 0
 }
 
-// zoneViews 取请求方 namespace 内目标 zone 的全部健康视图，按 serverId 排序（确定枚举序）。
-func (s *SchedulingV2Service) zoneViews(namespaceID uint, zone string) []healthview.View {
+// zoneIDsByCode 只接受本空间唯一的小区代码。目录已标记歧义或快照不一致时保留 0。
+func zoneIDsByCode(views []healthview.View, namespaceID uint) map[string]uint {
+	ids := make(map[string]uint)
+	for _, view := range views {
+		if view.NamespaceID != namespaceID || view.ZoneID == 0 || view.ZoneCode == "" {
+			continue
+		}
+		code := view.ZoneCode
+		if previous, exists := ids[code]; view.ZoneCodeAmbiguous || (exists && previous != view.ZoneID) {
+			ids[code] = 0
+			continue
+		}
+		ids[code] = view.ZoneID
+	}
+	return ids
+}
+
+func (s *SchedulingV2Service) zoneViews(namespaceID uint, target SchedTarget) []healthview.View {
 	all := s.views.List()
+	var zoneID uint
+	if target.ZoneID != nil {
+		zoneID = *target.ZoneID
+	} else {
+		zoneID = zoneIDsByCode(all, namespaceID)[target.ZoneCode]
+	}
+	if zoneID == 0 {
+		return nil
+	}
 	out := make([]healthview.View, 0, len(all))
 	for _, v := range all {
-		if v.NamespaceID == namespaceID && v.ZoneName == zone {
+		if v.NamespaceID == namespaceID && v.ZoneID == zoneID && v.ZoneCode != "" &&
+			(target.ZoneCode == "" || v.ZoneCode == target.ZoneCode) {
 			out = append(out, v)
 		}
 	}
@@ -648,12 +697,13 @@ type SchedCandidatesResult struct {
 // 与"装配了但该节点没声明"（非 nil 空 map，会下发 `{}`）是两件事。
 func (s *SchedulingV2Service) Candidates(id agentauth.Identity) SchedCandidatesResult {
 	all := s.views.List()
+	zoneIDs := zoneIDsByCode(all, id.NamespaceID)
 	byZone := map[string][]SchedCandidate{}
 	for _, v := range all {
-		if v.NamespaceID != id.NamespaceID || v.ZoneName == "" || !v.Schedulable {
+		if v.NamespaceID != id.NamespaceID || v.ZoneID == 0 || zoneIDs[v.ZoneCode] != v.ZoneID || !v.Schedulable {
 			continue
 		}
-		byZone[v.ZoneName] = append(byZone[v.ZoneName], s.schedCandidateOf(id.Namespace, v))
+		byZone[v.ZoneCode] = append(byZone[v.ZoneCode], s.schedCandidateOf(id.Namespace, v))
 	}
 	zones := make([]SchedZoneCandidates, 0, len(byZone))
 	for zone, candidates := range byZone {

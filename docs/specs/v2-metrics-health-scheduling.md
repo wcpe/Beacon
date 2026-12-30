@@ -110,7 +110,7 @@ Beacon 第二版的定位是集群调度中间件控制面（PRD §1.1）。P3 �
 | requester_server_id | VARCHAR(64) | 发起决策的 agent 所在服 |
 | plugin | VARCHAR(64) | 业务插件名（agent-api 透传，可空） |
 | purpose | VARCHAR(128) | 业务用途说明（可空，如 `lobby-transfer`） |
-| zone_name | VARCHAR(64) | 请求目标小区（按名称寻址，见 §8 待定 8） |
+| zone_name | VARCHAR(64) | 请求目标小区。按代码调度记录代码，按编号调度记录 `id:<编号>`，池调度为空 |
 | strategy | VARCHAR(32) | 本版恒 `highest_score`（记录决策所用策略名） |
 | source | VARCHAR(16) | `control_plane` / `local_fallback`（降级补报） |
 | weights_rev | INT | 决策时权重版本（source=control_plane 时有值） |
@@ -238,7 +238,7 @@ Beacon 第二版的定位是集群调度中间件控制面（PRD §1.1）。P3 �
 |---|---|---|
 | `kind_not_schedulable` | kind ≠ `backend`（proxy 不作调度候选，健康仅展示） | server 实体 |
 | `pending_confirm` | agent 身份未人工确认 | `agent_identity.status`（v2-agent-identity 权威） |
-| `unassigned` | 未分配到小区（zone_id 为空） | server 实体（v2-zone-authority 权威） |
+| `unassigned` | 后端没有有效的小区或池归属（含小区不存在或跨空间误绑） | server 实体（v2-zone-authority 权威） |
 | `disabled` | 身份被禁用 | `agent_identity.status` |
 | `draining` | 排空中 | `server.draining`（v2-zone-authority §3.6 权威，本文 §3.5 引用） |
 | `lost` | 超过 30s 无指标批（失联） | 内存活性判定（§4.2） |
@@ -256,7 +256,7 @@ Beacon 第二版的定位是集群调度中间件控制面（PRD §1.1）。P3 �
 
 1. 业务插件调 agent-api `acquireCandidate(zone, purpose)` → agent 异步 HTTP `POST /beacon/v2/agent/schedule/decide`。
 2. 控制面在内存注册表 + 健康视图上执行（全程内存，无 DB 读）：
-   - 解析 zone（请求方 namespace 内按名称，找不到 → 失败 `zone_not_found`）；
+   - 在请求方 namespace 内按 `zoneId` 匹配健康快照中的小区主键。旧 agent 发送的 `zone` 只按稳定 `code` 解析到唯一 ID。缺失或歧义均返回 `zone_not_found`。
    - 跨 namespace 请求默认拒绝 `cross_namespace`（信任放行规则归 `v2-namespace-isolation.md`）；
    - 枚举 zone 内全部 server 为候选，**先按 `admissionScope` 收窄（FR-244）**、再逐台按 §4.5 判定；被排除者记入 `excluded[{serverId, reason}]`（**作用域原因 `admission_scope_mismatch` 优先，排在健康原因之前**）；
    - 剩余候选按 `highest_score` 策略：分数最高者胜，同分优先容量占用率低者，再同随机；
@@ -289,7 +289,7 @@ Beacon 第二版的定位是集群调度中间件控制面（PRD §1.1）。P3 �
 |---|---|---|---|
 | POST | `/beacon/v2/agent/metrics/report` | `{namespace, serverId, kind, agentTimeMs, droppedSinceLast, samples[]}`；samples 按 §4.1 字段集，单批 ≤120 | 202 `{accepted, deduplicated, self:{score, level, schedulable, reasons[]}}`（顺带回传自身健康，agent-api `selfHealth` 数据源）；429 忙；400 `clock_skew_too_large` |
 | GET | `/beacon/v2/agent/schedule/candidates` | 无参（服务端按请求方 namespace 圈定） | `{generatedAtMs, zones:[{zone, candidates:[{serverId, score, level, schedulable, onlineCount, maxOnline, labels?}]}]}`，仅含 schedulable 或 degraded 候选；`labels`（FR-244）= 该节点**自己声明**的键值标签，**三态**：真源已装配**总是下发**（没声明过即 `{}`，是稳定事实）/ 真源未装配**整个键不发**（= 看不到声明，调用方**不得**读成"没有声明"）/ `{}` = 本节点确实没声明过 |
-| POST | `/beacon/v2/agent/schedule/decide` | `{zone, purpose?, plugin?, admissionScope?}`；`admissionScope`（FR-244）= `[{k:v,...}, ...]`，**备选之间 OR、备选之内 AND、逐项精确相等**（不 trim、不折叠大小写），备选 ≤ 8、单备选键 ≤ 20（键值长度沿用 FR-227），`key` 去空白后须与原文相等（否则 400 `INVALID_PARAM`），缺键 / `null` / 空数组 / 全空备选的退化形态 = **不按标签收窄**（逐位等同旧行为） | 200 `{traceId, chosen:{serverId, score}?, candidateCount, excludedCount, excluded:[{serverId, reason}], admissionExcludedCount?, failReason?}`；`admissionExcludedCount`（FR-244，`omitempty`，仅 > 0 下发）= 因**准入作用域**被排除的台数（健康原因不计）；`excluded.reason` 新增 `admission_scope_mismatch`（作用域排除**先于**健康排除）；`failReason` 新增 `no_candidate_in_scope`（**仅当**本次全部候选都因作用域被排除；"部分作用域排除 + 部分健康排除"仍为 `no_candidate`）；404 `zone_not_found`；403 `cross_namespace`；**503 `admission_unavailable`**（作用域非空但本进程没有自声明标签读取真源——判不了、**当前状态可重试**，**不忽略作用域照旧决策**、**不**报成没有候选） |
+| POST | `/beacon/v2/agent/schedule/decide` | `{scope?, zoneId?, zone?, purpose?, plugin?, admissionScope?}`；小区请求在正整数 `zoneId` 和稳定代码 `zone` 中二选一，两个池都不接受小区参数；`admissionScope`（FR-244）= `[{k:v,...}, ...]`，**备选之间 OR、备选之内 AND、逐项精确相等**（不 trim、不折叠大小写），备选 ≤ 8、单备选键 ≤ 20（键值长度沿用 FR-227），`key` 去空白后须与原文相等（否则 400 `INVALID_PARAM`），缺键 / `null` / 空数组 / 全空备选的退化形态 = **不按标签收窄**（逐位等同旧行为） | 200 `{traceId, chosen:{serverId, score}?, candidateCount, excludedCount, excluded:[{serverId, reason}], admissionExcludedCount?, failReason?}`；`admissionExcludedCount`（FR-244，`omitempty`，仅 > 0 下发）= 因**准入作用域**被排除的台数（健康原因不计）；`excluded.reason` 新增 `admission_scope_mismatch`（作用域排除**先于**健康排除）；`failReason` 新增 `no_candidate_in_scope`（**仅当**本次全部候选都因作用域被排除；"部分作用域排除 + 部分健康排除"仍为 `no_candidate`）；404 `zone_not_found`；403 `cross_namespace`；**503 `admission_unavailable`**（作用域非空但本进程没有自声明标签读取真源——判不了、**当前状态可重试**，**不忽略作用域照旧决策**、**不**报成没有候选） |
 | POST | `/beacon/v2/agent/schedule/report-local` | `{decisions:[{localTraceId, tsMs, zone, plugin?, purpose?, candidateCount, excluded[], chosenServerId?, failReason?}]}` ≤100 条/批 | 202 `{accepted, deduplicated}`（按 localTraceId 幂等） |
 
 > **实现状态**：`POST /beacon/v2/agent/metrics/report`（FR-144）已实现——token↔namespace + identity 鉴权中间件（未确认 403），接收端只校验 + 更 60s 内存窗口 + 非阻塞入队回 202，后台写入池事务批插当日 `metric_sample_YYYYMMDD`（唯一键幂等去重、跨日拆表、队列满 429、时钟偏移 400）；`self` 已接真实健康视图（FR-147，无视图时仍 `null`）。`GET /schedule/candidates`、`POST /schedule/decide`、`POST /schedule/report-local` 服务端已实现（FR-146，均挂同一鉴权中间件、请求 goroutine 零 DB）。
@@ -392,7 +392,7 @@ enum class ScheduleState { CHOSEN, NO_CANDIDATE, UNAVAILABLE }  // FR-244 三态
 | 相关规格 | 依赖 / 交付关系 |
 |---|---|
 | `v2-agent-identity.md` | 依赖其身份鉴权（token + identity 头）与 `agent_identity.status`（未确认 / 禁用作 schedulable 输入）；活性判定（§4.2 的 30s lost）以本文为权威——v2 无独立心跳，身份域不另设活性判定（其 pending 注册过期 TTL 与活性无关），`lost` 不是身份状态 |
-| `v2-zone-authority.md` | 依赖 server / zone / region 实体、zone 分配事实（unassigned 输入）与「zone 名 namespace 内唯一」约束（按名寻址前提，其 §3.5）；`server.draining` 列与切换端点已由其收编（其 §3.6 / §5），本文仅消费 |
+| `v2-zone-authority.md` | 依赖 server / zone / region 实体、zone 分配事实（unassigned 输入）与 zone ID、稳定代码的映射；`server.draining` 列与切换端点已由其收编（其 §3.6 / §5），本文仅消费 |
 | `v2-namespace-isolation.md` | 调度默认拒绝跨 namespace（本文只出 `cross_namespace` 错误码 / 排除码）；信任关系下的跨域调度放行与额外审计规则归它 |
 | `v2-connection-message-storage.md`（P5） | 告警事件与连接明细归它；其落地后向本文健康公式供给 `activeAlerts` 因子输入，并补全 `/dashboard` 玩家流 / 连接流 |
 | `v2-hot-cold-archive.md`（P6） | 本文三张日表的归档、校验、清理与冷查询路由归它；本文只交付表命名规则与 §3.7 保留期默认值（键名契约归其 §3.3） |
@@ -443,7 +443,7 @@ enum class ScheduleState { CHOSEN, NO_CANDIDATE, UNAVAILABLE }  // FR-244 三态
 5. **告警因子 P4 恒 0**：公式与权重占位齐全（这是 PRD FR-147 明列因子，非空壳），输入源随 P5 告警事件域接入。
 6. **`server.draining` 列与切换端点**：已收口——已收编入 `v2-zone-authority.md`（其 §3.6 列定义、§5 端点，路径与语义不变），本文仅引用消费（§3.5 / §4.5）。
 7. **降级决策补报为 best-effort**：agent 内存队列 512 条、满丢最旧、不落盘。降级期决策的可查性让位于实现简单性；若审计要求降级决策零丢失再升级为落盘队列。
-8. **调度请求按 zone 名称寻址**：agent / 业务插件不持有 zoneId。已收口——`v2-zone-authority.md` §3.5 已落「zone 名 namespace 内唯一」应用层约束（建 zone / 改名时校验），按名寻址成立。
+8. **小区身份**：小区主键来自服务端权威归属。按 ID 选服仍须通过空间和准入作用域检查。健康视图保留显示名，旧版寻址使用小区代码。计算健康视图时批量读取小区所属空间及代码，消歧范围包含空小区。同一空间有多个 ID 使用相同代码时，候选快照不发布该代码，按该代码调度或广播均无目标。
 9. **时钟偏移阈值 5 分钟**：超过整批拒绝，倒逼运维校时；不做服务端时钟改写（避免样本时间失真）。
 10. **degraded 仍可调度**：仅 `unhealthy` 排除。理由：亚健康即摘除会在高峰期放大雪崩；degraded 通过分数排序自然靠后。
 11. **调度策略只做 `highest_score`**：同分先比容量占用率再随机；strategy 字段仅为决策记录的解释数据，不是策略扩展占位。
