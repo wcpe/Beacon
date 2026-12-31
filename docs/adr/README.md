@@ -105,6 +105,7 @@
 | [0099](0099-namespace-enrollment.md) | 空空间首次签发的审批与本机交接 | 已接受 |
 | [0100](0100-proxy-links-continuity.md) | 代理引用与控制面重启期间的目录、回执边界 | 已接受 |
 | [0101](0101-serving-maintenance.md) | 受管节点业务准入与停服条件 | 提案 |
+| [0102](0102-agent-serving-provider.md) | 本机业务状态提供方与受管进程代次 | 提案 |
 
 > 模板：状态 / 背景 / 决策 / 理由 / 后果 / 备选方案。
 

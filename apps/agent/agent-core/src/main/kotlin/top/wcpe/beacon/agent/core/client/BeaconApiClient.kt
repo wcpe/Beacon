@@ -21,7 +21,7 @@ data class DiscoveryFilters(
 
 /** 上报负载数字（健康事实）：人数 / TPS / JVM 堆 / CPU 负载，仅供控制面看板展示、不参与调度决策（FR-32 / ADR-0023）。 */
 data class HealthMetrics(
-    val playerCount: Int,
+    val playerCount: Int?,
     val tps: Double,
     val memUsed: Long,
     val memMax: Long,

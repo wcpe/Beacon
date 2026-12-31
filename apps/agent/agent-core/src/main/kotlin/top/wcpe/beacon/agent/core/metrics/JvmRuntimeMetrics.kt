@@ -28,6 +28,7 @@ object JvmRuntimeMetrics {
         val memMax = runtime.maxMemory().coerceAtLeast(0L)
         return RuntimeMetrics(
             playerCount = 0,
+            playerCountObserved = false,
             tps = 0.0,
             memUsed = memUsed,
             memMax = memMax,

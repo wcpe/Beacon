@@ -37,8 +37,7 @@ class BukkitTickInstrumentation {
     private var tpsValue = 0.0
 
     /** 最近一次读到的在线人数（主线程写、采样线程读）。 */
-    @Volatile
-    private var onlineValue = 0
+    private val online = OnlineCountSample()
 
     /** 启动主线程每 tick 埋点任务（幂等：已启动则不重复启）。 */
     fun start() {
@@ -50,13 +49,14 @@ class BukkitTickInstrumentation {
     fun stop() {
         task?.cancel()
         task = null
+        online.clear()
     }
 
     /** 采样线程读：最近一秒推算的 TPS（0~20）。 */
     fun currentTps(): Double = tpsValue
 
     /** 采样线程读：最近一次在线人数。 */
-    fun onlineCount(): Int = onlineValue
+    fun onlineCount(): Int? = online.read(System.nanoTime())
 
     /** 主线程每 tick：自增计数，约每秒（墙钟）推算一次 TPS 并刷新在线数。 */
     private fun tick() {
@@ -66,28 +66,51 @@ class BukkitTickInstrumentation {
             // 首个 tick：播种基线并立即读一次在线数（避免头一秒读到 0）。
             lastCalcNanos = now
             lastCalcTick = tickCounter
-            onlineValue = readOnline()
+            online.refresh(now) { Bukkit.getOnlinePlayers().size }
             return
         }
         val elapsed = now - lastCalcNanos
         if (elapsed >= RECALC_INTERVAL_NANOS) {
             tpsValue = JvmRuntimeMetrics.estimateTps(tickCounter - lastCalcTick, elapsed)
-            onlineValue = readOnline()
+            online.refresh(now) { Bukkit.getOnlinePlayers().size }
             lastCalcTick = tickCounter
             lastCalcNanos = now
         }
     }
 
-    /** 在主线程读在线人数：直接调 `Bukkit.getOnlinePlayers().size()`；异常回退 0。 */
-    private fun readOnline(): Int =
-        try {
-            Bukkit.getOnlinePlayers().size
-        } catch (e: Exception) {
-            0
-        }
-
     private companion object {
         /** TPS 重算的墙钟间隔（纳秒）：约每秒一次。 */
         const val RECALC_INTERVAL_NANOS = 1_000_000_000L
+    }
+}
+
+/** 采样线程只读同一份人数和时刻。未启动、主线程停滞或读取失败时，不得反复上报旧零值。 */
+internal class OnlineCountSample {
+    private data class Sample(val count: Int, val observedAt: Long)
+
+    @Volatile
+    private var latest: Sample? = null
+
+    fun refresh(
+        now: Long,
+        read: () -> Int,
+    ) {
+        latest =
+            try {
+                Sample(read(), now)
+            } catch (_: Exception) {
+                null
+            }
+    }
+
+    fun clear() {
+        latest = null
+    }
+
+    fun read(now: Long): Int? = latest?.takeIf { now - it.observedAt in 0..MAX_AGE_NANOS }?.count
+
+    private companion object {
+        // 正常每秒采一次，超过两个采样周期后只允许上报其它指标。
+        const val MAX_AGE_NANOS = 2_000_000_000L
     }
 }

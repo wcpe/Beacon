@@ -14,6 +14,7 @@ import top.wcpe.beacon.agent.core.testutil.CannedJsonCodec
 import top.wcpe.beacon.agent.core.testutil.FakeBeaconBackend
 import top.wcpe.beacon.agent.core.testutil.MetricsCapturingCodec
 import top.wcpe.beacon.agent.core.testutil.ThreadPoolPlatformAdapter
+import top.wcpe.beacon.agent.core.testutil.declarationIdentity
 import top.wcpe.beacon.agent.core.transport.JsonCodec
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -102,6 +103,33 @@ class AgentLifecycleMetricsTest {
         assertEquals(333L, body["memUsed"])
         assertEquals(777L, body["memMax"])
         assertEquals(0.55, body["cpuLoad"])
+    }
+
+    @Test
+    fun `后端人数采集失败不能回报零在线且恢复后能重新确认`() {
+        val codec = MetricsCapturingCodec()
+        var failed = true
+        val lifecycle =
+            AgentLifecycle(
+                declarationIdentity(),
+                settings(),
+                adapter,
+                BeaconApiClient(backend, codec, settings()),
+                store,
+                ConfigApplier(store, null, adapter),
+                hooks =
+                    AgentLifecycleHooks(metricsProvider = {
+                        check(!failed)
+                        RuntimeMetrics.ZERO.withPlayerCountAndTps(0, 20.0)
+                    }),
+            )
+
+        lifecycle.reportApplied("one")
+        val unknown = codec.lastReport.get() ?: error("应继续上报其它指标")
+        assertTrue("playerCount" !in unknown, "缺少采样不能提供停服所需的独立零在线凭据")
+        failed = false
+        lifecycle.reportApplied("two")
+        assertEquals(0, codec.lastReport.get()?.get("playerCount"))
     }
 
     @Test
