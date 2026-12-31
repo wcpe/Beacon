@@ -18,6 +18,8 @@ data class RuntimeMetrics(
     val memUsed: Long,
     val memMax: Long,
     val cpuLoad: Double,
+    // 看板兼容缺省零，受管后端只有在观测成功时才可据此确认安全停服。
+    val playerCountObserved: Boolean = true,
 ) {
     /**
      * 在当前内存 / CPU 指标基础上合入平台采到的人数与 TPS。
@@ -26,9 +28,9 @@ data class RuntimeMetrics(
      * 人数 / TPS 合入，得到完整的一帧运行指标。
      */
     fun withPlayerCountAndTps(
-        playerCount: Int,
+        playerCount: Int?,
         tps: Double,
-    ): RuntimeMetrics = copy(playerCount = playerCount, tps = tps)
+    ): RuntimeMetrics = copy(playerCount = playerCount ?: 0, tps = tps, playerCountObserved = playerCount != null)
 
     companion object {
         /** CPU 负载不可用哨兵：与「0.0 表示真实空载」区分，由控制面判定不可用。 */
@@ -42,6 +44,7 @@ data class RuntimeMetrics(
                 memUsed = 0L,
                 memMax = 0L,
                 cpuLoad = CPU_UNAVAILABLE,
+                playerCountObserved = false,
             )
     }
 }

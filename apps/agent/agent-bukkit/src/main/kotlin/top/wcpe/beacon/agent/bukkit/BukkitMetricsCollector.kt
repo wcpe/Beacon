@@ -17,10 +17,10 @@ object BukkitMetricsCollector {
      * 组装一帧完整运行指标：JVM 内存 / CPU（平台无关）+ 主线程埋点传入的在线人数 / TPS。
      *
      * @param tps    主线程 tick 埋点推算的 TPS（0~20）
-     * @param online 主线程埋点读到的在线人数
+     * @param online 主线程埋点读到的在线人数，无新鲜观测时为空
      */
     fun sample(
         tps: Double,
-        online: Int,
+        online: Int?,
     ): RuntimeMetrics = JvmRuntimeMetrics.sampleMemoryAndCpu().withPlayerCountAndTps(online, tps)
 }

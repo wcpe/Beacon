@@ -92,7 +92,7 @@
 | POST | `/admin/v2/serving/drain` | 使用管理写密钥登记发布操作并排空当前运行代 |
 | POST | `/admin/v2/serving/resume` | 核验当前运行代和原操作所有权后恢复入口 |
 
-字段、错误码和恢复流程见[受管发布与安全停服](specs/serving-maintenance.md)。
+使用 V2 身份的后端缺少新鲜人数时会在 `/beacon/v1/agent/report` 中省略 `playerCount`，不提供停服凭据。字段、错误码和恢复流程见[受管发布与安全停服](specs/serving-maintenance.md)。
 
 ### Agent 身份（P1 · 0.21.x，真源 [v2-agent-identity.md](specs/v2-agent-identity.md) §5）
 

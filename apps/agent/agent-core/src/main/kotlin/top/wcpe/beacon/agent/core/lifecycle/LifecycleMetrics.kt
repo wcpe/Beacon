@@ -52,13 +52,14 @@ internal fun AgentLifecycle.reportApplied(appliedMd5: String) {
     // 上报失败仅告警，不影响主流程。指标取当前一帧（人数 / TPS / 内存 / CPU），由壳层注入的供给采集；
     // 未注入时为零指标（向后兼容）。本调用在 async 上报线程内，指标采集为廉价 MXBean / Runtime 读取，不阻塞主线程。
     val metrics = currentMetrics()
+    val needsObservation = identity.role == "bukkit" && identity.hasV2Identity()
     val ok =
         apiClient.report(
             identity,
             appliedMd5,
             health =
                 HealthMetrics(
-                    playerCount = metrics.playerCount,
+                    playerCount = metrics.playerCount.takeIf { metrics.playerCountObserved || !needsObservation },
                     tps = metrics.tps,
                     memUsed = metrics.memUsed,
                     memMax = metrics.memMax,
@@ -77,7 +78,7 @@ internal fun AgentLifecycle.currentMetrics(): RuntimeMetrics {
     return try {
         metricsProvider()
     } catch (e: Exception) {
-        adapter.warn("采集运行指标失败，本次按零指标上报：${e.message}")
+        adapter.warn("采集运行指标失败，本次使用缺省指标：${e.message}")
         RuntimeMetrics.ZERO
     }
 }

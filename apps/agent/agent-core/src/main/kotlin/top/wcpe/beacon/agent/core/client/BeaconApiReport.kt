@@ -35,7 +35,8 @@ fun BeaconApiClient.report(
             put("namespace", identity.namespace)
             put("serverId", identity.serverId)
             put("appliedMd5", appliedMd5)
-            put("playerCount", health.playerCount)
+            // 受管后端人数缺失时，由控制面撤销上一帧的人数确认。
+            health.playerCount?.let { put("playerCount", it) }
             put("tps", health.tps)
             // 新增：JVM 已用 / 最大堆字节与进程 CPU 负载（键名固定供控制面对齐）。
             put("memUsed", health.memUsed)
