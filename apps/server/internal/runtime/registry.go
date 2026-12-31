@@ -102,6 +102,11 @@ type Instance struct {
 	IdentityContractVersion int
 	IdentityEpoch           uint64
 	RegisteredAt            time.Time
+	// 只供受管节点核验本轮挂载、进程和在线人数。重注册时清空上一次人数确认。
+	AttachmentID          uint64    `json:"-"`
+	AttachmentBoot        string    `json:"-"`
+	AttachmentIdentity    string    `json:"-"`
+	PlayerCountObservedAt time.Time `json:"-"`
 	// 仅记录本次失联的首次提醒时间，随心跳或重注册清零，移出注册表即释放。
 	lostReminderAt time.Time
 }
@@ -135,8 +140,9 @@ type Filter struct {
 
 // Registry 是实例注册表（内存真源），两级 map + RWMutex。
 type Registry struct {
-	mu    sync.RWMutex
-	items map[string]map[string]*Instance // namespace -> serverId -> *Instance
+	attachmentID uint64
+	mu           sync.RWMutex
+	items        map[string]map[string]*Instance // namespace -> serverId -> *Instance
 }
 
 // NewRegistry 构造空注册表。
@@ -166,6 +172,9 @@ func (r *Registry) Register(in *Instance, ttl time.Duration, now time.Time) (*In
 	}
 
 	inst := in.clone()
+	r.attachmentID++
+	inst.AttachmentID = r.attachmentID
+	inst.PlayerCountObservedAt = time.Time{}
 	inst.PrevStatus = ""
 	inst.markOnline(now)
 	if existing != nil && existing.Address == in.Address {
@@ -235,13 +244,14 @@ func (r *Registry) RecordIdentityMismatch(ns, serverID, reason string) {
 
 // MetricsObservation 包含一次上报的全部指标及可选代理关系。
 type MetricsObservation struct {
-	AppliedMD5      string
-	PlayerCount     int
-	TPS             float64
-	MemUsed, MemMax int64
-	CPULoad         float64
-	Proxy           *ProxyMetrics
-	Backends        *[]string
+	ConfirmedPlayerBoot string
+	AppliedMD5          string
+	PlayerCount         int
+	TPS                 float64
+	MemUsed, MemMax     int64
+	CPULoad             float64
+	Proxy               *ProxyMetrics
+	Backends            *[]string
 }
 
 // Report 写入 agent 上报的运行指标（人数 / TPS / 内存 / CPU，均仅展示不参与决策）；未注册返回 false。
@@ -262,6 +272,10 @@ func (r *Registry) ReportObserved(ns, serverID string, obs *IdentityObservation,
 		return err
 	}
 	inst.AppliedMD5, inst.PlayerCount, inst.TPS = m.AppliedMD5, m.PlayerCount, m.TPS
+	inst.PlayerCountObservedAt = time.Time{}
+	if m.ConfirmedPlayerBoot != "" && m.ConfirmedPlayerBoot == inst.AttachmentBoot && m.PlayerCount >= 0 {
+		inst.PlayerCountObservedAt = time.Now()
+	}
 	inst.MemUsed, inst.MemMax, inst.CPULoad = m.MemUsed, m.MemMax, m.CPULoad
 	if m.Proxy != nil {
 		inst.Proxy = *m.Proxy

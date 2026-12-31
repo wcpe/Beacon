@@ -85,6 +85,7 @@ func mcpCoverageTestHandlers() Handlers {
 		Instance:          &handler.InstanceHandler{},
 		Topology:          &handler.TopologyHandler{},
 		TopologyApply:     &handler.TopologyApplyHandler{},
+		Serving:           &handler.ServingHandler{},
 		Zone:              &handler.ZoneHandler{},
 		Scheduling:        &handler.SchedulingHandler{},
 		Audit:             &handler.AuditHandler{},

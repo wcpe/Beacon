@@ -226,6 +226,8 @@ type Server struct {
 	PendingBCClusterID *uint `gorm:"column:pending_bc_cluster_id"`
 	IsDefaultEntry     bool  `gorm:"column:is_default_entry;not null;default:false"`
 	Draining           bool  `gorm:"column:draining;not null;default:false"`
+	// ServingOperationID 仅用于标识发布流程占用的排空，手工排空保持为空。
+	ServingOperationID string `gorm:"column:serving_operation_id;size:36;not null;default:''" json:"-"`
 	// 生命周期状态：active / archived / tombstoned。
 	Lifecycle string `gorm:"column:lifecycle;size:16;not null;default:active;index"`
 	// 归档时间；仅 archived 状态有值。

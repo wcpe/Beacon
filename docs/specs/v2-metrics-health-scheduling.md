@@ -241,6 +241,7 @@ Beacon 第二版的定位是集群调度中间件控制面（PRD §1.1）。P3 �
 | `unassigned` | 后端没有有效的小区或池归属（含小区不存在或跨空间误绑） | server 实体（v2-zone-authority 权威） |
 | `disabled` | 身份被禁用 | `agent_identity.status` |
 | `draining` | 排空中 | `server.draining`（v2-zone-authority §3.6 权威，本文 §3.5 引用） |
+| `not_serving` | 已接入节点缺少当前代可接流报告 | [受管发布与安全停服](serving-maintenance.md)，健康视图读出时判定 |
 | `lost` | 超过 30s 无指标批（失联） | 内存活性判定（§4.2） |
 | `unhealthy` | 健康等级为 `unhealthy` | 健康计算（§4.4） |
 

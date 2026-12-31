@@ -180,6 +180,9 @@ var mcpCoverageRouteGroups = []mcpCoverageRouteGroup{
 	{Status: "covered", Domain: "拓扑", Reason: "拓扑管理路由与 MCP 显式工具对应。", Tools: []string{"beacon.topology.bc-clusters.create"}, Keys: []string{
 		"POST /admin/v2/bc-clusters",
 	}},
+	{Status: "restricted", Domain: "拓扑", Reason: "业务就绪回读与发布排空仅供管理端对账，操作所有权绑定原发布密钥，不开放 MCP 工具。", Tools: nil, Keys: []string{
+		"GET /admin/v2/serving/status", "POST /admin/v2/serving/drain", "POST /admin/v2/serving/resume",
+	}},
 	{Status: "restricted", Domain: "拓扑", Reason: "声明式拓扑发布与对账由管理 API 承担，未开放 MCP 工具。", Tools: nil, Keys: []string{
 		"GET /admin/v2/topology/current", "POST /admin/v2/topology/apply",
 	}},

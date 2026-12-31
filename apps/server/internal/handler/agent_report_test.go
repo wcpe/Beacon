@@ -17,7 +17,7 @@ func TestReportRequestParseNewKeys(t *testing.T) {
 		t.Fatalf("解析失败: %v", err)
 	}
 	req.applyDefaults()
-	if req.PlayerCount != 42 || req.TPS != 19.9 {
+	if req.PlayerCount == nil || *req.PlayerCount != 42 || req.TPS != 19.9 {
 		t.Fatalf("人数 / TPS 解析错误：%+v", req)
 	}
 	if req.MemUsed != 134217728 || req.MemMax != 536870912 {

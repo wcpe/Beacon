@@ -2280,9 +2280,20 @@ func (s *V2ControlPlaneService) applySetServerDraining(p SetServerDrainingParams
 		if err != nil {
 			return err
 		}
-		server.Draining = p.Draining
-		if err := tx.Save(server).Error; err != nil {
-			return err
+		// 人工操作和发布流程不得互相覆盖。带条件更新，避免并发写入时抹掉后来取得的排空权。
+		if server.ServingOperationID != "" {
+			return errServingConflict
+		}
+		if server.Draining != p.Draining {
+			result := tx.Model(&model.Server{}).Where("id = ? AND serving_operation_id = ''", server.ID).
+				Update("draining", p.Draining)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return errServingConflict
+			}
+			server.Draining = p.Draining
 		}
 		if err := createAudit(tx, model.AuditLog{
 			Operator: operatorOrSystem(p.Operator), Action: model.ActionServerSetDraining,

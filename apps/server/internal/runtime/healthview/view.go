@@ -28,6 +28,8 @@ const (
 	ReasonUnassigned = "unassigned"
 	// ReasonDisabled 身份被禁用。
 	ReasonDisabled = "disabled"
+	// ReasonNotServing 已接入业务准入，但缺少当前运行代的有效开门回执。
+	ReasonNotServing = "not_serving"
 	// ReasonDraining 排空中。
 	ReasonDraining = "draining"
 	// ReasonLost 超过 30s 无指标批（失联）。
@@ -82,13 +84,27 @@ type serverKey struct {
 
 // Store 是全实例健康视图集合，独立 RWMutex 保护；每轮健康计算经 ReplaceAll 整批原子替换。
 type Store struct {
-	mu       sync.RWMutex
-	byServer map[serverKey]View
+	admission func(uint, string) string
+	mu        sync.RWMutex
+	byServer  map[serverKey]View
 }
 
 // NewStore 构造空视图集合。
 func NewStore() *Store {
 	return &Store{byServer: make(map[serverKey]View)}
+}
+
+// SetAdmission 在装配时设置可选的只读准入检查。查询路径不查库，与注册表和健康视图锁分离。
+func (s *Store) SetAdmission(check func(uint, string) string) { s.admission = check }
+
+func (s *Store) checked(v View) View {
+	if s.admission != nil && v.Schedulable {
+		if reason := s.admission(v.NamespaceID, v.ServerID); reason != "" {
+			v.Schedulable = false
+			v.Reasons = append(v.Reasons, reason)
+		}
+	}
+	return v
 }
 
 // ReplaceAll 用本轮计算结果整批原子替换全部视图：先在锁外深拷贝建新 map，锁内仅指针交换，
@@ -111,16 +127,19 @@ func (s *Store) Get(namespaceID uint, serverID string) (View, bool) {
 	if !ok {
 		return View{}, false
 	}
-	return cloneView(v), true
+	return s.checked(cloneView(v)), true
 }
 
 // List 返回全部视图的深拷贝快照（顺序不保证），调用方自行筛选。
 func (s *Store) List() []View {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	out := make([]View, 0, len(s.byServer))
 	for _, v := range s.byServer {
 		out = append(out, cloneView(v))
+	}
+	s.mu.RUnlock()
+	for i := range out {
+		out[i] = s.checked(out[i])
 	}
 	return out
 }
