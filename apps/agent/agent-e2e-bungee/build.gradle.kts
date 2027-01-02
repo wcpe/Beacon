@@ -1,8 +1,12 @@
+import io.izzel.taboolib.gradle.Basic
+import io.izzel.taboolib.gradle.PackagingMode
+import io.izzel.taboolib.gradle.ProjectRole
+
 // agent-e2e-bungee：M6 端到端验收用的 TabooLib BungeeCord 插件，产出 BeaconE2EProxy.jar。
 // 作为业务插件 compileOnly 依赖 agent-api，由 agent-e2e 的 mc-testkit 原生 BungeeCord 节点负责注入与启动。
 plugins {
     kotlin("jvm")
-    id("io.izzel.taboolib")
+    id("top.wcpe.taboolib")
 }
 
 // 单独的 group：与 BeaconAgentProxy（top.wcpe.beacon.agent）区分 relocate 根包，避免同代理冲突。
@@ -33,10 +37,13 @@ taboolib {
             name("BeaconAgentProxy").optional(false)
         }
     }
-    version { taboolib = "6.3.0-wcpe.5" }
+    role = ProjectRole.PLUGIN
+    frameworkVersion(providers.gradleProperty("taboolibVersion"))
+    coroutinesVersion(providers.gradleProperty("taboolibCoroutines"))
+    packaging(PackagingMode.EMBEDDED)
     env {
         // BungeeCord 平台。
-        install("platform-bungee")
+        install(Basic, io.izzel.taboolib.gradle.BungeeCord)
     }
 }
 

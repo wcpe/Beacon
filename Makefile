@@ -1,4 +1,4 @@
-# Beacon 一键打包 —— 控制面单二进制（内嵌前端）+ 双端 agent 插件 jar。
+# Beacon 一键打包 —— 控制面单二进制（内嵌前端）+ 三端 agent 插件 jar。
 #
 # 版本唯一来源为仓库根 VERSION（ADR-0007）：构建时注入控制面（-ldflags -X）与 agent（Gradle 读根 VERSION），三组件版本恒一致。
 # 依赖：go、pnpm、JDK + apps/agent/gradlew；产物统一落 dist/（不入库）。
@@ -72,9 +72,13 @@ $(error 不支持的控制面目标 $(CONTROL_TARGET)，仅支持 linux-amd64、
 endif
 endif
 
-# 双端 agent 部署插件 jar（库模块 agent-api/core/kit/adapters 与 E2E 插件不入包）
-BUKKIT_JAR := apps/agent/agent-bukkit/build/libs/BeaconAgent-$(VERSION).jar
-BUNGEE_JAR := apps/agent/agent-bungee/build/libs/BeaconAgentProxy-$(VERSION).jar
+# 仅发布三种平台的共享与内嵌包，库模块与验收桩不进入产品目录。
+BUKKIT_SHARED_JAR := apps/agent/agent-bukkit/build/libs/BeaconAgent-$(VERSION)-shared.jar
+BUKKIT_EMBEDDED_JAR := apps/agent/agent-bukkit/build/libs/BeaconAgent-$(VERSION)-embedded.jar
+BUNGEE_SHARED_JAR := apps/agent/agent-bungee/build/libs/BeaconAgentProxy-$(VERSION)-shared.jar
+BUNGEE_EMBEDDED_JAR := apps/agent/agent-bungee/build/libs/BeaconAgentProxy-$(VERSION)-embedded.jar
+VELOCITY_SHARED_JAR := apps/agent/agent-velocity/build/libs/BeaconAgentVelocity-$(VERSION)-shared.jar
+VELOCITY_EMBEDDED_JAR := apps/agent/agent-velocity/build/libs/BeaconAgentVelocity-$(VERSION)-embedded.jar
 
 # 控制面 Go 模块路径（goimports 本地导入分组前缀，与 go.mod 一致）
 GOIMPORTS_LOCAL := github.com/wcpe/Beacon
@@ -84,7 +88,7 @@ MKDIR_DIST := powershell -NoProfile -Command "New-Item -ItemType Directory -Forc
 COPY_TO_DIST = powershell -NoProfile -Command "Copy-Item -LiteralPath '$(1)' -Destination '$(DIST)' -Force"
 LIST_DIST := powershell -NoProfile -Command "Get-ChildItem -LiteralPath '$(DIST)'"
 REMOVE_DIST := powershell -NoProfile -Command "if (Test-Path -LiteralPath '$(DIST)') { Remove-Item -LiteralPath '$(DIST)' -Recurse -Force }"
-GRADLE_BUILD := cd apps/agent && ./gradlew.bat clean build
+GRADLE_BUILD := cd apps/agent && ./gradlew.bat build
 GRADLE_CLEAN := cd apps/agent && ./gradlew.bat clean
 else
 GO_FORMAT_CHECK := bash scripts/check-go-format.sh $(GOIMPORTS_LOCAL)
@@ -92,7 +96,7 @@ MKDIR_DIST := mkdir -p $(DIST)
 COPY_TO_DIST = cp $(1) $(DIST)/
 LIST_DIST := ls -l $(DIST)
 REMOVE_DIST := rm -rf $(DIST)
-GRADLE_BUILD := cd apps/agent && ./gradlew clean build
+GRADLE_BUILD := cd apps/agent && ./gradlew build
 GRADLE_CLEAN := cd apps/agent && ./gradlew clean
 endif
 # 发布校验参数由调用方显式传入，VERSION 仍是唯一版本来源。
@@ -114,9 +118,9 @@ RELEASE_GA_COMMIT ?=
 # 列出可用目标
 help:
 	@echo "Beacon build (version $(VERSION)) - targets:"
-	@echo "  make package   full build (current platform): control-plane + both agents -> $(DIST)/"
+	@echo "  make package   full build (current platform): control-plane + all three agents -> $(DIST)/"
 	@echo "  make build     control-plane binary only (current platform, embeds web + injects version)"
-	@echo "  make agent     both agent plugin jars only (gradle clean build)"
+	@echo "  make agent     all platform agent jars (gradle build)"
 	@echo "  make web       build apps/web/dist only (embedded into control-plane)"
 	@echo "  make lint      Go static checks: gofmt + goimports + golangci-lint (CRLF-safe, mirrors CI)"
 	@echo "  make release-test       run release shell contract tests"
@@ -170,15 +174,19 @@ build: web
 	go build -trimpath -ldflags "$(GO_LDFLAGS)" -o $(DIST)/beacon$(GOEXE) $(CMD)
 	@echo "control-plane -> $(DIST)/beacon$(GOEXE)"
 
-# 双端 agent 插件 jar（clean 避免旧版本 jar 残留；gradle 读根 VERSION 注入版本号）
+# 按本次版本精确选取产物，避免复用工作目录时把旧版带进发行目录。
 agent:
 	$(GRADLE_BUILD)
 	@$(MKDIR_DIST)
-	$(call COPY_TO_DIST,$(BUKKIT_JAR))
-	$(call COPY_TO_DIST,$(BUNGEE_JAR))
-	@echo "agents -> $(DIST)/$(notdir $(BUKKIT_JAR)) , $(DIST)/$(notdir $(BUNGEE_JAR))"
+	$(call COPY_TO_DIST,$(BUKKIT_SHARED_JAR))
+	$(call COPY_TO_DIST,$(BUKKIT_EMBEDDED_JAR))
+	$(call COPY_TO_DIST,$(BUNGEE_SHARED_JAR))
+	$(call COPY_TO_DIST,$(BUNGEE_EMBEDDED_JAR))
+	$(call COPY_TO_DIST,$(VELOCITY_SHARED_JAR))
+	$(call COPY_TO_DIST,$(VELOCITY_EMBEDDED_JAR))
+	@echo "agents -> $(DIST) (Bukkit / BungeeCord / Velocity, shared + embedded)"
 
-# 当前平台全量打包：控制面 + 双端 agent -> dist/
+# 当前平台全量打包：控制面 + 三端 agent -> dist/
 package: build agent
 	@echo "==== package done (version $(VERSION)) -> $(DIST)/ ===="
 	@$(LIST_DIST)

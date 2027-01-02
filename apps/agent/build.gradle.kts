@@ -2,7 +2,8 @@
 plugins {
     // 版本集中在 settings.gradle.kts 的 pluginManagement 声明；此处仅占位、不直接应用。
     kotlin("jvm") apply false
-    id("io.izzel.taboolib") apply false
+    kotlin("plugin.serialization") apply false
+    id("top.wcpe.taboolib") apply false
     // ktlint / detekt 静态检查插件：根仅占位，真正按模块在 subprojects 中按是否含 Kotlin 插件择优应用。
     id("org.jlleitschuh.gradle.ktlint") apply false
     id("io.gitlab.arturbosch.detekt") apply false
@@ -21,12 +22,20 @@ allprojects {
 // 所有子模块统一的仓库与编译约定。
 subprojects {
     repositories {
-        // WCPE 仓库：承载 wcpe 定制版 taboolib（`6.3.0-wcpe.N`）与 mc-testkit 等只在此托管的坐标，
+        // WCPE 仓库：承载 wcpe 定制版 taboolib（`6.5.1`）与 mc-testkit 等只在此托管的坐标，
         // 上游 repo.tabooproject.org / mavenCentral 都没有这些版本。
         //
         // **必须限定 group**：不加 content 过滤时，Gradle 会把它当作所有坐标的来源之一，
         // 于是此前已从 mavenCentral 缓存命中、可离线解析的工件（实测 kotlin-compiler-embeddable）
         // 会因来源归属变化而重新去远程解析，离线/受限网络下直接构建失败。
+        maven("https://maven.wcpe.top/repository/maven-public/") {
+            content {
+                includeGroup("io.izzel.taboolib")
+                includeGroup("top.wcpe.taboolib")
+                includeGroup("org.tabooproject.reflex")
+                includeGroup("org.spigotmc")
+            }
+        }
         maven("https://repo.wcpe.top/repository/maven-public/") {
             content {
                 includeGroup("io.izzel.taboolib")
@@ -47,6 +56,7 @@ subprojects {
                 includeGroup("org.spigotmc")
             }
         }
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         // TabooLib 官方发布仓库，解析上游 taboolib 各模块工件。
         maven("https://repo.tabooproject.org/repository/releases")
@@ -74,9 +84,7 @@ subprojects {
 
     // 目标字节码 Java 8（TabooLib 惯例），确保旧版 MC 服务端可加载。
     tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-        kotlinOptions {
-            jvmTarget = "1.8"
-        }
+        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
     }
     plugins.withType<JavaPlugin> {
         extensions.configure<JavaPluginExtension> {

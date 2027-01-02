@@ -22,6 +22,7 @@ dependencies {
 
     // 单元测试：纯逻辑（回退判据 / 订阅桥），用假门面驱动，不连任何外部依赖。
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.2")
 }
 
 // 启用 JUnit 平台。

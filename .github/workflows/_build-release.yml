@@ -172,8 +172,12 @@ jobs:
         run: |
           set -eu
           make agent
-          test -s "dist/BeaconAgent-${PAYLOAD_VERSION}.jar"
-          test -s "dist/BeaconAgentProxy-${PAYLOAD_VERSION}.jar"
+          test -s "dist/BeaconAgent-${PAYLOAD_VERSION}-shared.jar"
+          test -s "dist/BeaconAgent-${PAYLOAD_VERSION}-embedded.jar"
+          test -s "dist/BeaconAgentProxy-${PAYLOAD_VERSION}-shared.jar"
+          test -s "dist/BeaconAgentProxy-${PAYLOAD_VERSION}-embedded.jar"
+          test -s "dist/BeaconAgentVelocity-${PAYLOAD_VERSION}-shared.jar"
+          test -s "dist/BeaconAgentVelocity-${PAYLOAD_VERSION}-embedded.jar"
       - name: 组装 RC Maven 产品 ZIP
         shell: sh
         env:
@@ -213,8 +217,12 @@ jobs:
         with:
           name: beacon-java-products
           path: |
-            dist/BeaconAgent-${{ needs.meta.outputs.version }}.jar
-            dist/BeaconAgentProxy-${{ needs.meta.outputs.version }}.jar
+            dist/BeaconAgent-${{ needs.meta.outputs.version }}-shared.jar
+            dist/BeaconAgent-${{ needs.meta.outputs.version }}-embedded.jar
+            dist/BeaconAgentProxy-${{ needs.meta.outputs.version }}-shared.jar
+            dist/BeaconAgentProxy-${{ needs.meta.outputs.version }}-embedded.jar
+            dist/BeaconAgentVelocity-${{ needs.meta.outputs.version }}-shared.jar
+            dist/BeaconAgentVelocity-${{ needs.meta.outputs.version }}-embedded.jar
             beacon-maven-${{ needs.meta.outputs.version }}.zip
           if-no-files-found: error
 
@@ -263,8 +271,12 @@ jobs:
             cp "$source" "artifacts/$name"
           done
           for name in \
-            "BeaconAgent-${VERSION}.jar" \
-            "BeaconAgentProxy-${VERSION}.jar"
+            "BeaconAgent-${VERSION}-shared.jar" \
+            "BeaconAgent-${VERSION}-embedded.jar" \
+            "BeaconAgentProxy-${VERSION}-shared.jar" \
+            "BeaconAgentProxy-${VERSION}-embedded.jar" \
+            "BeaconAgentVelocity-${VERSION}-shared.jar" \
+            "BeaconAgentVelocity-${VERSION}-embedded.jar"
           do
             source="downloaded/dist/$name"
             test -f "$source"
@@ -279,8 +291,12 @@ jobs:
               "beacon-${VERSION}-linux-amd64" \
               "beacon-${VERSION}-linux-arm64" \
               "beacon-${VERSION}-windows-amd64.exe" \
-              "BeaconAgent-${VERSION}.jar" \
-              "BeaconAgentProxy-${VERSION}.jar" \
+              "BeaconAgent-${VERSION}-shared.jar" \
+              "BeaconAgent-${VERSION}-embedded.jar" \
+              "BeaconAgentProxy-${VERSION}-shared.jar" \
+              "BeaconAgentProxy-${VERSION}-embedded.jar" \
+              "BeaconAgentVelocity-${VERSION}-shared.jar" \
+              "BeaconAgentVelocity-${VERSION}-embedded.jar" \
               "beacon-maven-${VERSION}.zip" \
               > SHA256SUMS.txt
           )
