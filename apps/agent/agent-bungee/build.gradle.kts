@@ -21,8 +21,8 @@ tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach { source(prox
 
 dependencies {
     // 与 Basic 配置模块共用它加载的 YAML 解析器，避免代理 API 的类路径差异。
-    compileOnly("org.yaml:snakeyaml:2.6")
-    testImplementation("org.yaml:snakeyaml:2.6")
+    compileOnly("org.yaml:snakeyaml:2.7")
+    testImplementation("org.yaml:snakeyaml:2.7")
     compileOnly(project(":agent-core"))
     compileOnly(project(":agent-adapters"))
     compileOnly(project(":agent-api"))
