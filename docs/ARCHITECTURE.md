@@ -104,6 +104,10 @@ packages/
 
 `agent-api`（纯 Java8 契约，业务插件 compileOnly；对 zone 只读（原配置只读面已随配置能力移除），本机自声明涵盖容量、标签与可选的业务状态，见 [ADR-0102](adr/0102-agent-serving-provider.md) 和 [ADR-0086](adr/0086-agent-self-declaration-narrow-write-surface.md)）/ `agent-core`（平台无关核心，零具体库依赖，transport·codec 只依赖接口）/ `agent-adapters`（OkHttp + kotlinx 适配器，唯一碰具体库）/ `agent-bukkit` / `agent-bungee` / `agent-velocity`（各平台独立打包）。两种代理通过 `agent-proxy` 共享源码装配生命周期、消息、连接上报和指标；平台壳仅接入对应公开 API。Velocity 以 `beaconagentproxy` 加载，沿用 `role=bungee`（v2 `kind=proxy`）而不引入新角色；同一逻辑代理只运行一个平台。下游插件声明对该 ID 的依赖，仅编译期引用 `agent-api` / `agent-kit`，由代理壳提供唯一门面。首次选服只改 `PlayerChooseInitialServerEvent`，已连接后端的掉线回退只处理 `KickedFromServerEvent`，不干预业务转服。agent 自管身份文件，不依赖 CoreLib；阻塞 IO 一律 TabooLib async，绝不上 MC 主线程。
 
+#### Agent 依赖加载
+
+三端复用 `AgentRuntimeLibraries` 的 `@RuntimeDependencies` 清单。源包名通过 `!` 保留，目标包名由 TabooLib Gradle 插件随调用方映射。共享模式跟随 Provider，内嵌模式跟随当前构建的 Kotlin 版本。带库模块直接复用对应平台的编译输出，通过同一套打包规则携带运行库。已有类命中注解中的探测条件后，框架跳过对应依赖下载。各模式的选用见 [Agent 接入](../README.md#2-接入-agent)。
+
 #### 受管业务状态
 
 后端 Agent 只上报本机采集的就绪与在途事实。提供方在游戏侧关闭新准入，Agent 不发起进程操作。控制面先核对运行标识与报告时效，发布方再对照守护进程代次。详见[维护协议](specs/serving-maintenance.md#本机业务提供方)。

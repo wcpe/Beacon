@@ -54,3 +54,6 @@ include("agent-bungee")
 include("agent-velocity")
 include("agent-e2e")
 include("agent-e2e-bungee")
+
+// 复用平台壳的编译结果，额外打入网络与序列化依赖。
+include("agent-bukkit-standalone", "agent-bungee-standalone", "agent-velocity-standalone")

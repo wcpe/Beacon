@@ -130,10 +130,16 @@ expected_asset_names() {
         "beacon-${version}-windows-amd64.exe" \
         "BeaconAgent-${version}-shared.jar" \
         "BeaconAgent-${version}-embedded.jar" \
+        "BeaconAgent-${version}-shared-with-deps.jar" \
+        "BeaconAgent-${version}-standalone.jar" \
         "BeaconAgentProxy-${version}-shared.jar" \
         "BeaconAgentProxy-${version}-embedded.jar" \
+        "BeaconAgentProxy-${version}-shared-with-deps.jar" \
+        "BeaconAgentProxy-${version}-standalone.jar" \
         "BeaconAgentVelocity-${version}-shared.jar" \
         "BeaconAgentVelocity-${version}-embedded.jar" \
+        "BeaconAgentVelocity-${version}-shared-with-deps.jar" \
+        "BeaconAgentVelocity-${version}-standalone.jar" \
         "beacon-maven-${version}.zip"
 }
 

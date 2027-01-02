@@ -29,7 +29,7 @@ jobs:
             17
             21
       - uses: gradle/actions/setup-gradle@v5
-      - name: 校验快照版本并构建双包
+      - name: 校验快照版本并构建四种制品
         shell: bash
         run: |
           set -euo pipefail
@@ -38,10 +38,14 @@ jobs:
           version="$VERSION"
           bash apps/agent/gradlew -p apps/agent build "-PbeaconVersion=$version" --no-daemon
           mkdir -p artifacts
-          for mode in shared embedded; do
-            cp "apps/agent/agent-bukkit/build/libs/BeaconAgent-$version-$mode.jar" "artifacts/BeaconAgent-snapshot-$mode.jar"
-            cp "apps/agent/agent-bungee/build/libs/BeaconAgentProxy-$version-$mode.jar" "artifacts/BeaconAgentProxy-snapshot-$mode.jar"
-            cp "apps/agent/agent-velocity/build/libs/BeaconAgentVelocity-$version-$mode.jar" "artifacts/BeaconAgentVelocity-snapshot-$mode.jar"
+          for mode in shared embedded shared-with-deps standalone; do
+            suffix=""
+            case "$mode" in
+              shared-with-deps|standalone) suffix="-standalone" ;;
+            esac
+            cp "apps/agent/agent-bukkit${suffix}/build/libs/BeaconAgent-$version-$mode.jar" "artifacts/BeaconAgent-snapshot-$mode.jar"
+            cp "apps/agent/agent-bungee${suffix}/build/libs/BeaconAgentProxy-$version-$mode.jar" "artifacts/BeaconAgentProxy-snapshot-$mode.jar"
+            cp "apps/agent/agent-velocity${suffix}/build/libs/BeaconAgentVelocity-$version-$mode.jar" "artifacts/BeaconAgentVelocity-snapshot-$mode.jar"
           done
           (cd artifacts && sha256sum *.jar > SHA256SUMS.txt)
           test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$GITHUB_SHA"
@@ -52,9 +56,11 @@ jobs:
           tag_name: snapshot
           name: ${{ env.VERSION }}
           prerelease: true
-          body: '构建 ${{ github.sha }} · [双包安装说明](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/README.md)'
+          body: '构建 ${{ github.sha }} · [Agent 安装说明](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/README.md)'
           fail_on_unmatched_files: true
           files: |
             artifacts/*-shared.jar
             artifacts/*-embedded.jar
+            artifacts/*-shared-with-deps.jar
+            artifacts/*-standalone.jar
             artifacts/SHA256SUMS.txt

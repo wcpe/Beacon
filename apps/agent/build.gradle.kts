@@ -1,3 +1,14 @@
+import io.izzel.taboolib.gradle.Basic
+import io.izzel.taboolib.gradle.Bukkit
+import io.izzel.taboolib.gradle.BukkitHook
+import io.izzel.taboolib.gradle.BukkitUtil
+import io.izzel.taboolib.gradle.BungeeCord
+import io.izzel.taboolib.gradle.I18n
+import io.izzel.taboolib.gradle.PackagingMode
+import io.izzel.taboolib.gradle.ProjectRole
+import io.izzel.taboolib.gradle.TabooLibExtension
+import io.izzel.taboolib.gradle.Velocity
+
 // Beacon agent 根构建脚本：声明各子模块共用的插件版本与编译约定。
 plugins {
     // 版本集中在 settings.gradle.kts 的 pluginManagement 声明；此处仅占位、不直接应用。
@@ -60,23 +71,6 @@ subprojects {
         mavenCentral()
         // TabooLib 官方发布仓库，解析上游 taboolib 各模块工件。
         maven("https://repo.tabooproject.org/repository/releases")
-    }
-
-    // 平台包统一内联适配器运行库。共享包和独立包各自执行同一轮 ASM 重定位，
-    // 避免运行期下载按另一份 Kotlin 版本改写 Function1 等方法描述符。
-    if (name in setOf("agent-bukkit", "agent-bungee", "agent-velocity")) {
-        pluginManager.withPlugin("top.wcpe.taboolib") {
-            listOf(
-                "com.squareup.okhttp3:okhttp:4.12.1",
-                "com.squareup.okio:okio-jvm:3.6.0",
-                "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.6.3",
-                "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.6.3",
-            ).forEach { library ->
-                val isolated = dependencies.create(library) as ExternalModuleDependency
-                isolated.isTransitive = false
-                dependencies.add("taboo", isolated)
-            }
-        }
     }
 
     // Java 编译统一 UTF-8 编码。
@@ -182,5 +176,93 @@ subprojects {
                 sign(publishing.publications)
             }
         }
+    }
+}
+
+// 每个平台只编译一份业务代码。两个模块分别交给 TabooLib 生成共享和内嵌框架的制品。
+val agentPlatforms = mapOf(
+    "agent-bukkit" to "BeaconAgent",
+    "agent-bungee" to "BeaconAgentProxy",
+    "agent-velocity" to "BeaconAgentVelocity",
+)
+val runtimeLibraries = listOf(
+    "com.squareup.okhttp3:okhttp:4.12.1",
+    "com.squareup.okio:okio-jvm:3.6.0",
+    "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.6.3",
+    "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.6.3",
+)
+
+subprojects {
+    val platform = name.removeSuffix("-standalone")
+    val artifact = agentPlatforms[platform] ?: return@subprojects
+    val withLibraries = name != platform
+    pluginManager.withPlugin("top.wcpe.taboolib") {
+        if (withLibraries) evaluationDependsOn(":$platform")
+        val shell = project(":$platform").extensions.getByType<SourceSetContainer>().named("main")
+        if (!withLibraries) {
+            shell.configure { java.srcDir(rootProject.file("agent-runtime/src/main/java")) }
+        } else {
+            runtimeLibraries.forEach { coordinate ->
+                val library = dependencies.create(coordinate) as ExternalModuleDependency
+                library.isTransitive = false
+                dependencies.add("taboo", library)
+            }
+        }
+        configure<TabooLibExtension> {
+            description {
+                name = if (platform == "agent-velocity") "BeaconAgentProxy" else artifact
+                contributors { name("Beacon") }
+            }
+            role = ProjectRole.PLUGIN
+            frameworkVersion(providers.gradleProperty("taboolibVersion"))
+            coroutinesVersion(providers.gradleProperty("taboolibCoroutines"))
+            packaging(PackagingMode.SHARED, PackagingMode.EMBEDDED)
+            artifacts {
+                shared { classifier = if (withLibraries) "shared-with-deps" else "shared" }
+                embedded { classifier = if (withLibraries) "standalone" else "embedded" }
+            }
+            env {
+                install(Basic)
+                when (platform) {
+                    "agent-bukkit" -> install(Bukkit, BukkitUtil, BukkitHook, I18n)
+                    "agent-bungee" -> install(BungeeCord)
+                    "agent-velocity" -> {
+                        enableIsolatedClassloader = false
+                        install(Velocity)
+                    }
+                }
+            }
+            if (platform == "agent-velocity") {
+                relocate("@plugin_id@", "beaconagentproxy")
+                relocate("@plugin_name@", "BeaconAgentProxy")
+            }
+            if (platform != "agent-bukkit") relocate("org.yaml.snakeyaml", "org.yaml.snakeyaml_2_6")
+            relocate("okhttp3", "${project.group}.lib.okhttp3")
+            relocate("okio", "${project.group}.lib.okio")
+            relocate("kotlinx.serialization", "${project.group}.lib.kotlinx.serialization")
+        }
+        val modules = configurations.create("agentModules") { isTransitive = false }
+        listOf("core", "adapters", "api", "kit").forEach {
+            dependencies.add(modules.name, project(":agent-$it"))
+        }
+        tasks.named<Jar>("jar") {
+            archiveBaseName.set(artifact)
+            if (withLibraries) from(shell.map { it.output })
+            dependsOn(modules)
+            from(modules.map { if (it.isDirectory) it else zipTree(it) })
+            duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+            exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "module-info.class")
+        }
+    }
+}
+
+// 单独解析精简包声明的 Maven 制品。它们不能出现在回归测试的默认类路径上。
+project(":agent-e2e") {
+    val samples = configurations.create("agentLibrarySamples") { isTransitive = false }
+    runtimeLibraries.forEach { dependencies.add(samples.name, it) }
+    tasks.withType<Test>().configureEach {
+        inputs.files(samples).withPathSensitivity(PathSensitivity.NAME_ONLY)
+        systemProperty("beacon.runtime.files", samples.asPath)
+        systemProperty("beacon.runtime.coordinates", runtimeLibraries.joinToString(","))
     }
 }

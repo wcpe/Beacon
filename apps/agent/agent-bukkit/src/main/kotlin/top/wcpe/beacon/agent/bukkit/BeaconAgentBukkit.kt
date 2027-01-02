@@ -55,7 +55,7 @@ import java.util.UUID
  *         装配 OkHttpTransport + KotlinxJsonCodec + Bukkit 适配器 → bootstrap 接入。
  * DISABLE：停循环 + 注销门面。
  *
- * OkHttp、Okio 与序列化依赖在构建时随调用方一起重定位，避免跨 Kotlin 运行库链接。
+ * 三端的运行库按 AgentRuntimeLibraries 声明加载，带库包复用本地类。
  */
 object BeaconAgentBukkit : Plugin() {
     /** agent 引导配置（资源 config.yml 随 jar 释放到数据目录）。 */

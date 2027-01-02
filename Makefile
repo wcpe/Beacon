@@ -75,10 +75,16 @@ endif
 # 仅发布三种平台的共享与内嵌包，库模块与验收桩不进入产品目录。
 BUKKIT_SHARED_JAR := apps/agent/agent-bukkit/build/libs/BeaconAgent-$(VERSION)-shared.jar
 BUKKIT_EMBEDDED_JAR := apps/agent/agent-bukkit/build/libs/BeaconAgent-$(VERSION)-embedded.jar
+BUKKIT_SHARED_WITH_DEPS_JAR := apps/agent/agent-bukkit-standalone/build/libs/BeaconAgent-$(VERSION)-shared-with-deps.jar
+BUKKIT_STANDALONE_JAR := apps/agent/agent-bukkit-standalone/build/libs/BeaconAgent-$(VERSION)-standalone.jar
 BUNGEE_SHARED_JAR := apps/agent/agent-bungee/build/libs/BeaconAgentProxy-$(VERSION)-shared.jar
 BUNGEE_EMBEDDED_JAR := apps/agent/agent-bungee/build/libs/BeaconAgentProxy-$(VERSION)-embedded.jar
+BUNGEE_SHARED_WITH_DEPS_JAR := apps/agent/agent-bungee-standalone/build/libs/BeaconAgentProxy-$(VERSION)-shared-with-deps.jar
+BUNGEE_STANDALONE_JAR := apps/agent/agent-bungee-standalone/build/libs/BeaconAgentProxy-$(VERSION)-standalone.jar
 VELOCITY_SHARED_JAR := apps/agent/agent-velocity/build/libs/BeaconAgentVelocity-$(VERSION)-shared.jar
 VELOCITY_EMBEDDED_JAR := apps/agent/agent-velocity/build/libs/BeaconAgentVelocity-$(VERSION)-embedded.jar
+VELOCITY_SHARED_WITH_DEPS_JAR := apps/agent/agent-velocity-standalone/build/libs/BeaconAgentVelocity-$(VERSION)-shared-with-deps.jar
+VELOCITY_STANDALONE_JAR := apps/agent/agent-velocity-standalone/build/libs/BeaconAgentVelocity-$(VERSION)-standalone.jar
 
 # 控制面 Go 模块路径（goimports 本地导入分组前缀，与 go.mod 一致）
 GOIMPORTS_LOCAL := github.com/wcpe/Beacon
@@ -180,11 +186,17 @@ agent:
 	@$(MKDIR_DIST)
 	$(call COPY_TO_DIST,$(BUKKIT_SHARED_JAR))
 	$(call COPY_TO_DIST,$(BUKKIT_EMBEDDED_JAR))
+	$(call COPY_TO_DIST,$(BUKKIT_SHARED_WITH_DEPS_JAR))
+	$(call COPY_TO_DIST,$(BUKKIT_STANDALONE_JAR))
 	$(call COPY_TO_DIST,$(BUNGEE_SHARED_JAR))
 	$(call COPY_TO_DIST,$(BUNGEE_EMBEDDED_JAR))
+	$(call COPY_TO_DIST,$(BUNGEE_SHARED_WITH_DEPS_JAR))
+	$(call COPY_TO_DIST,$(BUNGEE_STANDALONE_JAR))
 	$(call COPY_TO_DIST,$(VELOCITY_SHARED_JAR))
 	$(call COPY_TO_DIST,$(VELOCITY_EMBEDDED_JAR))
-	@echo "agents -> $(DIST) (Bukkit / BungeeCord / Velocity, shared + embedded)"
+	$(call COPY_TO_DIST,$(VELOCITY_SHARED_WITH_DEPS_JAR))
+	$(call COPY_TO_DIST,$(VELOCITY_STANDALONE_JAR))
+	@echo "agents -> $(DIST) (Bukkit / BungeeCord / Velocity, shared / embedded / shared-with-deps / standalone)"
 
 # 当前平台全量打包：控制面 + 三端 agent -> dist/
 package: build agent
