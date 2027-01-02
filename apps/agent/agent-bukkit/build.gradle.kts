@@ -21,7 +21,7 @@ evaluationDependsOn(":agent-adapters")
 evaluationDependsOn(":agent-api")
 evaluationDependsOn(":agent-kit")
 
-// 打进插件 jar 的仅本工程模块（agent 自有 core/adapters/api）；第三方库不打包，运行期由主类 @RuntimeDependencies 下载。
+// shadowed 只收集本仓库模块。第三方运行库由根构建统一内联到各平台包。
 // 单独一条配置，便于在 jar 任务里精确 from(...)；显式排除 kotlin stdlib（TabooLib 运行期自带并重定位）。
 val shadowed: Configuration by configurations.creating {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
@@ -44,7 +44,6 @@ dependencies {
     shadowed(project(":agent-kit"))
 
     // 编译期可见（不重复进 jar，由 shadowed 负责打包）。
-    // 第三方 okhttp/kotlinx 不打包——改由插件主类 @RuntimeDependencies 运行期动态下载（参考 CoreLib）。
     compileOnly(project(":agent-core"))
     compileOnly(project(":agent-adapters"))
     compileOnly(project(":agent-api"))
@@ -83,9 +82,6 @@ taboolib {
         install(BukkitHook)
         install(I18n)
     }
-    // 第三方库本身不打包（@RuntimeDependencies 运行期下载），但仍打包期 relocate：把 agent 自身字节码里
-    // 对 okhttp3/okio/kotlinx.serialization 的引用重写到 top.wcpe.beacon.agent.lib.* —— 与运行期下载时的
-    // relocate 目标一致，运行期下载的库即落到同一隔离命名空间，彼此及与 agent 互相可见。
     relocate("okhttp3", "${project.group}.lib.okhttp3")
     relocate("okio", "${project.group}.lib.okio")
     relocate("kotlinx.serialization", "${project.group}.lib.kotlinx.serialization")

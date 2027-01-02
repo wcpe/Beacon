@@ -62,6 +62,23 @@ subprojects {
         maven("https://repo.tabooproject.org/repository/releases")
     }
 
+    // 平台包统一内联适配器运行库。共享包和独立包各自执行同一轮 ASM 重定位，
+    // 避免运行期下载按另一份 Kotlin 版本改写 Function1 等方法描述符。
+    if (name in setOf("agent-bukkit", "agent-bungee", "agent-velocity")) {
+        pluginManager.withPlugin("top.wcpe.taboolib") {
+            listOf(
+                "com.squareup.okhttp3:okhttp:4.12.1",
+                "com.squareup.okio:okio-jvm:3.6.0",
+                "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.6.3",
+                "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.6.3",
+            ).forEach { library ->
+                val isolated = dependencies.create(library) as ExternalModuleDependency
+                isolated.isTransitive = false
+                dependencies.add("taboo", isolated)
+            }
+        }
+    }
+
     // Java 编译统一 UTF-8 编码。
     tasks.withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"

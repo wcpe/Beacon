@@ -1,7 +1,5 @@
 package top.wcpe.beacon.agent.proxy
 
-import taboolib.common.env.RuntimeDependencies
-import taboolib.common.env.RuntimeDependency
 import taboolib.common.platform.function.getDataFolder
 import taboolib.common.platform.function.info
 import taboolib.common.platform.function.pluginVersion
@@ -36,35 +34,9 @@ import java.io.File
 import java.util.UUID
 
 /**
- * 两种代理壳共用同一条身份引导链。运行期下载的库与构建时重定位规则一致；不重定位公开 API 或 kit。
+ * 两种代理壳共用同一条身份引导链。运行库与调用方在构建时统一重定位；不重定位公开 API 或 kit。
  * 每次接入只有一份凭据存储、一个启动标识；授权成功直接移交运行时，不递归重跑插件初始化。
  */
-@RuntimeDependencies(
-    RuntimeDependency(
-        "!com.squareup.okhttp3:okhttp:4.12.1",
-        test = "!top.wcpe.beacon.agent.lib.okhttp3.OkHttpClient",
-        relocate = ["!okhttp3", "!top.wcpe.beacon.agent.lib.okhttp3", "!okio", "!top.wcpe.beacon.agent.lib.okio", "!kotlin", "!kotlin1922"],
-        transitive = false,
-    ),
-    RuntimeDependency(
-        "!com.squareup.okio:okio-jvm:3.6.0",
-        test = "!top.wcpe.beacon.agent.lib.okio.Buffer",
-        relocate = ["!okio", "!top.wcpe.beacon.agent.lib.okio", "!kotlin", "!kotlin1922"],
-        transitive = false,
-    ),
-    RuntimeDependency(
-        "!org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.6.3",
-        test = "!top.wcpe.beacon.agent.lib.kotlinx.serialization.json.Json",
-        relocate = ["!kotlinx.serialization", "!top.wcpe.beacon.agent.lib.kotlinx.serialization", "!kotlin", "!kotlin1922"],
-        transitive = false,
-    ),
-    RuntimeDependency(
-        "!org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.6.3",
-        test = "!top.wcpe.beacon.agent.lib.kotlinx.serialization.KSerializer",
-        relocate = ["!kotlinx.serialization", "!top.wcpe.beacon.agent.lib.kotlinx.serialization", "!kotlin", "!kotlin1922"],
-        transitive = false,
-    ),
-)
 internal class ProxyRuntime<D : ProxyServerDirectory>(private val host: ProxyHost<D>, config: Configuration) {
     private val folder = getDataFolder().absoluteFile
     private val codec = KotlinxJsonCodec()
