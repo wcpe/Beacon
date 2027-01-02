@@ -4,6 +4,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [master]
     paths-ignore:
@@ -130,7 +131,7 @@ jobs:
       - name: 准备 Gradle
         uses: gradle/actions/setup-gradle@v6
       - name: 运行 Agent 格式、静态检查与测试
-        run: ./apps/agent/gradlew -p apps/agent ktlintCheck detekt test --no-daemon
+        run: ./apps/agent/gradlew -p apps/agent ktlintCheck detekt test build --no-daemon
 
   # 运维脚本的行为级回归测试：脚本自带本地伪控制面，不接触真实控制面、不需要凭据与外网。
   # 与 release-test 同属「脚本契约」层，但跑在每次 PR 上——脚本被改坏必须当场可见。

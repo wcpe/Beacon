@@ -1,0 +1,61 @@
+name: Agent Latest
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions: { contents: write }
+
+concurrency: { group: latest, cancel-in-progress: false }
+
+jobs:
+  latest:
+    if: github.event.pull_request.merged && github.event.pull_request.base.ref == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6
+        with:
+          distribution: temurin
+          java-version: |
+            8
+            17
+            21
+      - uses: gradle/actions/setup-gradle@v5
+      - name: 构建已合入默认分支的提交
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$MERGE_SHA" HEAD
+          git checkout --detach "$MERGE_SHA"
+          if git show-ref --verify --quiet refs/tags/latest; then
+            git merge-base --is-ancestor refs/tags/latest HEAD
+          fi
+          base=$(tr -d "\r\n" < VERSION)
+          version="${base%-SNAPSHOT}-latest.${MERGE_SHA:0:12}"
+          bash apps/agent/gradlew -p apps/agent build "-PbeaconVersion=$version" --no-daemon
+          mkdir -p artifacts
+          for mode in shared embedded; do
+            cp "apps/agent/agent-bukkit/build/libs/BeaconAgent-$version-$mode.jar" "artifacts/BeaconAgent-latest-$mode.jar"
+            cp "apps/agent/agent-bungee/build/libs/BeaconAgentProxy-$version-$mode.jar" "artifacts/BeaconAgentProxy-latest-$mode.jar"
+            cp "apps/agent/agent-velocity/build/libs/BeaconAgentVelocity-$version-$mode.jar" "artifacts/BeaconAgentVelocity-latest-$mode.jar"
+          done
+          (cd artifacts && sha256sum *.jar > SHA256SUMS.txt)
+          previous=$(git rev-parse --verify --quiet refs/tags/latest || true)
+          git push --force-with-lease="refs/tags/latest:$previous" origin "HEAD:refs/tags/latest"
+      - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          tag_name: latest
+          name: Agent Latest
+          prerelease: true
+          body: '构建 ${{ env.MERGE_SHA }} · [双包安装说明](${{ github.server_url }}/${{ github.repository }}/blob/${{ env.MERGE_SHA }}/README.md)'
+          fail_on_unmatched_files: true
+          files: |
+            artifacts/*-shared.jar
+            artifacts/*-embedded.jar
+            artifacts/SHA256SUMS.txt

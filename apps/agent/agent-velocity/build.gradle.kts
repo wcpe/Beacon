@@ -1,9 +1,11 @@
 import io.izzel.taboolib.gradle.Basic
+import io.izzel.taboolib.gradle.PackagingMode
+import io.izzel.taboolib.gradle.ProjectRole
 import io.izzel.taboolib.gradle.Velocity
 
 plugins {
     kotlin("jvm")
-    id("io.izzel.taboolib")
+    id("top.wcpe.taboolib")
 }
 
 val agentModules = listOf(":agent-core", ":agent-adapters", ":agent-api", ":agent-kit")
@@ -45,7 +47,7 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
-    val pluginJar = tasks.jar.flatMap { it.archiveFile }
+    val pluginJar = tasks.named<Zip>("taboolibEmbeddedJar").flatMap { it.archiveFile }
     inputs.file(pluginJar)
     systemProperty("beacon.velocity.jar", pluginJar.get().asFile.absolutePath)
 }
@@ -55,7 +57,14 @@ taboolib {
         name = "BeaconAgentProxy"
         contributors { name("Beacon") }
     }
-    version { taboolib = "6.3.0-wcpe.11" }
+    role = ProjectRole.PLUGIN
+    frameworkVersion(providers.gradleProperty("taboolibVersion"))
+    coroutinesVersion(providers.gradleProperty("taboolibCoroutines"))
+    packaging(PackagingMode.SHARED, PackagingMode.EMBEDDED)
+    artifacts {
+        shared { classifier = "shared" }
+        embedded { classifier = "embedded" }
+    }
     env {
         // API 与 kit 由 Velocity 插件加载器共享，不在额外沙盒里另建 Provider。
         enableIsolatedClassloader = false

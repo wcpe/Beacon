@@ -9,17 +9,21 @@ pluginManagement {
         includeBuild(mcTestkitIncludeBuild)
     }
     repositories {
+        maven("https://maven.wcpe.top/repository/maven-public/") {
+            content { includeGroupByRegex("top[.]wcpe([.].*)?") }
+        }
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         gradlePluginPortal()
         mavenCentral()
         // mc-testkit 0.5.0 与其它 WCPE Gradle 插件的正式解析仓库。
         maven("https://repo.wcpe.top/repository/maven-public/")
-        // TabooLib 官方发布仓库（解析 io.izzel.taboolib gradle 插件）。
+        // TabooLib 官方发布仓库（解析 top.wcpe.taboolib gradle 插件）。
         maven("https://repo.tabooproject.org/repository/releases")
     }
     plugins {
-        kotlin("jvm") version "1.9.22"
-        kotlin("plugin.serialization") version "1.9.22"
-        id("io.izzel.taboolib") version "2.0.39-wcpe.6"
+        kotlin("jvm") version "2.3.21"
+        kotlin("plugin.serialization") version "2.3.21"
+        id("top.wcpe.taboolib") version "3.2.0"
         // ktlint Gradle 插件：格式化与格式检查。
         id("org.jlleitschuh.gradle.ktlint") version "15.0.1"
         // detekt 官方静态检查插件：结构 / 复杂度 / 坏味道检查（兼容 Kotlin 1.9.x）。

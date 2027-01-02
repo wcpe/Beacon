@@ -128,8 +128,12 @@ expected_asset_names() {
         "beacon-${version}-linux-amd64" \
         "beacon-${version}-linux-arm64" \
         "beacon-${version}-windows-amd64.exe" \
-        "BeaconAgent-${version}.jar" \
-        "BeaconAgentProxy-${version}.jar" \
+        "BeaconAgent-${version}-shared.jar" \
+        "BeaconAgent-${version}-embedded.jar" \
+        "BeaconAgentProxy-${version}-shared.jar" \
+        "BeaconAgentProxy-${version}-embedded.jar" \
+        "BeaconAgentVelocity-${version}-shared.jar" \
+        "BeaconAgentVelocity-${version}-embedded.jar" \
         "beacon-maven-${version}.zip"
 }
 

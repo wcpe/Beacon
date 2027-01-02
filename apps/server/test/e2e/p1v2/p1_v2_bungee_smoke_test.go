@@ -497,7 +497,7 @@ func buildAgentBungeeJar(t *testing.T, repoRoot string) string {
 	if err != nil {
 		t.Fatalf("读取 VERSION 失败：%v", err)
 	}
-	jar := filepath.Join(repoRoot, "apps", "agent", "agent-bungee", "build", "libs", "BeaconAgentProxy-"+strings.TrimSpace(string(versionRaw))+".jar")
+	jar := filepath.Join(repoRoot, "apps", "agent", "agent-bungee", "build", "libs", "BeaconAgentProxy-"+strings.TrimSpace(string(versionRaw))+"-embedded.jar")
 	if _, err := os.Stat(jar); err != nil {
 		t.Fatalf("未找到 agent-bungee jar：%s：%v", jar, err)
 	}

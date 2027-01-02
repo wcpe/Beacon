@@ -3,12 +3,14 @@ import io.izzel.taboolib.gradle.Bukkit
 import io.izzel.taboolib.gradle.BukkitHook
 import io.izzel.taboolib.gradle.BukkitUtil
 import io.izzel.taboolib.gradle.I18n
+import io.izzel.taboolib.gradle.PackagingMode
+import io.izzel.taboolib.gradle.ProjectRole
 
 // agent-bukkit：以 TabooLib 形式运行在 Bukkit 子服的数据面插件，产出 BeaconAgent.jar。
 // 装配 OkHttpTransport + KotlinxJsonCodec + 平台适配器，驱动 AgentLifecycle 接入控制面。
 plugins {
     kotlin("jvm")
-    id("io.izzel.taboolib")
+    id("top.wcpe.taboolib")
 }
 
 // 先让依赖模块完成评估（应用各自的 kotlin 插件），再进入本壳的 afterEvaluate；
@@ -64,7 +66,14 @@ taboolib {
         }
     }
     // 锁定 TabooLib 版本。
-    version { taboolib = "6.3.0-wcpe.5" }
+    role = ProjectRole.PLUGIN
+    frameworkVersion(providers.gradleProperty("taboolibVersion"))
+    coroutinesVersion(providers.gradleProperty("taboolibCoroutines"))
+    packaging(PackagingMode.SHARED, PackagingMode.EMBEDDED)
+    artifacts {
+        shared { classifier = "shared" }
+        embedded { classifier = "embedded" }
+    }
     env {
         // Bukkit 平台 + 配置模块（读取 config.yml）。
         // 配置模块在 TabooLib 6.2.x 的工件名为 basic-configuration。

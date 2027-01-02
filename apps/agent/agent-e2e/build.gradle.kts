@@ -1,8 +1,12 @@
+import io.izzel.taboolib.gradle.Basic
+import io.izzel.taboolib.gradle.PackagingMode
+import io.izzel.taboolib.gradle.ProjectRole
+
 // agent-e2e：M6 端到端验收用的 TabooLib Bukkit 插件，产出 BeaconE2E.jar。
 // 本模块同时用 mc-testkit 0.5.0 声明一个 Paper 后端与一个原生 BungeeCord 代理，统一提供三个持久 serve 入口。
 plugins {
     kotlin("jvm")
-    id("io.izzel.taboolib")
+    id("top.wcpe.taboolib")
     id("top.wcpe.mc-testkit")
 }
 
@@ -17,7 +21,7 @@ dependencies {
     // 仅编译期依赖对外只读 API：模拟真实业务插件的依赖方式（不把 API 打进 jar，运行期由 BeaconAgent 提供）。
     compileOnly(project(":agent-api"))
     compileOnly(kotlin("stdlib"))
-    // Bukkit 平台 API（org.bukkit.*）：TabooLib 的 install("platform-bukkit") 只装平台实现，
+    // Bukkit 平台 API（org.bukkit.*）：TabooLib 的 install(Basic, io.izzel.taboolib.gradle.Bukkit) 只装平台实现，
     // 不会把 Bukkit API 传到编译类路径；FR-274 回退探针需要订阅聊天/进服事件，故显式 compileOnly。
     // 采与 agent-bungee 同款做法（见其 build.gradle.kts 对 bungeecord-api 的处理）。
     // 选 1.16.5 而非 1.20.x：本模块编译目标是 JVM 8（见下方 jvmTarget），
@@ -40,10 +44,13 @@ taboolib {
         }
     }
     // 与现有 E2E 探针保持一致的 TabooLib 版本。
-    version { taboolib = "6.3.0-wcpe.5" }
+    role = ProjectRole.PLUGIN
+    frameworkVersion(providers.gradleProperty("taboolibVersion"))
+    coroutinesVersion(providers.gradleProperty("taboolibCoroutines"))
+    packaging(PackagingMode.EMBEDDED)
     env {
         // Bukkit 平台即可：本插件只读 API + 写文件，不依赖配置 / 数据库等其它模块。
-        install("platform-bukkit")
+        install(Basic, io.izzel.taboolib.gradle.Bukkit)
     }
 }
 
@@ -95,13 +102,13 @@ val proxyAddress = optionalEnvironment("BEACON_E2E_PROXY_ADDRESS") ?: sharedAddr
 
 val backendAgentJar =
     project(":agent-bukkit").layout.buildDirectory
-        .file("libs/BeaconAgent-$beaconVersion.jar").get().asFile.absolutePath
+        .file("libs/BeaconAgent-$beaconVersion-embedded.jar").get().asFile.absolutePath
 val backendE2eJar =
     layout.buildDirectory
         .file("libs/BeaconE2E-$beaconVersion.jar").get().asFile.absolutePath
 val proxyAgentJar =
     project(":agent-bungee").layout.buildDirectory
-        .file("libs/BeaconAgentProxy-$beaconVersion.jar").get().asFile.absolutePath
+        .file("libs/BeaconAgentProxy-$beaconVersion-embedded.jar").get().asFile.absolutePath
 val proxyE2eJar =
     project(":agent-e2e-bungee").layout.buildDirectory
         .file("libs/BeaconE2EProxy-$beaconVersion.jar").get().asFile.absolutePath
@@ -122,7 +129,7 @@ tasks.processTestResources {
 
 tasks.test {
     useJUnitPlatform()
-    dependsOn(":agent-bukkit:taboolibMainTask", ":agent-bungee:taboolibMainTask")
+    dependsOn(":agent-bukkit:taboolibEmbeddedJar", ":agent-bungee:taboolibEmbeddedJar")
     inputs.files(backendAgentJar, proxyAgentJar)
     systemProperty("beacon.bukkit.jar", backendAgentJar)
     systemProperty("beacon.bungee.jar", proxyAgentJar)

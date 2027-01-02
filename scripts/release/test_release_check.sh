@@ -98,8 +98,12 @@ asset_names() {
         beacon-1.2.3-linux-amd64 \
         beacon-1.2.3-linux-arm64 \
         beacon-1.2.3-windows-amd64.exe \
-        BeaconAgent-1.2.3.jar \
-        BeaconAgentProxy-1.2.3.jar \
+        BeaconAgent-1.2.3-shared.jar \
+        BeaconAgent-1.2.3-embedded.jar \
+        BeaconAgentProxy-1.2.3-shared.jar \
+        BeaconAgentProxy-1.2.3-embedded.jar \
+        BeaconAgentVelocity-1.2.3-shared.jar \
+        BeaconAgentVelocity-1.2.3-embedded.jar \
         beacon-maven-1.2.3.zip
 }
 
@@ -207,7 +211,7 @@ expect_fail "缺失真实 RC tag" verify_rc \
     "$repository" "$work/assets-rc" "$commit_one" v1.2.3-rc.404
 
 copy_assets "$work/assets-rc" "$work/assets-missing"
-rm "$work/assets-missing/BeaconAgent-1.2.3.jar"
+rm "$work/assets-missing/BeaconAgent-1.2.3-shared.jar"
 expect_fail "缺少资产" verify_rc "$repository" "$work/assets-missing" "$commit_one"
 
 for binary in beacon-1.2.3-linux-amd64 beacon-1.2.3-linux-arm64 beacon-1.2.3-windows-amd64.exe; do

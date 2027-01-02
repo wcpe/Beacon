@@ -90,21 +90,21 @@ val apiDump by tasks.registering {
     description = "生成 agent-api 公开 API 签名快照（加性演进的可评审基线）。"
     group = "verification"
     dependsOn(tasks.named("jar"))
-    val jarTask = tasks.named<Jar>("jar")
+    val jarTask = tasks.named<Jar>("jar").flatMap { it.archiveFile }
     val outputFile = layout.buildDirectory.file("api/agent-api.api")
     inputs.files(jarTask)
     outputs.file(outputFile)
     doLast {
-        val jar = jarTask.get().archiveFile.get().asFile
+        val jar = jarTask.get().asFile
         val out = outputFile.get().asFile
         out.parentFile.mkdirs()
-        val classes = mutableListOf<ApiClass>()
+        val classes = mutableListOf<ApiSignatures.ApiClass>()
         JarFile(jar).use { jf ->
             for (entry in jf.entries()) {
                 val path = entry.name
                 // 与旧实现保持一致：只看顶层类（跳过内部类），它们才是对外契约的粒度。
                 if (!path.endsWith(".class") || path.contains('$')) continue
-                classes += readApiClass(jf.getInputStream(entry).use { it.readBytes() })
+                classes += ApiSignatures.readApiClass(jf.getInputStream(entry).use { it.readBytes() })
             }
         }
         val lines = mutableListOf<String>()
@@ -120,116 +120,118 @@ val apiDump by tasks.registering {
     }
 }
 
-/** 一个类导出的公开契约。 */
-private class ApiClass(
-    val name: String,
-    val isPublic: Boolean,
-    val isInterface: Boolean,
-    val ctors: List<String>,
-    val methods: List<String>,
-    val fields: List<String>,
-)
+/** 将纯字节码读取逻辑与 Gradle 脚本对象隔离，缓存恢复后仍执行同一份 API 基线检查。 */
+object ApiSignatures {
+    /** 一个类导出的公开契约。 */
+    class ApiClass(
+        val name: String,
+        val isPublic: Boolean,
+        val isInterface: Boolean,
+        val ctors: List<String>,
+        val methods: List<String>,
+        val fields: List<String>,
+    )
 
-/**
- * 把一个 class 文件的公开/protected 成员读成签名文本。
- *
- * 全程只解析字节码，不 `Class.forName` 加载类——那会触发初始化与依赖解析，
- * 产物若引用了当前类路径没有的类型就会整批导出失败。
- */
-private fun readApiClass(bytes: ByteArray): ApiClass {
-    var access = 0
-    var internalName = ""
-    val ctors = mutableListOf<String>()
-    val methods = mutableListOf<String>()
-    val fields = mutableListOf<String>()
+    /**
+     * 把一个 class 文件的公开/protected 成员读成签名文本。
+     *
+     * 全程只解析字节码，不 `Class.forName` 加载类——那会触发初始化与依赖解析，
+     * 产物若引用了当前类路径没有的类型就会整批导出失败。
+     */
+    fun readApiClass(bytes: ByteArray): ApiClass {
+        var access = 0
+        var internalName = ""
+        val ctors = mutableListOf<String>()
+        val methods = mutableListOf<String>()
+        val fields = mutableListOf<String>()
 
-    ClassReader(bytes).accept(
-        object : ClassVisitor(Opcodes.ASM9) {
-            override fun visit(
-                version: Int,
-                classAccess: Int,
-                name: String,
-                signature: String?,
-                superName: String?,
-                interfaces: Array<out String>?,
-            ) {
-                access = classAccess
-                internalName = name
-            }
-
-            override fun visitMethod(
-                methodAccess: Int,
-                name: String,
-                descriptor: String,
-                signature: String?,
-                exceptions: Array<out String>?,
-            ): MethodVisitor? {
-                if (!isApiVisible(methodAccess)) return null
-                // 静态初始化块不是 API；<init> 才是构造器。
-                if (name == "<clinit>") return null
-                val type = Type.getMethodType(descriptor)
-                val params = type.argumentTypes.joinToString(",") { apiTypeName(it) }
-                if (name == "<init>") {
-                    ctors += "${internalName.substringAfterLast('/')}($params)"
-                } else {
-                    // 编译器生成的合成方法 / 桥接方法不是契约（与旧实现一致）。
-                    if (methodAccess and (Opcodes.ACC_SYNTHETIC or Opcodes.ACC_BRIDGE) != 0) return null
-                    val mods =
-                        buildList {
-                            if (methodAccess and Opcodes.ACC_STATIC != 0) add("static")
-                            if (methodAccess and Opcodes.ACC_ABSTRACT != 0) add("abstract")
-                            if (isDefaultMethod(methodAccess, access)) add("default")
-                        }.joinToString(" ")
-                    val suffix = if (mods.isEmpty()) "" else " [$mods]"
-                    methods += "$name($params):${apiTypeName(type.returnType)}$suffix"
+        ClassReader(bytes).accept(
+            object : ClassVisitor(Opcodes.ASM9) {
+                override fun visit(
+                    version: Int,
+                    classAccess: Int,
+                    name: String,
+                    signature: String?,
+                    superName: String?,
+                    interfaces: Array<out String>?,
+                ) {
+                    access = classAccess
+                    internalName = name
                 }
-                return null
-            }
 
-            override fun visitField(
-                fieldAccess: Int,
-                name: String,
-                descriptor: String,
-                signature: String?,
-                value: Any?,
-            ): FieldVisitor? {
-                if (!isApiVisible(fieldAccess)) return null
-                if (fieldAccess and Opcodes.ACC_SYNTHETIC != 0) return null
-                val mods = if (fieldAccess and Opcodes.ACC_STATIC != 0) "static " else ""
-                fields += "$name:${apiTypeName(Type.getType(descriptor))} [$mods]"
-                return null
-            }
-        },
-        ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES,
-    )
+                override fun visitMethod(
+                    methodAccess: Int,
+                    name: String,
+                    descriptor: String,
+                    signature: String?,
+                    exceptions: Array<out String>?,
+                ): MethodVisitor? {
+                    if (!isApiVisible(methodAccess)) return null
+                    // 静态初始化块不是 API；<init> 才是构造器。
+                    if (name == "<clinit>") return null
+                    val type = Type.getMethodType(descriptor)
+                    val params = type.argumentTypes.joinToString(",") { apiTypeName(it) }
+                    if (name == "<init>") {
+                        ctors += "${internalName.substringAfterLast('/')}($params)"
+                    } else {
+                        // 编译器生成的合成方法 / 桥接方法不是契约（与旧实现一致）。
+                        if (methodAccess and (Opcodes.ACC_SYNTHETIC or Opcodes.ACC_BRIDGE) != 0) return null
+                        val mods =
+                            buildList {
+                                if (methodAccess and Opcodes.ACC_STATIC != 0) add("static")
+                                if (methodAccess and Opcodes.ACC_ABSTRACT != 0) add("abstract")
+                                if (isDefaultMethod(methodAccess, access)) add("default")
+                            }.joinToString(" ")
+                        val suffix = if (mods.isEmpty()) "" else " [$mods]"
+                        methods += "$name($params):${apiTypeName(type.returnType)}$suffix"
+                    }
+                    return null
+                }
 
-    return ApiClass(
-        name = internalName.replace('/', '.'),
-        isPublic = access and Opcodes.ACC_PUBLIC != 0,
-        isInterface = access and Opcodes.ACC_INTERFACE != 0,
-        ctors = ctors,
-        methods = methods,
-        fields = fields,
-    )
+                override fun visitField(
+                    fieldAccess: Int,
+                    name: String,
+                    descriptor: String,
+                    signature: String?,
+                    value: Any?,
+                ): FieldVisitor? {
+                    if (!isApiVisible(fieldAccess)) return null
+                    if (fieldAccess and Opcodes.ACC_SYNTHETIC != 0) return null
+                    val mods = if (fieldAccess and Opcodes.ACC_STATIC != 0) "static " else ""
+                    fields += "$name:${apiTypeName(Type.getType(descriptor))} [$mods]"
+                    return null
+                }
+            },
+            ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES,
+        )
+
+        return ApiClass(
+            name = internalName.replace('/', '.'),
+            isPublic = access and Opcodes.ACC_PUBLIC != 0,
+            isInterface = access and Opcodes.ACC_INTERFACE != 0,
+            ctors = ctors,
+            methods = methods,
+            fields = fields,
+        )
+    }
+
+    /** public / protected 才是对外契约。 */
+    private fun isApiVisible(memberAccess: Int): Boolean =
+        memberAccess and (Opcodes.ACC_PUBLIC or Opcodes.ACC_PROTECTED) != 0
+
+    /** 等价 `java.lang.reflect.Method.isDefault()`：接口里的非抽象、非静态方法。 */
+    private fun isDefaultMethod(methodAccess: Int, classAccess: Int): Boolean =
+        classAccess and Opcodes.ACC_INTERFACE != 0 &&
+            methodAccess and (Opcodes.ACC_ABSTRACT or Opcodes.ACC_STATIC) == 0
+
+    /**
+     * 与 `Class.getName()` 输出保持一致的类型名。
+     *
+     * 数组必须用描述符形态（`[Lfoo.Bar;` / `[I`）而不是 `foo.Bar[]`——否则基线快照会整体变形。
+     */
+    private fun apiTypeName(type: Type): String =
+        if (type.sort == Type.ARRAY) type.descriptor.replace('/', '.') else type.className
 }
-
-/** public / protected 才是对外契约。 */
-private fun isApiVisible(memberAccess: Int): Boolean =
-    memberAccess and (Opcodes.ACC_PUBLIC or Opcodes.ACC_PROTECTED) != 0
-
-/** 等价 `java.lang.reflect.Method.isDefault()`：接口里的非抽象、非静态方法。 */
-private fun isDefaultMethod(methodAccess: Int, classAccess: Int): Boolean =
-    classAccess and Opcodes.ACC_INTERFACE != 0 &&
-        methodAccess and (Opcodes.ACC_ABSTRACT or Opcodes.ACC_STATIC) == 0
-
-/**
- * 与 `Class.getName()` 输出保持一致的类型名。
- *
- * 数组必须用描述符形态（`[Lfoo.Bar;` / `[I`）而不是 `foo.Bar[]`——否则基线快照会整体变形。
- */
-private fun apiTypeName(type: Type): String =
-    if (type.sort == Type.ARRAY) type.descriptor.replace('/', '.') else type.className
-
 
 /** 与基线比对：删除或修改既有签名即失败；新增允许（加性）。 */
 val apiCheck by tasks.registering {

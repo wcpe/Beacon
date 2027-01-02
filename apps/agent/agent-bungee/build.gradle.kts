@@ -1,11 +1,13 @@
 import io.izzel.taboolib.gradle.Basic
 import io.izzel.taboolib.gradle.BungeeCord
+import io.izzel.taboolib.gradle.PackagingMode
+import io.izzel.taboolib.gradle.ProjectRole
 
 // agent-bungee：以 TabooLib 形式运行在 BungeeCord 代理的数据面插件，产出 BeaconAgentProxy.jar。
 // 装配 OkHttpTransport + KotlinxJsonCodec + 平台适配器，驱动 AgentLifecycle 接入控制面。
 plugins {
     kotlin("jvm")
-    id("io.izzel.taboolib")
+    id("top.wcpe.taboolib")
 }
 
 // 先让依赖模块完成评估（应用各自的 kotlin 插件），再进入本壳的 afterEvaluate；
@@ -78,7 +80,14 @@ taboolib {
         }
     }
     // 锁定 TabooLib 版本（与 bukkit 壳统一，消除两端版本漂移）。
-    version { taboolib = "6.3.0-wcpe.5" }
+    role = ProjectRole.PLUGIN
+    frameworkVersion(providers.gradleProperty("taboolibVersion"))
+    coroutinesVersion(providers.gradleProperty("taboolibCoroutines"))
+    packaging(PackagingMode.SHARED, PackagingMode.EMBEDDED)
+    artifacts {
+        shared { classifier = "shared" }
+        embedded { classifier = "embedded" }
+    }
     env {
         // BungeeCord 平台 + 基础配置模块（读取 config.yml），枚举风格与 CoreLib / bukkit 壳一致。
         install(Basic)
