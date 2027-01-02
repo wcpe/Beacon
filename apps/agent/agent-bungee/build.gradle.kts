@@ -1,8 +1,3 @@
-import io.izzel.taboolib.gradle.Basic
-import io.izzel.taboolib.gradle.BungeeCord
-import io.izzel.taboolib.gradle.PackagingMode
-import io.izzel.taboolib.gradle.ProjectRole
-
 // agent-bungee：以 TabooLib 形式运行在 BungeeCord 代理的数据面插件，产出 BeaconAgentProxy.jar。
 // 装配 OkHttpTransport + KotlinxJsonCodec + 平台适配器，驱动 AgentLifecycle 接入控制面。
 plugins {
@@ -24,27 +19,10 @@ kotlin.sourceSets.main { kotlin.srcDir(proxySources) }
 // detekt 的默认目录不包含额外 Kotlin 源集。
 tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach { source(proxySources) }
 
-// shadowed 只收集本仓库模块。第三方运行库由根构建统一内联到各平台包。
-// 单独一条配置，便于在 jar 任务里精确 from(...)；显式排除 kotlin stdlib（TabooLib 运行期自带并重定位）。
-val shadowed: Configuration by configurations.creating {
-    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
-    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk8")
-    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk7")
-    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-common")
-}
-
 dependencies {
     // 与 Basic 配置模块共用它加载的 YAML 解析器，避免代理 API 的类路径差异。
     compileOnly("org.yaml:snakeyaml:2.6")
     testImplementation("org.yaml:snakeyaml:2.6")
-    // 本工程模块：核心 + 适配器 + 对外 API + 便捷接入 kit，全部打进 jar（agent 自有代码）。
-    // kit 必须随 api 一并打包，否则下游 compileOnly kit 运行期 NoClassDefFound。
-    shadowed(project(":agent-core"))
-    shadowed(project(":agent-adapters"))
-    shadowed(project(":agent-api"))
-    shadowed(project(":agent-kit"))
-
-    // 编译期可见（不重复进 jar，由 shadowed 负责打包）。
     compileOnly(project(":agent-core"))
     compileOnly(project(":agent-adapters"))
     compileOnly(project(":agent-api"))
@@ -68,43 +46,4 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
-}
-
-taboolib {
-    // 插件元信息：展示名（最终 jar 名为 BeaconAgentProxy）。
-    description {
-        name = "BeaconAgentProxy"
-        contributors {
-            name("Beacon")
-        }
-    }
-    // 锁定 TabooLib 版本（与 bukkit 壳统一，消除两端版本漂移）。
-    role = ProjectRole.PLUGIN
-    frameworkVersion(providers.gradleProperty("taboolibVersion"))
-    coroutinesVersion(providers.gradleProperty("taboolibCoroutines"))
-    packaging(PackagingMode.SHARED, PackagingMode.EMBEDDED)
-    artifacts {
-        shared { classifier = "shared" }
-        embedded { classifier = "embedded" }
-    }
-    env {
-        // BungeeCord 平台 + 基础配置模块（读取 config.yml），枚举风格与 CoreLib / bukkit 壳一致。
-        install(Basic)
-        install(BungeeCord)
-    }
-    relocate("org.yaml.snakeyaml", "org.yaml.snakeyaml_2_6")
-    relocate("okhttp3", "${project.group}.lib.okhttp3")
-    relocate("okio", "${project.group}.lib.okio")
-    relocate("kotlinx.serialization", "${project.group}.lib.kotlinx.serialization")
-}
-
-// 产出 jar 基础名固定为 BeaconAgentProxy，并把 shadowed 配置内的库与模块打进 jar，
-// 供其后的 taboolibMainTask 做 relocate（taboolibMainTask 依赖 jar 输出原地重写）。
-tasks.jar {
-    archiveBaseName.set("BeaconAgentProxy")
-    // 显式依赖 shadowed 配置（含 agent-api/core/adapters 的 jar 产出），避免隐式依赖告警。
-    dependsOn(shadowed)
-    from(shadowed.map { if (it.isDirectory) it else zipTree(it) })
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "module-info.class")
 }

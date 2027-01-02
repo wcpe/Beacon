@@ -100,10 +100,16 @@ asset_names() {
         beacon-1.2.3-windows-amd64.exe \
         BeaconAgent-1.2.3-shared.jar \
         BeaconAgent-1.2.3-embedded.jar \
+        BeaconAgent-1.2.3-shared-with-deps.jar \
+        BeaconAgent-1.2.3-standalone.jar \
         BeaconAgentProxy-1.2.3-shared.jar \
         BeaconAgentProxy-1.2.3-embedded.jar \
+        BeaconAgentProxy-1.2.3-shared-with-deps.jar \
+        BeaconAgentProxy-1.2.3-standalone.jar \
         BeaconAgentVelocity-1.2.3-shared.jar \
         BeaconAgentVelocity-1.2.3-embedded.jar \
+        BeaconAgentVelocity-1.2.3-shared-with-deps.jar \
+        BeaconAgentVelocity-1.2.3-standalone.jar \
         beacon-maven-1.2.3.zip
 }
 
@@ -213,6 +219,12 @@ expect_fail "缺失真实 RC tag" verify_rc \
 copy_assets "$work/assets-rc" "$work/assets-missing"
 rm "$work/assets-missing/BeaconAgent-1.2.3-shared.jar"
 expect_fail "缺少资产" verify_rc "$repository" "$work/assets-missing" "$commit_one"
+
+for mode in shared-with-deps standalone; do
+    copy_assets "$work/assets-rc" "$work/assets-missing-$mode"
+    rm "$work/assets-missing-$mode/BeaconAgentVelocity-1.2.3-$mode.jar"
+    expect_fail "缺少带库包 $mode" verify_rc "$repository" "$work/assets-missing-$mode" "$commit_one"
+done
 
 for binary in beacon-1.2.3-linux-amd64 beacon-1.2.3-linux-arm64 beacon-1.2.3-windows-amd64.exe; do
     copy_assets "$work/assets-rc" "$work/missing-$binary"

@@ -34,7 +34,7 @@ import java.io.File
 import java.util.UUID
 
 /**
- * 两种代理壳共用同一条身份引导链。运行库与调用方在构建时统一重定位；不重定位公开 API 或 kit。
+ * 两种代理壳共用同一条身份引导链。运行库由 AgentRuntimeLibraries 统一声明；不重定位公开 API 或 kit。
  * 每次接入只有一份凭据存储、一个启动标识；授权成功直接移交运行时，不递归重跑插件初始化。
  */
 internal class ProxyRuntime<D : ProxyServerDirectory>(private val host: ProxyHost<D>, config: Configuration) {

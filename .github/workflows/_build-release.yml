@@ -174,10 +174,16 @@ jobs:
           make agent
           test -s "dist/BeaconAgent-${PAYLOAD_VERSION}-shared.jar"
           test -s "dist/BeaconAgent-${PAYLOAD_VERSION}-embedded.jar"
+          test -s "dist/BeaconAgent-${PAYLOAD_VERSION}-shared-with-deps.jar"
+          test -s "dist/BeaconAgent-${PAYLOAD_VERSION}-standalone.jar"
           test -s "dist/BeaconAgentProxy-${PAYLOAD_VERSION}-shared.jar"
           test -s "dist/BeaconAgentProxy-${PAYLOAD_VERSION}-embedded.jar"
+          test -s "dist/BeaconAgentProxy-${PAYLOAD_VERSION}-shared-with-deps.jar"
+          test -s "dist/BeaconAgentProxy-${PAYLOAD_VERSION}-standalone.jar"
           test -s "dist/BeaconAgentVelocity-${PAYLOAD_VERSION}-shared.jar"
           test -s "dist/BeaconAgentVelocity-${PAYLOAD_VERSION}-embedded.jar"
+          test -s "dist/BeaconAgentVelocity-${PAYLOAD_VERSION}-shared-with-deps.jar"
+          test -s "dist/BeaconAgentVelocity-${PAYLOAD_VERSION}-standalone.jar"
       - name: 组装 RC Maven 产品 ZIP
         shell: sh
         env:
@@ -219,10 +225,16 @@ jobs:
           path: |
             dist/BeaconAgent-${{ needs.meta.outputs.version }}-shared.jar
             dist/BeaconAgent-${{ needs.meta.outputs.version }}-embedded.jar
+            dist/BeaconAgent-${{ needs.meta.outputs.version }}-shared-with-deps.jar
+            dist/BeaconAgent-${{ needs.meta.outputs.version }}-standalone.jar
             dist/BeaconAgentProxy-${{ needs.meta.outputs.version }}-shared.jar
             dist/BeaconAgentProxy-${{ needs.meta.outputs.version }}-embedded.jar
+            dist/BeaconAgentProxy-${{ needs.meta.outputs.version }}-shared-with-deps.jar
+            dist/BeaconAgentProxy-${{ needs.meta.outputs.version }}-standalone.jar
             dist/BeaconAgentVelocity-${{ needs.meta.outputs.version }}-shared.jar
             dist/BeaconAgentVelocity-${{ needs.meta.outputs.version }}-embedded.jar
+            dist/BeaconAgentVelocity-${{ needs.meta.outputs.version }}-shared-with-deps.jar
+            dist/BeaconAgentVelocity-${{ needs.meta.outputs.version }}-standalone.jar
             beacon-maven-${{ needs.meta.outputs.version }}.zip
           if-no-files-found: error
 
@@ -273,10 +285,16 @@ jobs:
           for name in \
             "BeaconAgent-${VERSION}-shared.jar" \
             "BeaconAgent-${VERSION}-embedded.jar" \
+            "BeaconAgent-${VERSION}-shared-with-deps.jar" \
+            "BeaconAgent-${VERSION}-standalone.jar" \
             "BeaconAgentProxy-${VERSION}-shared.jar" \
             "BeaconAgentProxy-${VERSION}-embedded.jar" \
+            "BeaconAgentProxy-${VERSION}-shared-with-deps.jar" \
+            "BeaconAgentProxy-${VERSION}-standalone.jar" \
             "BeaconAgentVelocity-${VERSION}-shared.jar" \
-            "BeaconAgentVelocity-${VERSION}-embedded.jar"
+            "BeaconAgentVelocity-${VERSION}-embedded.jar" \
+            "BeaconAgentVelocity-${VERSION}-shared-with-deps.jar" \
+            "BeaconAgentVelocity-${VERSION}-standalone.jar"
           do
             source="downloaded/dist/$name"
             test -f "$source"
@@ -293,10 +311,16 @@ jobs:
               "beacon-${VERSION}-windows-amd64.exe" \
               "BeaconAgent-${VERSION}-shared.jar" \
               "BeaconAgent-${VERSION}-embedded.jar" \
+              "BeaconAgent-${VERSION}-shared-with-deps.jar" \
+              "BeaconAgent-${VERSION}-standalone.jar" \
               "BeaconAgentProxy-${VERSION}-shared.jar" \
               "BeaconAgentProxy-${VERSION}-embedded.jar" \
+              "BeaconAgentProxy-${VERSION}-shared-with-deps.jar" \
+              "BeaconAgentProxy-${VERSION}-standalone.jar" \
               "BeaconAgentVelocity-${VERSION}-shared.jar" \
               "BeaconAgentVelocity-${VERSION}-embedded.jar" \
+              "BeaconAgentVelocity-${VERSION}-shared-with-deps.jar" \
+              "BeaconAgentVelocity-${VERSION}-standalone.jar" \
               "beacon-maven-${VERSION}.zip" \
               > SHA256SUMS.txt
           )

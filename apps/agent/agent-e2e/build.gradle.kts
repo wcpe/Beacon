@@ -29,7 +29,9 @@ dependencies {
     // 探针只用到 Bukkit 最基础的 API（事件订阅 / shutdown / chat），1.16.5 的位置与签名在 1.20 上同样成立。
     compileOnly("org.spigotmc:spigot-api:1.16.5-R0.1-SNAPSHOT")
     testImplementation(kotlin("test"))
-    testImplementation("org.ow2.asm:asm-commons:9.9")
+    // 与 TabooLib 本身使用相同的运行期依赖重定位器。
+    testImplementation("me.lucko:jar-relocator:1.7")
+    testRuntimeOnly("top.wcpe.taboolib:common-env:${providers.gradleProperty("taboolibVersion").get()}")
 }
 
 taboolib {
@@ -137,9 +139,10 @@ tasks.test {
             "velocity" to "BeaconAgentVelocity",
         )
     for ((platform, base) in platforms) {
-        val module = project(":agent-$platform")
-        dependsOn(":agent-$platform:taboolibEmbeddedJar")
-        for (mode in listOf("shared", "embedded")) {
+        for (mode in listOf("shared", "embedded", "shared-with-deps", "standalone")) {
+            val suffix = if (mode == "shared-with-deps" || mode == "standalone") "-standalone" else ""
+            val module = project(":agent-$platform$suffix")
+            dependsOn("${module.path}:taboolibEmbeddedJar")
             val file = module.layout.buildDirectory.file("libs/$base-$beaconVersion-$mode.jar")
             inputs.file(file)
             systemProperty("beacon.$platform.$mode", file.get().asFile.absolutePath)

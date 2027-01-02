@@ -66,7 +66,18 @@ docker compose exec beacon cat /data/config.yml    # 看 auth.username / auth.pa
 
 ### 2. 接入 Agent
 
-每个进程只安装匹配平台的一份 Agent。选择 `-shared.jar` 时同步安装 [TabooLibProvider 6.5.1](https://github.com/wcpe/taboolib/releases/tag/v6.5.1)。没有共享提供者时选择 `-embedded.jar`。切换打包方式前先停服，备份原插件与数据目录，移出旧包再替换。沿用原身份、配置和 API。Bukkit、BungeeCord 和 Velocity 各自使用同平台的依赖。
+每个进程只安装对应平台的一份 Agent。共享框架需要 [TabooLibProvider 6.5.1](https://github.com/wcpe/taboolib/releases/tag/v6.5.1)。按下表选择是否随包携带 OkHttp、Okio 和 Kotlin 序列化库。
+
+| 文件名后缀 | TabooLib | 网络和序列化依赖 |
+| --- | --- | --- |
+| `-shared.jar` | 共享 | 启动时按需下载 |
+| `-embedded.jar` | 内嵌 | 启动时按需下载 |
+| `-shared-with-deps.jar` | 共享 | 包内提供 |
+| `-standalone.jar` | 内嵌 | 包内提供 |
+
+从上一版带依赖的双包升级时，如需保持原有依赖供给方式，请分别改选 `-shared-with-deps.jar` 或 `-standalone.jar`。带库包仍由框架管理 Kotlin 标准库，首次启动可能需要联网。切换前停服并备份插件与数据目录，移出旧包，保留身份和配置。
+
+在 `apps/agent` 下执行 `./gradlew build` 可构建全部 12 个包。精简包位于 `agent-<平台>/build/libs`，带库包位于 `agent-<平台>-standalone/build/libs`。平台名为 `bukkit`、`bungee` 或 `velocity`。
 
 先在管理台「命名空间」创建一个 namespace，取得该 namespace 的接入 token（明文只展示一次）。
 
@@ -101,14 +112,14 @@ dependencies {
 
 在 `apps/agent` 执行 `./gradlew build`，或在仓库根目录执行 `make agent`，同时生成 Bukkit、BungeeCord、Velocity 各两个包。使用 Gradle 9.9.3、TabooLib 构建插件 3.2.0 和运行库 6.5.1。配置缓存按严格模式执行。
 
-合并到默认分支后 Latest 更新六个 Agent 包，Snapshot 由维护者在默认分支手动指定 `X.Y.Z-SNAPSHOT`。正式版继续由同一标签与提交上的 RC 逐项核对后晋级为 GA，完整校验三端双包、服务端二进制与 Maven SDK。开发版发布不部署控制面。
+合并到默认分支后 Latest 更新 12 个 Agent 包，Snapshot 由维护者在默认分支手动指定 `X.Y.Z-SNAPSHOT`。正式版继续由同一标签与提交上的 RC 逐项核对后晋级为 GA，完整校验三端双包、服务端二进制与 Maven SDK。开发版发布不部署控制面。
 
 控制面正式支持 Linux amd64、Linux arm64 和 Windows amd64。开发构建、候选版及在线更新使用同一组目标。
 
 前置：**Go 1.26+** · **Node 22 + pnpm** · **JDK 21**。
 
 ```bash
-make package    # 控制面单二进制（内嵌前端）+ 三端 Agent 双包 → dist/
+make package    # 控制面单二进制（内嵌前端）+ 三端 Agent 各四种包 → dist/
 # 或分开执行：make web · make build · make agent
 ```
 
