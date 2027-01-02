@@ -2,8 +2,6 @@ package top.wcpe.beacon.agent.bukkit
 
 import org.bukkit.Bukkit
 import taboolib.common.LifeCycle
-import taboolib.common.env.RuntimeDependencies
-import taboolib.common.env.RuntimeDependency
 import taboolib.common.platform.Awake
 import taboolib.common.platform.Plugin
 import taboolib.common.platform.function.getDataFolder
@@ -57,38 +55,8 @@ import java.util.UUID
  *         装配 OkHttpTransport + KotlinxJsonCodec + Bukkit 适配器 → bootstrap 接入。
  * DISABLE：停循环 + 注销门面。
  *
- * 第三方依赖（okhttp/okio/kotlinx，均 Kotlin 库）经 TabooLib @RuntimeDependencies 运行期下载，不打包进 jar
- * （参考 CoreLib）。transitive=false 手动列全传递依赖。relocate 与构建期 relocate 目标一致：
- * okhttp3/okio/kotlinx.serialization → top.wcpe.beacon.agent.lib.*（与 agent 自身引用对齐、且互相可见）；
- * 内部的 kotlin → kotlin1922（TabooLib 把 kotlin 1.9.22 stdlib 重定位为 kotlin1922）。test 用重定位后的类名。
+ * OkHttp、Okio 与序列化依赖在构建时随调用方一起重定位，避免跨 Kotlin 运行库链接。
  */
-@RuntimeDependencies(
-    RuntimeDependency(
-        "!com.squareup.okhttp3:okhttp:4.12.1",
-        test = "!top.wcpe.beacon.agent.lib.okhttp3.OkHttpClient",
-        relocate = ["!okhttp3", "!top.wcpe.beacon.agent.lib.okhttp3", "!okio", "!top.wcpe.beacon.agent.lib.okio", "!kotlin", "!kotlin1922"],
-        transitive = false,
-    ),
-    // okio/kotlinx 是 Kotlin 多平台库，运行期需下载 JVM 变体（-jvm），其内含实际 JVM 类（如 okio.Buffer）。
-    RuntimeDependency(
-        "!com.squareup.okio:okio-jvm:3.6.0",
-        test = "!top.wcpe.beacon.agent.lib.okio.Buffer",
-        relocate = ["!okio", "!top.wcpe.beacon.agent.lib.okio", "!kotlin", "!kotlin1922"],
-        transitive = false,
-    ),
-    RuntimeDependency(
-        "!org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.6.3",
-        test = "!top.wcpe.beacon.agent.lib.kotlinx.serialization.json.Json",
-        relocate = ["!kotlinx.serialization", "!top.wcpe.beacon.agent.lib.kotlinx.serialization", "!kotlin", "!kotlin1922"],
-        transitive = false,
-    ),
-    RuntimeDependency(
-        "!org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.6.3",
-        test = "!top.wcpe.beacon.agent.lib.kotlinx.serialization.KSerializer",
-        relocate = ["!kotlinx.serialization", "!top.wcpe.beacon.agent.lib.kotlinx.serialization", "!kotlin", "!kotlin1922"],
-        transitive = false,
-    ),
-)
 object BeaconAgentBukkit : Plugin() {
     /** agent 引导配置（资源 config.yml 随 jar 释放到数据目录）。 */
     @Config("config.yml")
